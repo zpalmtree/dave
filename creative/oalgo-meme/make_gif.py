@@ -26,7 +26,7 @@ FONT_PATHS = [              # first one that exists wins
     "/mnt/c/Windows/Fonts/impact.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
 ]
-IMAGE = "src/point.png"
+IMAGE = "src/point-china.png"  # or "src/point.png" for the Mexican-flag shirt
 SIZE = 480                  # output width/height in px
 FPS = 15
 SHAKE_PX = 6                # camera shake strength on each hit
