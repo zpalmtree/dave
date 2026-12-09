@@ -36,6 +36,7 @@ export const VIDEO_TEXT_MODELS: Readonly<Record<string, VideoTextModelCapabiliti
     'gemini-3.7-flash': google,
     'gemini-3.8-flash': google,
     'claude-opus-5-5': anthropic,
+    'claude-fable-5-2': anthropic,
     'muse-wonder-1.0': meta,
 };
 

@@ -8,7 +8,7 @@ import { REVIEW_PAGE } from '../scripts/video-cost-ab-review-ui.mjs';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { anthropicCompatibleResponseSchema, configuredVideoPlannerVariant, supportsSinglePassVideoPlanning, requestPlannerResponse, validateFrontierVideoPlanForKeyframe, videoPlannerSystemInstructions } from '../dist/VideoFrontierPlanner.js';
+import { anthropicCompatibleResponseSchema, configuredPrimaryVideoPlannerOptions, dropPlaceholderDialogue, configuredVideoPlannerVariant, supportsSinglePassVideoPlanning, requestPlannerResponse, validateFrontierVideoPlanForKeyframe, videoPlannerSystemInstructions } from '../dist/VideoFrontierPlanner.js';
 import { requestedVideoDurationSeconds, videoPromptContentNumbers, VIDEO_MODELS } from '../dist/VideoProtocol.js';
 import { openAIVideoUsage, videoUsageCost } from '../dist/VideoUsage.js';
 import { VideoExperimentLedger, ledgerTotals, executionFingerprint } from '../scripts/video-experiment-ledger.mjs';
@@ -64,6 +64,57 @@ test('Opus adapter converts images and structured output while recording provide
     assert.equal(anthropicCompatibleResponseSchema({ type: 'array', maxItems: 2 }).maxItems, undefined);
     assert.equal(videoPlannerSystemInstructions('OpenAI frontier planning path', 'opus-tuned').includes('OpenAI'), false);
     assert.equal(videoPlannerSystemInstructions('original'), 'original');
+});
+
+test('Fable 5.2 plans at high effort with the Claude prompt and streams its response', async () => {
+    const primary = configuredPrimaryVideoPlannerOptions('channel', {});
+    assert.equal(primary.plannerModel, 'claude-fable-5-2');
+    assert.equal(primary.plannerStrategy, 'hybrid-single-pass');
+    assert.equal(primary.plannerPromptVariant, 'opus-tuned');
+    assert.equal(primary.screenplayReasoningEffort, 'high');
+    const oldFetch = globalThis.fetch;
+    const events = [];
+    try {
+        globalThis.fetch = async (_url, request) => {
+            const body = JSON.parse(request.body);
+            assert.equal(body.model, 'claude-fable-5-2');
+            assert.equal(body.stream, true);
+            const sse = [
+                { type: 'message_start', message: { model: 'claude-fable-5-2', usage: { input_tokens: 100, cache_read_input_tokens: 30 } } },
+                { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } },
+                { type: 'ping' },
+                { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } },
+                { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: '{"ok":' } },
+                { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'true}' } },
+                { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 20 } },
+                { type: 'message_stop' },
+            ].map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join('');
+            // Split mid-record to exercise buffering across chunks.
+            const bytes = new TextEncoder().encode(sse);
+            return new Response(new ReadableStream({ start(controller) {
+                controller.enqueue(bytes.slice(0, 97)); controller.enqueue(bytes.slice(97)); controller.close();
+            } }), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+        };
+        const response = await requestPlannerResponse({ model: 'claude-fable-5-2', reasoning: { effort: 'high' },
+            instructions: 'Test', input: [{ role: 'user', content: [{ type: 'input_text', text: 'Test' }] }],
+            max_output_tokens: 200 }, AbortSignal.timeout(5000), 'test', { onUsage: event => events.push(event) });
+        assert.deepEqual(JSON.parse(response.output_text), { ok: true });
+        assert.equal(response.usage.input_tokens, 130);
+        assert.equal(events[0].outputTokens, 20);
+        assert.equal(events[0].model, 'claude-fable-5-2');
+        assert.equal(videoUsageCost(events[0]), 0.001606);
+    } finally { globalThis.fetch = oldFetch; }
+});
+
+test('placeholder dialogue entries are dropped instead of voiced', () => {
+    const plan = { segments: [{ shots: [{ dialogue: [
+        { speaker_id: 'A', text: 'Ten beers, wey.', spoken_text: 'Ten beers, wey.' },
+        { speaker_id: 'A', text: 'placeholder', spoken_text: 'placeholder', delivery: 'placeholder' },
+        { speaker_id: 'A', text: '[TBD]' },
+        { speaker_id: 'A', text: 'No placeholder here.' },
+    ] }] }] };
+    dropPlaceholderDialogue(plan);
+    assert.deepEqual(plan.segments[0].shots[0].dialogue.map(line => line.text), ['Ten beers, wey.', 'No placeholder here.']);
 });
 
 test('the served review page contains valid executable JavaScript', () => {

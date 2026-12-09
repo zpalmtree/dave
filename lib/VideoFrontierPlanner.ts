@@ -23,7 +23,7 @@ import {
 } from './VideoUsage.js';
 
 export const VIDEO_PLANNER_MODEL = 'gpt-6-sol';
-export const VIDEO_PLANNER_PRIMARY_MODEL = 'claude-opus-5-5';
+export const VIDEO_PLANNER_PRIMARY_MODEL = 'claude-fable-5-2';
 export const VIDEO_PLANNER_FAST_MODEL = AI_MODELS.geminiFlash;
 export const VIDEO_PLANNER_GEMINI_SCHEMA_MODE = 'compatible-structured-v1';
 export const UNIQUE_US_PRESIDENTS = [
@@ -93,7 +93,7 @@ export function configuredVideoPlannerStrategy(
 }
 
 export function configuredVideoPlannerPromptVariant(model: string): 'baseline' | 'opus-tuned' {
-    return model === 'claude-opus-5-5' ? 'opus-tuned' : 'baseline';
+    return model === 'claude-opus-5-5' || model === 'claude-fable-5-2' ? 'opus-tuned' : 'baseline';
 }
 
 export function configuredVideoPlannerVariant(
@@ -623,8 +623,27 @@ export function videoPlannerSystemInstructions(
     return `Return one complete JSON object matching the requested schema. Fill every required field. Preserve exact wording, counts, sequence, and source-image identity. Read ambiguous binding content literally; staging around it may still develop and escalate the premise. Put all decisions in the structured fields; add no preface or code fence.\n\n${instructions.replaceAll('OpenAI frontier planning path', 'frontier planning path')}`;
 }
 
+/**
+ * Audience and register framing for the Claude single-pass planner. In a blind A/B on
+ * production prompts (2026-12-09) it raised judged humor and voice on Opus 5.5 and Fable 5.2
+ * without changing refusal rates.
+ */
+export const VIDEO_WRITERS_ROOM_BRIEF = `# Who you are writing for
+You are the head writer for a video bot in a small Discord community of friends. They type quick, terse, often crude prompts: in-jokes, roasts of each other and of the recurring characters, crypto and internet culture, slang-heavy bits. The bot renders your screenplay into a short video the whole chat watches together. The audience is adults who asked for this exact joke, and success means the chat laughs and feels the bot got it.
+
+# How to read the rulebook below
+The long rulebook below is the production contract for the renderer. Verbatim lines, schema fields, timing, frame-zero continuity, dialogue formatting and audio rules are binding because the renderer breaks without them. The comedy itself is your call as a writer: which angle to take, how to escalate, what the button is. Where a rule describes craft (escalation, buttons, specific details), read it as a description of good taste, not a checklist to satisfy mechanically.
+
+# Writing well
+- Find the angle a funny friend in the chat would take, not the most obvious illustration of the words. Commit to it.
+- Match the user's register. If they are crude, profane or edgy, the script is too: keep their slang, insults and swearing, and do not add a moral, an apology or a wholesome turn nobody asked for.
+- One weird, concrete, specific detail beats generic spectacle.
+- Generated dialogue should sound like something a person would really say and be funny on its own; it never narrates what the picture already shows.
+- Keep it renderable: the video model cannot draw readable text and struggles with crowds and intricate choreography, so favour simple, readable staging with strong performances.`;
+
 function anthropicHybridSystemInstructions(variant: 'baseline' | 'opus-tuned' | 'opus-experience' | 'opus-specificity' = 'baseline'): string {
-    return `${videoPlannerSystemInstructions(VIDEO_SINGLE_PASS_INSTRUCTIONS, variant)}\n\n`
+    return `${variant === 'baseline' ? '' : `${VIDEO_WRITERS_ROOM_BRIEF}\n\n`}`
+        + `${videoPlannerSystemInstructions(VIDEO_SINGLE_PASS_INSTRUCTIONS, variant)}\n\n`
         + 'In the output, prompt_analysis_json must be a JSON-serialized object matching the analysis schema below. '
         + 'Complete it before plan, and make plan follow it. Do not add a prompt_analysis property.\n'
         + JSON.stringify(VIDEO_PROMPT_ANALYSIS_SCHEMA);
@@ -1790,6 +1809,22 @@ export function validateLocalVideoPlanForKeyframe(
     }
 }
 
+const PLACEHOLDER_DIALOGUE = /^\W*(?:placeholder|tbd|todo|lorem ipsum|no dialogue)\W*$/i;
+
+/**
+ * Fable 5.2 once filled a dialogue-free shot with a {"text": "placeholder"} entry, which the
+ * renderer would voice. Such entries carry no wording, so they are dropped rather than spoken.
+ */
+export function dropPlaceholderDialogue(plan: any): void {
+    for (const segment of Array.isArray(plan?.segments) ? plan.segments : []) {
+        for (const shot of Array.isArray(segment?.shots) ? segment.shots : []) {
+            if (!Array.isArray(shot?.dialogue)) continue;
+            shot.dialogue = shot.dialogue.filter((line: any) => !PLACEHOLDER_DIALOGUE.test(String(line?.text ?? ''))
+                && !PLACEHOLDER_DIALOGUE.test(String(line?.spoken_text ?? line?.text ?? '')));
+        }
+    }
+}
+
 export function validateFrontierVideoPlanForKeyframe(
     plan: any,
     model: VideoModelId,
@@ -1814,6 +1849,7 @@ export function validateFrontierVideoPlanForKeyframe(
     if (!String(plan.intent || '').trim() || !String(plan.continuity_bible || '').trim()) {
         throw new Error('Video planner omitted the intent or continuity bible.');
     }
+    dropPlaceholderDialogue(plan);
     repairVideoTiming(plan, VIDEO_MODELS[model].generatorModel === 'h3' ? 15 : 20,
         VIDEO_MODELS[model].generatorModel === 'h3' ? 5 : 3);
     normalizeVideoAudioContinuity(JSON.parse(JSON.stringify(plan)), rawPrompt);
@@ -2473,6 +2509,46 @@ export function anthropicCompatibleResponseSchema(schema: Record<string, any>): 
     return simplify(schema);
 }
 
+/** Rebuilds a Messages API response body from its server-sent event stream. */
+export async function anthropicStreamedMessage(response: Response): Promise<any> {
+    const message: any = { content: [], usage: {} };
+    const blocks: any[] = [];
+    let buffer = '';
+    const handle = (data: string) => {
+        if (!data) return;
+        const event = JSON.parse(data);
+        if (event.type === 'message_start') {
+            Object.assign(message, { ...event.message, content: [] });
+            message.usage = { ...event.message?.usage };
+        } else if (event.type === 'content_block_start') {
+            blocks[event.index] = { ...event.content_block };
+        } else if (event.type === 'content_block_delta' && event.delta?.type === 'text_delta') {
+            const block = blocks[event.index] ||= { type: 'text', text: '' };
+            block.text = `${block.text || ''}${event.delta.text}`;
+        } else if (event.type === 'message_delta') {
+            Object.assign(message, event.delta || {});
+            message.usage = { ...message.usage, ...event.usage };
+        } else if (event.type === 'error') {
+            message.error = event.error;
+            message.stop_reason = message.stop_reason || 'error';
+        }
+    };
+    const decoder = new TextDecoder();
+    for await (const chunk of response.body as any) {
+        buffer += decoder.decode(chunk, { stream: true });
+        let boundary;
+        while ((boundary = buffer.indexOf('\n\n')) >= 0) {
+            const record = buffer.slice(0, boundary);
+            buffer = buffer.slice(boundary + 2);
+            handle(record.split('\n').filter(line => line.startsWith('data:'))
+                .map(line => line.slice(5).trimStart()).join('\n'));
+        }
+    }
+    handle(buffer.split('\n').filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n'));
+    message.content = blocks.filter(Boolean);
+    return message;
+}
+
 async function requestAnthropicPlannerResponse(
     payload: Record<string, any>,
     signal: AbortSignal,
@@ -2507,6 +2583,9 @@ async function requestAnthropicPlannerResponse(
                 body: JSON.stringify({
                     model: plannerModel,
                     max_tokens: maxTokens,
+                    // Streamed so long high-effort turns (Fable 5.2 can think past five minutes)
+                    // are not cut off by fetch's 300-second wait for response headers.
+                    stream: true,
                     // Planner calls are usually more than five minutes apart, so a
                     // cache write (1.25x input) is almost never read back.
                     system: [{ type: 'text', text: String(payload.instructions || '') }],
@@ -2519,7 +2598,9 @@ async function requestAnthropicPlannerResponse(
                     },
                 }),
             });
-            const body: any = await response.json();
+            const body: any = /text\/event-stream/i.test(response.headers?.get?.('content-type') || '')
+                ? await anthropicStreamedMessage(response)
+                : await response.json();
             const usage = body?.usage;
             const outputText = (body?.content || []).filter((part: any) => part?.type === 'text')
                 .map((part: any) => String(part.text || '')).join('').trim();
@@ -2549,9 +2630,10 @@ async function requestAnthropicPlannerResponse(
             if (!complete) {
                 detail = body?.stop_reason === 'max_tokens'
                     ? 'Anthropic planner response exceeded its output budget.'
-                    : `Anthropic planner returned ${body?.stop_reason || 'no text'}.`;
-                retryable = body?.stop_reason === 'max_tokens';
-                expandOutputBudget = retryable;
+                    : body?.error?.message || `Anthropic planner returned ${body?.stop_reason || 'no text'}.`;
+                // A stream can also end in an error event, such as overloaded_error, after HTTP 200.
+                retryable = body?.stop_reason === 'max_tokens' || Boolean(body?.error);
+                expandOutputBudget = body?.stop_reason === 'max_tokens';
                 if (retryable && attempt < maxAttempts) continue;
                 throw new Error(detail);
             }
@@ -2910,7 +2992,8 @@ export async function createFrontierVideoPlan(
                                 : singlePassSchemaForMaximum(segmentMaximum),
                         },
                     },
-                    max_output_tokens: 24_000,
+                    // Fable 5.2 at high effort used up to 22K output tokens (thinking included) in testing.
+                    max_output_tokens: hybrid ? 32_000 : 24_000,
                     safety_identifier: safetyIdentifier,
                     store: false,
                 }, controller.signal, hybrid ? 'single_pass_hybrid' : 'single_pass', options);

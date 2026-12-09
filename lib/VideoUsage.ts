@@ -198,6 +198,9 @@ export function videoUsageCost(usage: VideoProviderUsage): number {
     if (usage.model === 'claude-opus-5-5') {
         return (input * 4 + output * 20 + cacheRead * 0.2 + cacheWrite * 5) / 1_000_000;
     }
+    if (usage.model === 'claude-fable-5-2') {
+        return (input * 8 + output * 40 + cacheRead * 0.2 + cacheWrite * 10) / 1_000_000;
+    }
     if (usage.model.startsWith('muse-wonder-1')) {
         return (input * 4 + output * 20 + cacheRead * 0.2 + cacheWrite * 4) / 1_000_000;
     }
