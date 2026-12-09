@@ -640,7 +640,7 @@ test('broker persists recovery and requires every recorded scene for the matchin
         };
         assert.equal((await request('plan')).status, 200);
         assert.equal((await broker.get('SELECT planner_model FROM video_jobs WHERE public_id=?', [id])).planner_model,
-            'claude-opus-5-5', 'A recovery plan records the configured planner rather than the Sol constant.');
+            'claude-fable-5-2', 'A recovery plan records the configured planner rather than the Sol constant.');
         assert.equal((await request('image', { segment_index: 0 })).status, 200);
         expectedAspect = '1:1';
         assert.equal((await request('image', { segment_index: 0, aspect_ratio: '1:1' })).status, 200);

@@ -246,9 +246,16 @@ test('fast planner and reasoning variants are explicit and fingerprinted', () =>
     }), 'single-pass');
 });
 
-test('production video routing uses the reviewed Opus configuration and keeps Sol configurable', () => {
-    assert.equal(VIDEO_PLANNER_PRIMARY_MODEL, 'claude-opus-5-5');
+test('production video routing uses the reviewed Fable configuration and keeps Opus and Sol configurable', () => {
+    assert.equal(VIDEO_PLANNER_PRIMARY_MODEL, 'claude-fable-5-2');
     assert.deepEqual(configuredPrimaryVideoPlannerOptions('video-channel', {}), {
+        plannerModel: 'claude-fable-5-2',
+        plannerStrategy: 'hybrid-single-pass',
+        plannerPromptVariant: 'opus-tuned',
+        analysisReasoningEffort: 'high',
+        screenplayReasoningEffort: 'high',
+    });
+    assert.deepEqual(configuredPrimaryVideoPlannerOptions('video-channel', { VIDEO_PLANNER_MODEL: 'claude-opus-5-5' }), {
         plannerModel: 'claude-opus-5-5',
         plannerStrategy: 'hybrid-single-pass',
         plannerPromptVariant: 'opus-tuned',
