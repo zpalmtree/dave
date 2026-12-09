@@ -210,16 +210,23 @@ async function masterClaudeHandler(options: ClaudeHandlerOptions): Promise<Claud
 
         // Add web search tool if enabled
         if (enableWebSearch) {
-            // Keep the basic search tool: on Fable 5.2 the dynamic-filtering
-            // web_search_20260318 spends its one allowed search inside code
-            // execution and often answers with nothing (tested 2026-12-09).
+            // The 2026 tools filter results in code before Claude reads them,
+            // so answers no longer paste raw search results. Fetch reads pages
+            // users link and pages found by search. SDK 0.41 only types the
+            // 2025 search tool, hence the cast.
             completionOptions.tools = [
                 {
-                    type: "web_search_20250305",
+                    type: "web_search_20260318",
                     name: "web_search",
-                    max_uses: 1,
-                }
-            ];
+                    max_uses: 5,
+                },
+                {
+                    type: "web_fetch_20260318",
+                    name: "web_fetch",
+                    max_uses: 3,
+                    max_content_tokens: 20000,
+                },
+            ] as unknown as Anthropic.MessageCreateParams['tools'];
         }
 
         let requestMessages = messages;
