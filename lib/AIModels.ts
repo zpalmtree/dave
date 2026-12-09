@@ -1,16 +1,20 @@
 /* Active provider model inventory. Keep custom fine-tunes pinned until a
  * replacement fine-tune has been trained and validated. */
 export const AI_MODELS = {
-    claudeChat: 'claude-opus-5',
-    openAIChat: 'gpt-6-sol',
+    /* Discord $claude chat runs on Anthropic's top widely released model. */
+    claudeChat: 'claude-fable-5-2',
+    openAIChat: 'gpt-6.2-sol',
     openAITranscription: 'gpt-transcribe',
     /* Sunburst preserves detail for edits and reference-based video keyframes. */
-    openAIImage: 'gpt-image-2.5-sunburst',
+    openAIImage: 'gpt-image-2.6-sunburst',
     /* Flare handles everyday image generation with lower latency. */
-    openAICImage: 'gpt-image-2.5-flare',
-    geminiChat: 'gemini-3.8-flash',
+    openAICImage: 'gpt-image-2.6-flare',
+    /* Discord $gemini chat runs on the Gemini 4 frontier model. */
+    geminiChat: 'gemini-4-carbon',
+    /* Video planning, review and edit-intent calls are tuned for Flash. */
+    geminiFlash: 'gemini-3.8-flash',
     geminiPromptClassifier: 'gemini-3.5-flash-lite',
-    geminiImage: 'gemini-nano-banana-2.1',
+    geminiImage: 'gemini-nano-banana-3',
     grokChat: 'grok-4.7',
     /* A/B testing found 4.5 faster and more natural for Discord recaps. */
     grokSummary: 'grok-4.5-latest',

@@ -27,8 +27,8 @@ const anthropic = new Anthropic({
 
 const DEFAULT_SETTINGS = {
     model: AI_MODELS.claudeChat,
-    // Claude 5 thinking shares this budget with the answer.
-    maxTokens: 4096,
+    // Fable 5.2 always thinks, and thinking shares this budget with the answer.
+    maxTokens: 8192,
     effort: 'medium',
     bannedUsers: ['663270358161293343'],
 };
@@ -38,7 +38,7 @@ const REFUSAL_FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 const chatHistoryCache = new PrivacyAwareHistoryCache<Anthropic.MessageParam[]>();
 const MAX_PAUSE_TURN_CONTINUATIONS = 2;
 const MAX_EMPTY_RESPONSE_RETRIES = 1;
-const MAX_TOKENS_CEILING = 8192;
+const MAX_TOKENS_CEILING = 16000;
 
 interface ClaudeHandlerOptions {
     msg: Message;
@@ -210,6 +210,9 @@ async function masterClaudeHandler(options: ClaudeHandlerOptions): Promise<Claud
 
         // Add web search tool if enabled
         if (enableWebSearch) {
+            // Keep the basic search tool: on Fable 5.2 the dynamic-filtering
+            // web_search_20260318 spends its one allowed search inside code
+            // execution and often answers with nothing (tested 2026-12-09).
             completionOptions.tools = [
                 {
                     type: "web_search_20250305",

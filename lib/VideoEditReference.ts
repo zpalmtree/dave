@@ -21,7 +21,7 @@ export function validateVideoEditReference(value: unknown): string {
 export async function describeVideoEditReference(
     image: { bytes: Buffer; mimeType: string }, hooks: VideoProviderHooks = {},
 ): Promise<string> {
-    const model = AI_MODELS.geminiChat;
+    const model = AI_MODELS.geminiFlash;
     const stage = 'video_edit_reference';
     const instruction = VIDEO_EDIT_REFERENCE_INSTRUCTION;
     const parts = [{ inlineData: { mimeType: image.mimeType, data: image.bytes.toString('base64') } }];

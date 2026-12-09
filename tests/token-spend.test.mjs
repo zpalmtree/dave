@@ -21,6 +21,16 @@ test('resolves pricing for exact model ids', () => {
     assert.equal(pricing.output, 25);
 });
 
+test('prices every active chat and image model', async () => {
+    const { AI_MODELS } = await import('../dist/AIModels.js');
+    for (const model of Object.values(AI_MODELS)) {
+        if (model.startsWith('gpt-image-')) continue; // billed through the chat model's perImage
+        assert.ok(resolveModelPricing(model), `missing pricing for ${model}`);
+    }
+    assert.equal(resolveModelPricing('claude-fable-5-2').input, 8);
+    assert.equal(resolveModelPricing('gpt-6.2-sol').cacheRead, 0.1);
+});
+
 test('resolves pricing for versioned model ids by longest prefix', () => {
     assert.ok(resolveModelPricing('grok-4.5-latest'));
     assert.ok(resolveModelPricing('grok-4.6-2026-08-01'));

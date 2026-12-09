@@ -120,7 +120,7 @@ export async function writeRemakePrompt(request: RemakePromptRequest, hooks: Vid
         || !pictures.length || pictures.length > 4
         || pictures.some(p => p.frame !== null && (!Number.isInteger(p.frame) || p.frame < 0 || p.frame >= frames)))
         throw new Error('Invalid Remake prompt request.');
-    const model = AI_MODELS.geminiChat;
+    const model = AI_MODELS.geminiFlash;
     const stage = 'video_edit_remake_prompt';
     const image = (value: RemakeImage) => ({ inlineData: { mimeType: value.mimeType, data: value.bytes.toString('base64') } });
     const held = frames <= sourceFrames ? ''

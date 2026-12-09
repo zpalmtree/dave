@@ -16,12 +16,14 @@ import {
     resolvedOpenAIServiceTier,
 } from './VideoUsage.js';
 
-export const VIDEO_KEYFRAME_MODEL = AI_MODELS.geminiImage;
+/* Keyframe models stay on the versions the identity and review checks were
+ * calibrated on; move them only after a keyframe benchmark. */
+export const VIDEO_KEYFRAME_MODEL = 'gemini-nano-banana-2.1';
 export const VIDEO_KEYFRAME_FAST_MODEL = 'gemini-3.1-flash-image';
 export const VIDEO_KEYFRAME_FAST_LITE_MODEL = 'gemini-3.1-flash-lite-image';
 export const VIDEO_KEYFRAME_PROVIDER = 'gemini';
-export const VIDEO_KEYFRAME_FALLBACK_MODEL = AI_MODELS.openAIImage;
-export const VIDEO_KEYFRAME_REVIEW_MODEL = AI_MODELS.openAIChat;
+export const VIDEO_KEYFRAME_FALLBACK_MODEL = 'gpt-image-2.5-sunburst';
+export const VIDEO_KEYFRAME_REVIEW_MODEL = 'gpt-6-sol';
 export const VIDEO_KEYFRAME_REVIEW_TIMEOUT_MS = 75_000;
 export const VIDEO_KEYFRAME_MAX_BYTES = 25 * 1024 * 1024;
 export const VIDEO_KEYFRAME_FAST_GATE_HEDGE_DELAY_MS = 12_000;

@@ -361,7 +361,8 @@ export async function handleGemini(msg: Message, args: string, options: GeminiOp
     try {
         const {
             systemPrompt = "You are Gemini, a helpful and versatile AI. You can provide both text responses and generate images. Keep responses concise and informative.",
-            maxOutputTokens = 1024,
+            // Gemini 4 Carbon's thinking shares this budget with the reply.
+            maxOutputTokens = 8192,
             imageOnly = false // When true, prioritize image output with minimal text
         } = options;
 

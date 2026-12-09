@@ -178,7 +178,7 @@ async function planContracts(job, plan, targets, contractPlanner) {
                 .map(([key, nested]) => [key, stripUnsupported(nested)]));
         };
         const response = await client.models.generateContent({
-            model: AI_MODELS.geminiChat,
+            model: AI_MODELS.geminiFlash,
             contents: [{ role: 'user', parts: [{ text: inputText }] }],
             config: {
                 systemInstruction: instructions,
@@ -197,7 +197,7 @@ async function planContracts(job, plan, targets, contractPlanner) {
             contracts,
             report: {
                 duration_seconds: (performance.now() - started) / 1000,
-                model: response.modelVersion || AI_MODELS.geminiChat,
+                model: response.modelVersion || AI_MODELS.geminiFlash,
                 usage: response.usageMetadata || null,
             },
         };

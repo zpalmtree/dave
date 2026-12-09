@@ -5,7 +5,7 @@ import { config } from './Config.js';
 import { geminiCompatibleResponseSchema } from './VideoFrontierPlanner.js';
 import { VideoProviderHooks, geminiVideoUsage, videoRequestInputTokenBound } from './VideoUsage.js';
 
-export const VIDEO_SEGMENT_KEYFRAME_PLANNER_MODEL = AI_MODELS.geminiChat;
+export const VIDEO_SEGMENT_KEYFRAME_PLANNER_MODEL = AI_MODELS.geminiFlash;
 
 const MOTION_FIELDS = [
     'subject_orientation',

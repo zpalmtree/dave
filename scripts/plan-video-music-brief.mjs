@@ -101,7 +101,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     if (!process.argv[2]) throw Error('Usage: node scripts/plan-video-music-brief.mjs options.json');
     const options = JSON.parse(await readFile(process.argv[2], 'utf8'));
     const [{ GoogleGenAI }, { config }, { AI_MODELS }] = await Promise.all([import('@google/genai'), import('../dist/Config.js'), import('../dist/AIModels.js')]);
-    const result = await planMusicBrief({ ...options, model: options.model || AI_MODELS.geminiChat,
+    const result = await planMusicBrief({ ...options, model: options.model || AI_MODELS.geminiFlash,
         client: new GoogleGenAI({ apiKey: config.geminiApiKey, apiVersion: 'v1alpha' }) });
     console.log(JSON.stringify({ status: result.status, style: result.brief?.style }));
 }

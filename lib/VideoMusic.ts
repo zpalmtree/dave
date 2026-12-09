@@ -49,7 +49,7 @@ export async function recoveryMusic(operation: string, job: any, state: any, bod
         const score = operation === 'music-edit' ? media(body.score) : null;
         const scoreSeconds = score ? duration(body.score_seconds) : 0;
         if (preview.length + (score?.length || 0) > 17_000_000) throw new Error('Music evidence exceeds request limit');
-        const fingerprint = hash(JSON.stringify({ version: VERSION, operation, model: AI_MODELS.geminiChat,
+        const fingerprint = hash(JSON.stringify({ version: VERSION, operation, model: AI_MODELS.geminiFlash,
             contract: state.prepared.contract_hash, prompt: job.prompt, preview: hash(preview),
             score: score ? hash(score) : null, seconds, scoreSeconds }));
         const prior = state[operation];
@@ -80,12 +80,12 @@ export async function recoveryMusic(operation: string, job: any, state: any, bod
         try {
             if (operation === 'music-brief') {
                 const seed = parseInt(hash(job.public_id).slice(0, 8), 16);
-                const generated = await requestMusicBrief(tracked, { model: AI_MODELS.geminiChat, prompt: job.prompt,
+                const generated = await requestMusicBrief(tracked, { model: AI_MODELS.geminiFlash, prompt: job.prompt,
                     previewData: preview, seed, seconds: Math.min(60, Math.max(40, seconds + 15)) });
                 result = { status: 'ready', brief: generated.brief, spec: generated.spec };
             } else {
                 if (state['music-brief']?.result?.status !== 'ready') throw new Error('No approved music brief');
-                const generated = await requestEdit(tracked, { model: AI_MODELS.geminiChat, videoSeconds: seconds, scoreSeconds,
+                const generated = await requestEdit(tracked, { model: AI_MODELS.geminiFlash, videoSeconds: seconds, scoreSeconds,
                     parts: [
                         { text: `VIDEO: finished delivery footage and scene audio, ${seconds} seconds, clock starts at zero.` },
                         { inlineData: { mimeType: 'video/mp4', data: preview }, videoMetadata: { fps: 4 } },

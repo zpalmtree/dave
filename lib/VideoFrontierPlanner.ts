@@ -24,7 +24,7 @@ import {
 
 export const VIDEO_PLANNER_MODEL = 'gpt-6-sol';
 export const VIDEO_PLANNER_PRIMARY_MODEL = 'claude-opus-5-5';
-export const VIDEO_PLANNER_FAST_MODEL = AI_MODELS.geminiChat;
+export const VIDEO_PLANNER_FAST_MODEL = AI_MODELS.geminiFlash;
 export const VIDEO_PLANNER_GEMINI_SCHEMA_MODE = 'compatible-structured-v1';
 export const UNIQUE_US_PRESIDENTS = [
     'George Washington',
