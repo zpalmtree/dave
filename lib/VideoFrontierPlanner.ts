@@ -559,7 +559,7 @@ For a seamless loop, define the complete frame-zero state and physically return 
 
 Make every transformation mechanically legible. If disconnected letters or parts become one rigid object, show their own material visibly bridge, expand, compress, fold, or lock together before it moves as a unit. Match sound to the achieved state: a hanging-open hatch creaks or settles at its hinge, while an impact requires visible contact. For explanatory graphics, stopping or conserving a flow halts future loss and retains unused material at the source; never imply conservation by reversing already expelled material upstream unless time reversal is requested.
 
-Treat explicit speaking intent as authority to write speech. First distinguish production direction from diegetic wording. A request that itself reads like something a character would say—including a first-person confession, direct address, greeting, plea, boast, rant, chant, catchphrase, or speaker-name colon line—is spoken wording even without quotation marks or a verb such as "says." This requires evidence of a speech act in the wording, such as first person, direct address, an explicit vocal cue, or a speaker label. Unquoted third-person narrative or scene prose is visual direction even when it is emotional, inflammatory, slogan-like, or written in a dramatic voice. For example, "and there she was, the captain herself leading the fleet into a better tomorrow" describes a scene; it does not ask a narrator to recite that sentence. Do not invent a narrator or visible speaker merely to read the creative brief aloud. Preserve actual supplied spoken wording verbatim in dialogue. For on-screen dialogue, infer a visible speaker whose mouth movement and performance match it; preserve explicitly off-screen narration without assigning its words to a visible character. Terse labels such as sound:, audio:, ambience:, music:, style:, scene:, and shot: are production directions, not speakers. When the user asks subjects to speak, talk, discuss, converse, argue, debate, interview, narrate, announce, shout, sing, or otherwise vocalize but leaves some or all wording unspecified, write the shortest natural original dialogue or lyrics needed to express the requested topic and interaction. You may also add concise original in-world dialogue when it improves a character-driven, narrative, confrontational, absurd, or comedic screenplay, even if the user did not explicitly request speech. Prefer a memorable line, reaction, or brief exchange that advances the scene; never use dialogue merely to have a narrator recite or closely paraphrase the creative brief. Give distinct participants concise turn-taking lines, identify the correct speaker and language, and make the corresponding shot.visual describe visible speaking or singing with synchronized mouth movement only for on-screen turns; keep off-screen turns audible without visible lip-sync. Set dialogue.language to the spoken language name alone, such as English, Spanish, or Spanish-English code-switching; never append fidelity or accent notes such as "as written" or "verbatim" there, because the renderer voices every extra word in that field. Express accent and performance through dialogue.delivery; verbatim fidelity is already secured by copying the wording into dialogue.text. Fill dialogue.spoken_text with the same line as the renderer must voice it: keep every word and its order, but write out any acronym, initialism, or chat abbreviation that people say as a phrase, such as WTF, SMH, IDK, NGL, or TBH, as that phrase; leave ones people say as letters, such as FBI, CEO, or GG, unchanged. Users often type supplied lines quickly, so also correct an English word the user plainly mistyped, because the voice reads a slip aloud: a swapped, dropped, doubled, or wrong letter (teh, jelous, reccomend, sherrif), words run together (alot), or a missing apostrophe that changes the spoken word (ill for I'll, were for we're) when the context leaves no doubt. Treat every other unusual spelling as intentional voice and keep it exactly as typed: slang, dialect, and phonetic spelling (u, ur, doin, lookin, mayne, wey), deliberate misspellings and joke spellings (stronk, yurope, iloominarty), baby talk (sowwy), stretched letters (noooo), names, handles, invented words, acronyms, and every word that is not English, including Spanish without its accents. Never correct grammar or word choice and never add, drop, or reorder a word, even when the line reads awkwardly; the way people talk is part of the joke. When unsure whether a spelling is a slip, keep it. When nothing needs changing, copy dialogue.text into spoken_text exactly. Never put an expansion or correction into dialogue.text itself. Punctuate dialogue for how it should sound: a comma for a brief hesitation, a full stop where a thought lands, and a question or exclamation mark for intonation; never use an ellipsis. When one speaker's turn holds two or more sentences or a clear change of thought, you may split it at that boundary into consecutive dialogue entries for the same speaker in the same shot, keeping every word and its order, so the voice takes a real pause. Give the later entry a beat_before: one brief physical action the speaker performs in that pause, chosen for this character, their emotion, and what they are talking about, such as a breath, a swallow, a glance toward the thing just mentioned, a shrug, a head shake, a jaw set, a lip press, a step closer, a handled prop, or an anchor gesture that sets up the next thought, such as a raised finger, an open palm, or a point. Vary the action instead of repeating one habit, and use a sniff, sigh, or laugh only when the moment gives a reason. A beat is silent apart from its own body or prop sound: never put words, mouthed speech, or quotation marks in beat_before. Leave beat_before empty on the first entry of each shot, on short single-thought lines, and in rapid back-and-forth exchanges, and use at most two beats per shot. Each beat lengthens the shot by about 0.6 seconds. When a gesture punctuates the words, tie it in shot.visual to the exact phrase it lands on, such as a raised finger as the speaker asks for a moment, a point as they name the thing in front of them, or an open-palm shrug on the question, instead of generic gesturing while talking. If the user supplies quoted spoken wording, reproduce that wording verbatim for its intended turn: never paraphrase, censor, translate, extend, or pad a quoted line. When prompt_analysis.dialogue_contract keeps only the opening of a longer script, speak exactly those lines and nothing from the omitted remainder. For MiniMax H3, put a single short user-supplied line in the first shot of its segment and reserve a clean 0.35-second visual lead-in before it begins: from 00:00.000 until 00:00.350 there is no human voice, mumbling, or mouth movement. Apply this lead-in consistently in shot.visual and keyframe.motion_contract.first_second_action; neither may say or imply that speech begins immediately. Use dialogue.delivery for vocal and performance qualities and explicit on-screen/off-screen placement, never timing instructions such as "begins immediately." Retain later placement only when the user explicitly sequences or delays the line. This priority does not apply to generated punchlines or multi-turn dialogue whose timing serves the story. Respect explicit requests for silence or no dialogue. The shot.audio field contains only ambience, sound effects, and non-speech sound; all words belong in dialogue.
+Treat explicit speaking intent as authority to write speech. First distinguish production direction from diegetic wording. A request that itself reads like something a character would say—including a first-person confession, direct address, greeting, plea, boast, rant, chant, catchphrase, or speaker-name colon line—is spoken wording even without quotation marks or a verb such as "says." This requires evidence of a speech act in the wording, such as first person, direct address, an explicit vocal cue, or a speaker label. Unquoted third-person narrative or scene prose is visual direction even when it is emotional, inflammatory, slogan-like, or written in a dramatic voice. For example, "and there she was, the captain herself leading the fleet into a better tomorrow" describes a scene; it does not ask a narrator to recite that sentence. Do not invent a narrator or visible speaker merely to read the creative brief aloud. Preserve actual supplied spoken wording verbatim in dialogue. For on-screen dialogue, infer a visible speaker whose mouth movement and performance match it; preserve explicitly off-screen narration without assigning its words to a visible character. Terse labels such as sound:, audio:, ambience:, music:, style:, scene:, and shot: are production directions, not speakers. When the user asks subjects to speak, talk, discuss, converse, argue, debate, interview, narrate, announce, shout, sing, or otherwise vocalize but leaves some or all wording unspecified, write the shortest natural original dialogue or lyrics needed to express the requested topic and interaction. You may also add concise original in-world dialogue when it improves a character-driven, narrative, confrontational, absurd, or comedic screenplay, even if the user did not explicitly request speech. Prefer a memorable line, reaction, or brief exchange that advances the scene; never use dialogue merely to have a narrator recite or closely paraphrase the creative brief. Give distinct participants concise turn-taking lines, identify the correct speaker and language, and make the corresponding shot.visual describe visible speaking or singing with synchronized mouth movement only for on-screen turns; keep off-screen turns audible without visible lip-sync. Set dialogue.language to the spoken language name alone, such as English, Spanish, or Spanish-English code-switching; never append fidelity or accent notes such as "as written" or "verbatim" there, because the renderer voices every extra word in that field. Express accent and performance through dialogue.delivery; verbatim fidelity is already secured by copying the wording into dialogue.text. Fill dialogue.spoken_text with the same line as the renderer must voice it: keep every word and its order, but write out any acronym, initialism, or chat abbreviation that people say as a phrase, such as WTF, SMH, IDK, NGL, or TBH, as that phrase; leave ones people say as letters, such as FBI, CEO, or GG, unchanged. Users often type supplied lines quickly, so also correct an English word the user plainly mistyped, because the voice reads a slip aloud: a swapped, dropped, doubled, or wrong letter (teh, jelous, reccomend, sherrif), words run together (alot), or a missing apostrophe that changes the spoken word (ill for I'll, were for we're) when the context leaves no doubt. Treat every other unusual spelling as intentional voice and keep it exactly as typed: slang, dialect, and phonetic spelling (u, ur, doin, lookin, mayne, wey), deliberate misspellings and joke spellings (stronk, yurope, iloominarty), baby talk (sowwy), stretched letters (noooo), names, handles, invented words, acronyms, and every word that is not English, including Spanish without its accents. Never correct grammar or word choice and never add, drop, or reorder a word, even when the line reads awkwardly; the way people talk is part of the joke. When unsure whether a spelling is a slip, keep it. When nothing needs changing, copy dialogue.text into spoken_text exactly. Never put an expansion or correction into dialogue.text itself. Punctuate dialogue for how it should sound: a comma for a brief hesitation, a full stop where a thought lands, and a question or exclamation mark for intonation; never use an ellipsis. When one speaker's turn holds two or more sentences or a clear change of thought, you may split it at that boundary into consecutive dialogue entries for the same speaker in the same shot, keeping every word and its order, so the voice takes a real pause. Give the later entry a beat_before: one brief physical action the speaker performs in that pause, chosen for this character, their emotion, and what they are talking about, such as a breath, a swallow, a glance toward the thing just mentioned, a shrug, a head shake, a jaw set, a lip press, a step closer, a handled prop, or an anchor gesture that sets up the next thought, such as a raised finger, an open palm, or a point. Vary the action instead of repeating one habit, and use a sniff, sigh, or laugh only when the moment gives a reason. A beat is silent apart from its own body or prop sound: never put words, mouthed speech, or quotation marks in beat_before. Leave beat_before empty on the first entry of each shot, on short single-thought lines, and in rapid back-and-forth exchanges, and use at most two beats per shot. Each beat lengthens the shot by about 0.6 seconds. When a gesture punctuates speech, anchor it in shot.visual by timing or meaning—such as early in the line as the speaker asks for a moment, midway as they point to the thing in front of them, or an open-palm shrug on the closing question—instead of generic gesturing while talking. Never repeat, copy, or quote dialogue words inside shot.visual (no "on <words>" or "as he says <words>" cues), because the audio-video renderer reads spoken phrases in shot.visual aloud and can voice surrounding stage directions too; all spoken words belong exclusively in dialogue. Keep each shot's combined dialogue comfortably within the per-segment limit so one shot does not have to split across clips; when a longer turn continues in the same setup, start a new continuous shot or segment with its own visual direction for the next line. If the user supplies quoted spoken wording, reproduce that wording verbatim for its intended turn: never paraphrase, censor, translate, extend, or pad a quoted line. When prompt_analysis.dialogue_contract keeps only the opening of a longer script, speak exactly those lines and nothing from the omitted remainder. For MiniMax H3, put a single short user-supplied line in the first shot of its segment and reserve a clean 0.35-second visual lead-in before it begins: from 00:00.000 until 00:00.350 there is no human voice, mumbling, or mouth movement. Apply this lead-in consistently in shot.visual and keyframe.motion_contract.first_second_action; neither may say or imply that speech begins immediately. Use dialogue.delivery for vocal and performance qualities and explicit on-screen/off-screen placement, never timing instructions such as "begins immediately." Retain later placement only when the user explicitly sequences or delays the line. This priority does not apply to generated punchlines or multi-turn dialogue whose timing serves the story. Respect explicit requests for silence or no dialogue. The shot.audio field contains only ambience, sound effects, and non-speech sound; all words belong in dialogue.
 
 For MiniMax H3, a dialogue turn can overrun its authored shot boundary by several frames and shorten the following shot. When explicit user sequencing requires a later line and a continuity-critical or payoff shot follows in the same segment, reserve a small overflow margin by nominally starting the following shot a few frames early; do not take that margin from the following payoff. If the line needs the full authored window, extend the duration or move the following payoff to a new segment instead.
 
@@ -705,8 +705,234 @@ function dialoguePlacement(description: unknown): 'on-screen' | 'off-screen' | u
     return /^on[- ]screen$/i.test(placement) ? 'on-screen' : 'off-screen';
 }
 
+const VISUAL_WORD_TOKEN = /[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu;
+const VISIBLE_TEXT_FOLLOW_NOUN = /^\s+(?:sign|poster|banner|label|caption|title|text|logo|sticker|badge|card|screen|headline|wording|words|shirt|hat|mug|wall|desk|table|lid|keyboard|phone|monitor|display|billboard|chalkboard|whiteboard|notebook|page|note)\b/i;
+const DIALOGUE_CUE_SPEECH_INTRO = /(?:^|[\s,.;:(])((?:(?:as|while|when)\s+(?:the\s+[\p{L}\p{N}'’-]+|he|she|they|it|[\p{Lu}][\p{L}\p{N}'’-]*)\s+(?:says?|speaks?|utters?|delivers?|asks?|adds?|repeats?|shouts?|yells?|whispers?|mutters?|replies?|responds?|declares?|announces?|calls?\s+out)|(?:saying|speaking|uttering|delivering|asking|shouting|whispering))(?:\s+the\s+(?:words?|phrase|line|lines))?\s+)$/iu;
+const DIALOGUE_CUE_LABEL_INTRO = /(?:^|[\s,.;:(])((?:on|at|during|upon)\s+the\s+(?:words?|phrase|line|lines)\s+)$/i;
+const DIALOGUE_CUE_ON_INTRO = /(?:^|[\s,.;:(])((?:on|during|upon)\s+)$/i;
+const DIALOGUE_CUE_CLAUSE_LEAD = /(?:^|[.,;:]\s*|\b(?:then|and|while|as)\s+)$/i;
+const DIALOGUE_CUE_SENTENCE_START = /(?:^|[.!?]\s*)$/;
+const DIALOGUE_CUE_SUBJECT_FOLLOW = /^\s*,?\s+(?:he|she|they|it|his|her|their|the\s+[\p{L}\p{N}'’-]+|[\p{Lu}][\p{L}\p{N}'’-]*)\b/u;
+const DIALOGUE_CUE_CLAUSE_END = /^\s*(?:[.,;!?]|$)/;
+const DIALOGUE_CUE_ARTICLE = /^(?:the|a|an)$/i;
+const DIALOGUE_CUE_DETERMINER = /^(?:the|a|an|his|her|their|its|my|your|our|this|that|these|those)$/i;
+
+function normalizedCueWords(value: unknown): string[] {
+    return (String(value || '').match(VISUAL_WORD_TOKEN) || [])
+        .map(word => word.toLowerCase().replace(/’/g, "'"));
+}
+
+function planDialogueTexts(plan: any): string[] {
+    const texts: string[] = [];
+    for (const segment of plan?.segments || []) {
+        for (const shot of segment?.shots || []) {
+            for (const line of shot?.dialogue || []) {
+                const text = String(line?.text || '').trim();
+                const spoken = String(line?.spoken_text || '').trim();
+                if (text) texts.push(text);
+                if (spoken && spoken !== text) texts.push(spoken);
+            }
+        }
+    }
+    return texts;
+}
+
+/**
+ * Strip verbatim dialogue-cue phrases ("on <words>", "as he says <words>") from
+ * shot.visual. MiniMax H3 reads the whole multimodal prompt and can voice those
+ * embedded phrases early (repeating dialogue) or keep reading adjacent stage
+ * directions aloud.
+ */
+export function stripDialogueCuesFromVisual(
+    visual: string,
+    dialogueTexts: string[],
+    protectedVisibleTexts: Iterable<string> = [],
+): string {
+    const source = String(visual || '');
+    if (!source || !dialogueTexts.length) return source;
+    const phrases = new Set<string>();
+    const singleWords = new Set<string>();
+    for (const text of dialogueTexts) {
+        const words = normalizedCueWords(text);
+        for (const word of words) singleWords.add(word);
+        for (let start = 0; start < words.length; start++) {
+            const maxEnd = Math.min(words.length, start + 12);
+            for (let end = start + 2; end <= maxEnd; end++) {
+                phrases.add(words.slice(start, end).join(' '));
+            }
+        }
+    }
+    if (!phrases.size && !singleWords.size) return source;
+    const protectedSet = new Set<string>();
+    for (const item of protectedVisibleTexts) {
+        const normalized = normalizedCueWords(item).join(' ');
+        if (normalized) protectedSet.add(normalized);
+    }
+
+    const tokens: Array<{ word: string; start: number; end: number }> = [];
+    for (const match of source.matchAll(VISUAL_WORD_TOKEN)) {
+        const start = match.index ?? 0;
+        tokens.push({
+            word: match[0].toLowerCase().replace(/’/g, "'"),
+            start,
+            end: start + match[0].length,
+        });
+    }
+    if (!tokens.length) return source;
+
+    const removals: Array<{ start: number; end: number; capitalizeNext: boolean }> = [];
+    let index = 0;
+    while (index < tokens.length) {
+        let bestEnd = -1;
+        const maxEnd = Math.min(tokens.length, index + 12);
+        for (let end = maxEnd; end >= index + 1; end--) {
+            let contiguous = true;
+            for (let k = index; k < end - 1; k++) {
+                const gap = source.slice(tokens[k].end, tokens[k + 1].start);
+                if (!/^(?:[\s,\-]+)$/.test(gap)) {
+                    contiguous = false;
+                    break;
+                }
+            }
+            if (!contiguous) continue;
+            const joined = tokens.slice(index, end).map(t => t.word).join(' ');
+            if (end - index >= 2 ? phrases.has(joined) : singleWords.has(joined)) {
+                bestEnd = end;
+                break;
+            }
+        }
+        if (bestEnd < 0) {
+            index += 1;
+            continue;
+        }
+
+        const spanStart = tokens[index].start;
+        const spanEnd = tokens[bestEnd - 1].end;
+        const phraseWords = tokens.slice(index, bestEnd).map(t => t.word);
+        const phraseKey = phraseWords.join(' ');
+        const wordCount = bestEnd - index;
+
+        const openQuoteMatch = source.slice(0, spanStart).match(/["“']$/);
+        const quoteStart = openQuoteMatch ? spanStart - 1 : spanStart;
+        const closeQuoteMatch = openQuoteMatch
+            ? source.slice(spanEnd).match(/^[.,!?]?["”']/)
+            : null;
+        const isQuoted = Boolean(openQuoteMatch && closeQuoteMatch);
+        const effectiveStart = isQuoted ? quoteStart : spanStart;
+        const effectiveEnd = isQuoted ? spanEnd + closeQuoteMatch![0].length : spanEnd;
+
+        if (isQuoted && protectedSet.has(phraseKey)) {
+            index += 1;
+            continue;
+        }
+
+        const before = source.slice(0, effectiveStart);
+        const after = source.slice(effectiveEnd);
+
+        let introMatch = before.match(DIALOGUE_CUE_SPEECH_INTRO);
+        let mode: 'explicit' | 'quoted_on' | 'bare_on' | null = null;
+        if (introMatch && (wordCount >= 2 || isQuoted)) {
+            mode = 'explicit';
+        } else {
+            introMatch = before.match(DIALOGUE_CUE_LABEL_INTRO);
+            if (introMatch && (wordCount >= 2 || isQuoted)) {
+                mode = 'explicit';
+            } else if (wordCount >= 2) {
+                introMatch = before.match(DIALOGUE_CUE_ON_INTRO);
+                if (introMatch) {
+                    mode = isQuoted ? 'quoted_on' : 'bare_on';
+                }
+            }
+        }
+
+        if (!mode || !introMatch) {
+            index += 1;
+            continue;
+        }
+
+        if (mode !== 'explicit' && VISIBLE_TEXT_FOLLOW_NOUN.test(after)) {
+            index += 1;
+            continue;
+        }
+
+        const introLen = introMatch[1].length;
+        const removalStart = effectiveStart - introLen;
+        const prefixBeforeIntro = source.slice(0, removalStart);
+        let removalEnd = effectiveEnd;
+
+        if (mode === 'bare_on') {
+            if (DIALOGUE_CUE_ARTICLE.test(phraseWords[0])) {
+                index += 1;
+                continue;
+            }
+            const isClauseInitial = DIALOGUE_CUE_CLAUSE_LEAD.test(prefixBeforeIntro)
+                && DIALOGUE_CUE_SUBJECT_FOLLOW.test(after);
+            const isClauseFinal = DIALOGUE_CUE_CLAUSE_END.test(after)
+                && !DIALOGUE_CUE_DETERMINER.test(phraseWords[0]);
+            if (!isClauseInitial && !isClauseFinal) {
+                index += 1;
+                continue;
+            }
+            if (isClauseInitial) {
+                const trailingComma = after.match(/^\s*,\s*/);
+                if (trailingComma) removalEnd += trailingComma[0].length;
+            }
+        } else if (DIALOGUE_CUE_CLAUSE_LEAD.test(prefixBeforeIntro) && DIALOGUE_CUE_SUBJECT_FOLLOW.test(after)) {
+            const trailingComma = after.match(/^\s*,\s*/);
+            if (trailingComma) removalEnd += trailingComma[0].length;
+        }
+
+        removals.push({
+            start: removalStart,
+            end: removalEnd,
+            capitalizeNext: DIALOGUE_CUE_SENTENCE_START.test(prefixBeforeIntro),
+        });
+        index = bestEnd;
+    }
+
+    if (!removals.length) return source;
+    let result = source;
+    for (let i = removals.length - 1; i >= 0; i--) {
+        const { start, end, capitalizeNext } = removals[i];
+        const head = result.slice(0, start);
+        let tail = result.slice(end);
+        if (capitalizeNext) {
+            tail = tail.replace(/^(\s*)(\p{Ll})/u, (_m, ws, ch) => `${ws}${ch.toLocaleUpperCase()}`);
+        }
+        result = `${head}${tail}`;
+    }
+    return result
+        .replace(/\s+([,.;:!?])/g, '$1')
+        .replace(/,\s*([.;:!?])/g, '$1')
+        .replace(/([,.;:])\s*,+/g, '$1')
+        .replace(/\b(then|and|while|as)\s*,\s+/gi, '$1 ')
+        .replace(/\s{2,}/g, ' ')
+        .trim();
+}
+
+export function stripDialogueCuesFromPlanVisuals(plan: any): number {
+    const dialogueTexts = planDialogueTexts(plan);
+    if (!dialogueTexts.length) return 0;
+    const protectedVisible = requiredVisibleTextItems(plan?.prompt_analysis)
+        .map((item: any) => String(item?.text || '').trim())
+        .filter(Boolean);
+    let cleanedShots = 0;
+    for (const segment of plan?.segments || []) {
+        for (const shot of segment?.shots || []) {
+            const original = String(shot?.visual || '');
+            const cleaned = stripDialogueCuesFromVisual(original, dialogueTexts, protectedVisible);
+            if (cleaned !== original) {
+                shot.visual = cleaned;
+                cleanedShots += 1;
+            }
+        }
+    }
+    return cleanedShots;
+}
+
 /** Keep visible dialogue explicit without turning an off-screen voice into a pictured speaker. */
 export function stageFrontierDialogueVisually(plan: any): number {
+    stripDialogueCuesFromPlanVisuals(plan);
     const profiles = new Map<string, any>((plan?.speaker_profiles || []).map((profile: any) => [
         String(profile.speaker_id || '').trim().toLowerCase(), profile,
     ]));

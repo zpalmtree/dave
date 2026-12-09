@@ -191,7 +191,21 @@ export function repairVideoTiming(plan: any, maximum: number, minimum: number): 
             for (const [batchIndex, batch] of batches.entries()) {
                 const authored = Number(shot.duration_seconds) || minimum;
                 const seconds = Math.max(0.5, Math.min(maximum, authored / batches.length), speechSeconds(batch));
-                const piece = { ...shot, duration_seconds: Math.min(maximum, seconds), dialogue: batch };
+                const cleanedBatch = batchIndex > 0 && batch[0]?.beat_before !== undefined
+                    ? [{ ...batch[0], beat_before: undefined }, ...batch.slice(1)]
+                    : batch;
+                if (cleanedBatch[0] && cleanedBatch[0].beat_before === undefined) delete cleanedBatch[0].beat_before;
+                let visual = shot.visual;
+                if (batchIndex > 0 && typeof visual === 'string') {
+                    const stripped = visual
+                        .replace(/^\s*(?:Opens?|Begins?|Starts?)\s+(?:on|from)\s+the\s+(?:exact\s+)?(?:supplied|reference|opening|source)\s+(?:frame|image)\.\s*/i, '')
+                        .replace(/^\s*From\s+00:00\.000\s+(?:to|until)\s+00:00\.\d+\s+[^.]+\.\s*(?:Then,?\s*)?/i, '')
+                        .trim();
+                    if (stripped) {
+                        visual = stripped.replace(/^(\p{Ll})/u, ch => ch.toLocaleUpperCase());
+                    }
+                }
+                const piece = { ...shot, visual, duration_seconds: Math.min(maximum, seconds), dialogue: cleanedBatch };
                 if (shotIndex > 0 && batchIndex === 0
                     && (shot.camera_transition !== 'continuous'
                         || shotLocation(shot) !== shotLocation(original.shots[shotIndex - 1]))) authoredCuts.add(piece);
