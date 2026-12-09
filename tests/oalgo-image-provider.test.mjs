@@ -114,7 +114,7 @@ test('unselected OALGO compositor still uses the production Sunburst request',as
     const dir=mkdtempSync(join(tmpdir(),'oalgo-default-'));writeFileSync(join(dir,'identity.png'),PNG);writeFileSync(join(dir,'scene.png'),PNG);
     const source=path=>({path,mimeType:'image/png',bytes:PNG.length});let calls=0;
     try{await mocked(async(url,init)=>{
-        if(String(url)==='https://api.openai.com/v1/images/edits'){calls++;assert.equal(init.body.get('model'),'gpt-image-2.5-sunburst');assert.equal(init.body.get('quality'),'high');assert.equal(init.body.getAll('image[]').length,2);return imageResponse(PNG);}
+        if(String(url)==='https://api.openai.com/v1/images/edits'){calls++;assert.equal(init.body.get('model'),'gpt-image-2.6-sunburst');assert.equal(init.body.get('quality'),'high');assert.equal(init.body.getAll('image[]').length,2);return imageResponse(PNG);}
         assert.equal(String(url),'https://api.openai.com/v1/responses');return verdict();
     },()=>composeOalgoSourceImages(source(join(dir,'identity.png')),source(join(dir,'scene.png')),'hello',{}));assert.equal(calls,1);}
     finally{rmSync(dir,{recursive:true,force:true});}
