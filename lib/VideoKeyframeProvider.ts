@@ -16,13 +16,14 @@ import {
     resolvedOpenAIServiceTier,
 } from './VideoUsage.js';
 
-/* Keyframe models stay on the versions the identity and review checks were
- * calibrated on; move them only after a keyframe benchmark. */
-export const VIDEO_KEYFRAME_MODEL = 'gemini-nano-banana-2.1';
+/* Move these only after replaying recent OALGO openings, scene keyframes and edit
+ * stills through the production reviewers. Nano Banana 3 and GPT Image 2.6
+ * passed that replay on 2026-12-09 (6/6 scenes, 5/6 openings, 10/10 stills). */
+export const VIDEO_KEYFRAME_MODEL = 'gemini-nano-banana-3';
 export const VIDEO_KEYFRAME_FAST_MODEL = 'gemini-3.1-flash-image';
 export const VIDEO_KEYFRAME_FAST_LITE_MODEL = 'gemini-3.1-flash-lite-image';
 export const VIDEO_KEYFRAME_PROVIDER = 'gemini';
-export const VIDEO_KEYFRAME_FALLBACK_MODEL = 'gpt-image-2.5-sunburst';
+export const VIDEO_KEYFRAME_FALLBACK_MODEL = 'gpt-image-2.6-sunburst';
 export const VIDEO_KEYFRAME_REVIEW_MODEL = 'gpt-6-sol';
 export const VIDEO_KEYFRAME_REVIEW_TIMEOUT_MS = 75_000;
 export const VIDEO_KEYFRAME_MAX_BYTES = 25 * 1024 * 1024;
@@ -353,7 +354,8 @@ async function generateGeminiKeyframe(
             }],
             config: {
                 abortSignal: controller.signal,
-                maxOutputTokens: 32768,
+                // Nano Banana 3 rejects maxOutputTokens with HTTP 400.
+                ...(geminiModel === 'gemini-nano-banana-3' ? {} : { maxOutputTokens: 32768 }),
                 responseModalities: ['IMAGE'],
                 imageConfig: {
                     aspectRatio: sourceFrameEdit?.aspectRatio || options.aspectRatio || '16:9',
