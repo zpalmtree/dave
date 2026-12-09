@@ -6,20 +6,20 @@ import {
     generateCImageWithFallback,
 } from '../dist/CImageGeneration.js';
 
-test('requests transparent PNG output from GPT Image 2.5 Flare', () => {
+test('requests transparent PNG output from GPT Image 2.6 Flare', () => {
     assert.deepEqual(buildCImageGenerationTool('jpeg', true), {
         type: 'image_generation',
-        model: 'gpt-image-2.5-flare',
+        model: 'gpt-image-2.6-flare',
         moderation: 'low',
         output_format: 'png',
         background: 'transparent',
     });
 });
 
-test('keeps compressed JPEG output for ordinary GPT Image 2.5 Flare requests', () => {
+test('keeps compressed JPEG output for ordinary GPT Image 2.6 Flare requests', () => {
     assert.deepEqual(buildCImageGenerationTool('jpeg', false), {
         type: 'image_generation',
-        model: 'gpt-image-2.5-flare',
+        model: 'gpt-image-2.6-flare',
         moderation: 'low',
         output_format: 'jpeg',
         output_compression: 50,
@@ -29,14 +29,14 @@ test('keeps compressed JPEG output for ordinary GPT Image 2.5 Flare requests', (
 test('uses Sunburst for reference-image edits and preserves output settings', () => {
     assert.deepEqual(buildCImageGenerationTool('jpeg', true, true), {
         type: 'image_generation',
-        model: 'gpt-image-2.5-sunburst',
+        model: 'gpt-image-2.6-sunburst',
         moderation: 'low',
         output_format: 'png',
         background: 'transparent',
     });
     assert.deepEqual(buildCImageGenerationTool('jpeg', false, true), {
         type: 'image_generation',
-        model: 'gpt-image-2.5-sunburst',
+        model: 'gpt-image-2.6-sunburst',
         moderation: 'low',
         output_format: 'jpeg',
         output_compression: 50,
@@ -68,8 +68,8 @@ test('Flare server errors fall back once to Sunburst without losing output setti
                 return image;
             });
             assert.equal(result, image);
-            assert.deepEqual(calls, [tool, { ...tool, model: 'gpt-image-2.5-sunburst' }]);
-            assert.equal(tool.model, 'gpt-image-2.5-flare');
+            assert.deepEqual(calls, [tool, { ...tool, model: 'gpt-image-2.6-sunburst' }]);
+            assert.equal(tool.model, 'gpt-image-2.6-flare');
         }
     }
 });

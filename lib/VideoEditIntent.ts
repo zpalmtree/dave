@@ -139,7 +139,7 @@ export function validateVideoEditDecision(value: any, intent: boolean): VideoEdi
 
 async function interpret(instruction: string, parts: any[], intent: boolean, hooks: VideoProviderHooks): Promise<any> {
     const stage = intent ? 'video_edit_intent' : 'video_edit_grounding';
-    const model = AI_MODELS.geminiChat;
+    const model = AI_MODELS.geminiFlash;
     const started = Date.now();
     const controller = new AbortController();
     let timeout: NodeJS.Timeout | undefined;
@@ -237,7 +237,7 @@ const VIDEO_EDIT_EXPRESSION_CHARS = 220;
 export async function locateVideoEditHead(frame: { bytes: Buffer; mimeType: string }, target: string,
     subjectBox: [number, number, number, number], hooks: VideoProviderHooks = {}): Promise<VideoEditHead | null> {
     const stage = 'video_edit_head';
-    const model = AI_MODELS.geminiChat;
+    const model = AI_MODELS.geminiFlash;
     const [left, top, right, bottom] = subjectBox.map(value => Math.round(value * 1000));
     const parts = [{ text: JSON.stringify({ subject: target.slice(0, 160), subject_region_box_2d: [top, left, bottom, right] }) },
         { inlineData: { mimeType: frame.mimeType, data: frame.bytes.toString('base64') } }];

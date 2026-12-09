@@ -27,7 +27,7 @@ Reject an unchanged target, wrong or unrecognizable replacement identity, replac
 export async function reviewVideoEdit(target: string, reference: EditReviewImage, samples: EditReviewSample[],
     phase: 'still' | 'motion', hooks: VideoProviderHooks = {}, attempt = 1, requestedLook = ''): Promise<EditReview> {
     if (!samples.length || samples.length > (phase === 'motion' ? 16 : 4)) throw new Error('Invalid number of paired review samples.');
-    const model = AI_MODELS.geminiChat;
+    const model = AI_MODELS.geminiFlash;
     const stage = `video_edit_${phase}_review`;
     const instruction = phase === 'still' ? EDIT_STILL_REVIEW_INSTRUCTION : EDIT_REVIEW_INSTRUCTION;
     const image = (value: EditReviewImage) => ({ inlineData: { mimeType: value.mimeType, data: value.bytes.toString('base64') } });

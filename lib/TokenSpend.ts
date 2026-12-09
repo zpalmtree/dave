@@ -53,6 +53,13 @@ export interface ModelPricing {
 }
 
 const MODEL_PRICING: Record<string, ModelPricing> = {
+    'claude-fable-5-2': {
+        input: 8,
+        output: 40,
+        cacheRead: 0.2,
+        cacheWrite: 10,
+        perWebSearch: 0.01,
+    },
     'claude-opus-5-5': {
         input: 4,
         output: 20,
@@ -87,6 +94,14 @@ const MODEL_PRICING: Record<string, ModelPricing> = {
         output: 20,
         cacheRead: 0.4,
         /* image_generation tool output, medium quality estimate */
+        perImage: 0.04,
+    },
+    'gpt-6.2-sol': {
+        input: 2,
+        output: 10,
+        cacheRead: 0.1,
+        cacheWrite: 2.5,
+        /* GPT Image 2.6 kept GPT Image 2.5's rates. */
         perImage: 0.04,
     },
     'gpt-6-sol': {
@@ -128,6 +143,12 @@ const MODEL_PRICING: Record<string, ModelPricing> = {
         /* 1K medium quality */
         perImage: 0.06,
     },
+    /* Gemini 4 list price from December 1, 2026. */
+    'gemini-4-carbon': {
+        input: 4,
+        output: 20,
+        cacheRead: 0.4,
+    },
     'gemini-3.8-flash': {
         /* Introductory pricing through December 31, 2026. */
         input: 0.75,
@@ -145,7 +166,13 @@ const MODEL_PRICING: Record<string, ModelPricing> = {
         output: 2.50,
         cacheRead: 0.03,
     },
-    // Nano Banana 2.1; Discord image generation requests 1K output.
+    // Nano Banana 3 kept 2.1's 1K-4K prices; Discord requests 1K output.
+    'gemini-nano-banana-3': {
+        input: 1.5,
+        output: 7.5,
+        perImage: 0.0336,
+    },
+    // Nano Banana 2.1; video keyframes request 1K output.
     'gemini-nano-banana-2.1': {
         input: 1.5,
         output: 7.5,

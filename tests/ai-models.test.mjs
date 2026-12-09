@@ -9,14 +9,15 @@ import {
 
 test('uses the audited production model for each provider capability', () => {
     assert.deepEqual(AI_MODELS, {
-        claudeChat: 'claude-opus-5',
-        openAIChat: 'gpt-6-sol',
+        claudeChat: 'claude-fable-5-2',
+        openAIChat: 'gpt-6.2-sol',
         openAITranscription: 'gpt-transcribe',
-        openAIImage: 'gpt-image-2.5-sunburst',
-        openAICImage: 'gpt-image-2.5-flare',
-        geminiChat: 'gemini-3.8-flash',
+        openAIImage: 'gpt-image-2.6-sunburst',
+        openAICImage: 'gpt-image-2.6-flare',
+        geminiChat: 'gemini-4-carbon',
+        geminiFlash: 'gemini-3.8-flash',
         geminiPromptClassifier: 'gemini-3.5-flash-lite',
-        geminiImage: 'gemini-nano-banana-2.1',
+        geminiImage: 'gemini-nano-banana-3',
         grokChat: 'grok-4.7',
         grokSummary: 'grok-4.5-latest',
         grokImage: 'grok-imagine-image-2.0',

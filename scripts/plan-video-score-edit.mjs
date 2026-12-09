@@ -176,6 +176,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         import('@google/genai'), import('../dist/Config.js'), import('../dist/AIModels.js'),
     ]);
     const client = new GoogleGenAI({ apiKey: config.geminiApiKey, apiVersion: 'v1alpha' });
-    const result = await planScoreEdit({ ...options, model: options.model || AI_MODELS.geminiChat, client });
+    const result = await planScoreEdit({ ...options, model: options.model || AI_MODELS.geminiFlash, client });
     console.log(JSON.stringify({ status: result.status, music: result.edit.music, cues: result.edit.cues.length }));
 }

@@ -118,7 +118,7 @@ Choose consecutive lines lasting about ${VIDEO_SONG_EXCERPT_SECONDS} seconds in 
 
 export const pickSongExcerptWithGemini: SongExcerptPicker = async (prompt, lyrics, seconds, hooks) => {
     const stage = 'source_audio_excerpt';
-    const model = AI_MODELS.geminiChat;
+    const model = AI_MODELS.geminiFlash;
     const input = [`Request: ${prompt}`, `Song length: ${seconds.toFixed(1)} seconds`, 'Lyric lines:',
         ...lyrics.lines.map((line, index) => `${index}: ${line.start.toFixed(1)}-${line.end.toFixed(1)} ${line.text}`)].join('\n');
     const started = Date.now();

@@ -46,7 +46,7 @@ export async function checkVideoOpeningIdentity(
     hooks: VideoProviderHooks = {},
 ): Promise<OpeningIdentityDecision> {
     if (!anchors.length) throw new Error('Opening identity requires an original reference.');
-    const model = AI_MODELS.geminiChat;
+    const model = AI_MODELS.geminiFlash;
     const stage = 'opening_identity';
     const instruction = [
         'Check only clear character identity failures in this proposed opening still. Do not grade aesthetics, acting, pose, background, text, props, or future actions.',
@@ -123,7 +123,7 @@ export async function checkVideoCharacterContinuity(
     hooks: VideoProviderHooks = {},
 ): Promise<CharacterContinuityDecision> {
     if (!anchors.length) throw new Error('Character continuity requires an original reference.');
-    const model = AI_MODELS.geminiChat;
+    const model = AI_MODELS.geminiFlash;
     const stage = 'character_continuity';
     // Gemini shares this cap between reasoning and the JSON answer. The old
     // 2048-token/medium combination exhausted it before finishing the decision.
