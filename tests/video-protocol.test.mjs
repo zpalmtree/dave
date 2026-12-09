@@ -73,6 +73,8 @@ import {
     expandExhaustiveSequentialPlan,
     reconcileFrontierKeyframeMotionGeometry,
     stageFrontierDialogueVisually,
+    stripDialogueCuesFromVisual,
+    stripDialogueCuesFromPlanVisuals,
     stageFrontierVisibleText,
     validateFrontierVideoPlanForKeyframe,
     validateLocalVideoPlanForKeyframe,
@@ -2036,7 +2038,8 @@ test('screenplay schema and compiler keep a silent dialogue beat only before a l
     assert.ok(dialogueSchema.required.includes('beat_before'));
     assert.match(VIDEO_PLANNER_INSTRUCTIONS, /beat_before/);
     assert.match(VIDEO_PLANNER_INSTRUCTIONS, /use a sniff, sigh, or laugh only when the moment gives a reason/);
-    assert.match(VIDEO_PLANNER_INSTRUCTIONS, /tie it in shot\.visual to the exact phrase it lands on/);
+    assert.match(VIDEO_PLANNER_INSTRUCTIONS, /anchor it in shot\.visual by timing or meaning/);
+    assert.match(VIDEO_PLANNER_INSTRUCTIONS, /Never repeat, copy, or quote dialogue words inside shot\.visual/);
     const line = (text, beat_before) => ({ speaker_id: 'OALGO', language: 'English', delivery: 'boastful', text, beat_before });
     const dialogue = compileBestEffortFrontierVideoPlan(
         frontierPlan([
@@ -2052,6 +2055,59 @@ test('screenplay schema and compiler keep a silent dialogue beat only before a l
     assert.deepEqual(dialogue.map(entry => entry.beat_before),
         [undefined, 'He folds the receipt into his shirt pocket', undefined, undefined]);
     assert.equal('beat_before' in dialogue[0], false);
+});
+
+test('visual dialogue-cue sanitizer strips spoken cues while preserving props and visible text', () => {
+    const line1 = "no README neither. if u gotta ask what it does it's not for u.";
+    const line2 = "shit i wish i could put u on but it's really a personal vibe u know.";
+    const visual = "Speaking with synchronized lips, on no README neither he shrugs his heavy shoulders, pursed lips pressed. On it's not for u he lowers the laptop lid halfway with one finger. On i wish i could put u on he lays his right palm flat on his chest, then shakes his head slowly on personal vibe.";
+    const cleaned = stripDialogueCuesFromVisual(visual, [line1, line2]);
+    assert.equal(
+        cleaned,
+        'Speaking with synchronized lips, he shrugs his heavy shoulders, pursed lips pressed. He lowers the laptop lid halfway with one finger. He lays his right palm flat on his chest, then shakes his head slowly.',
+    );
+
+    // Explicit speech verb and quoted cues are stripped; physical prepositions and required visible signs stay intact.
+    const propVisual = 'He slides the laptop toward his chest as he says personal thing, and sets a mug on the wooden desk. On zero dependencies he jerks his thumb at the "ZERO DEPENDENCIES JUST VIBES" sign.';
+    const cleanedProp = stripDialogueCuesFromVisual(
+        propVisual,
+        ['this repo is kinda like a personal thing on the wooden desk zero dependencies'],
+        ['ZERO DEPENDENCIES JUST VIBES'],
+    );
+    assert.equal(
+        cleanedProp,
+        'He slides the laptop toward his chest, and sets a mug on the wooden desk. He jerks his thumb at the "ZERO DEPENDENCIES JUST VIBES" sign.',
+    );
+
+    // Split multi-line shot cleans frame-0 opening boilerplate, dead beat_before, and cross-segment dialogue cues.
+    const longPlan = frontierPlan([
+        {
+            speaker_id: 'Meximutt',
+            language: 'English',
+            delivery: 'smug',
+            text: "i ain't gon lie this repo is kinda like a personal thing to me you get what i'm saying.",
+            beat_before: '',
+        },
+        {
+            speaker_id: 'Meximutt',
+            language: 'English',
+            delivery: 'hushed',
+            text: "it's like a private repo vibe u feel me.",
+            beat_before: 'tilts the laptop lid down toward his chest',
+        },
+    ]);
+    longPlan.segments[0].shots[0].visual = 'Opens on the exact supplied frame. From 00:00.000 to 00:00.350 Meximutt is silent, mouth closed. Then, speaking with synchronized lips, he slides the laptop toward his chest as he says personal thing. On private repo vibe he tilts the lid down.';
+    const compiled = compileBestEffortFrontierVideoPlan(
+        longPlan,
+        frontierAnalysis('generated'),
+        'Meximutt rants about his private repo.',
+        'minimax',
+    );
+    assert.equal(compiled.segments.length, 2);
+    assert.doesNotMatch(compiled.segments[0].shots[0].visual, /personal thing|private repo vibe/i);
+    assert.doesNotMatch(compiled.segments[1].shots[0].visual, /Opens on the exact supplied frame|personal thing|private repo vibe/i);
+    assert.equal('beat_before' in compiled.segments[1].shots[0].dialogue[0], false);
+    assert.equal(stripDialogueCuesFromPlanVisuals(compiled), 0);
 });
 
 test('best-effort compiler preserves all beats and extends generation beyond the render budget', () => {
