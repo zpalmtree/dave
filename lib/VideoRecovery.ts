@@ -136,6 +136,46 @@ function locationChanges(shots: any[]): boolean {
     return places.some(place => place !== places[0]);
 }
 
+/** Words that open a new clause, used as fallback split points for an unpunctuated line. */
+const CLAUSE_OPENERS = /^(?:so|and|but|because|cause|cuz|'cause|that|which|who|when|while|until|then|or|if|since|like)$/i;
+
+const STAGING_BLOCK = /\s*Dialogue staging: [\s\S]*? End dialogue staging\./g;
+
+const CONTINUATION_HOLD = 'The same take continues from the previous moment in the same framing, pose, and setting: '
+    + 'the speaker keeps talking with synchronized mouth movement and small natural head and hand movement.';
+
+function visualStaging(visual: string): string {
+    return (visual.match(STAGING_BLOCK) || []).map(block => block.trim()).join(' ');
+}
+
+function withVisualStaging(visual: string, staging: string): string {
+    return staging ? `${visual} ${staging}` : visual;
+}
+
+/**
+ * Share a shot's visual sentences across the pieces of its split dialogue, in order and in
+ * proportion to each piece's speech, so the action plays out once across the pieces. The first
+ * piece always keeps the opening sentence; a piece left with no sentence gets ''. Generated
+ * dialogue staging is removed here and re-attached to every piece by the caller.
+ */
+function distributeVisual(visual: string, weights: number[]): string[] {
+    const sentences = visual.replace(STAGING_BLOCK, '').trim()
+        .split(/(?<=[.!?])\s+(?=[\p{Lu}"'“(])/u).filter(Boolean);
+    const total = weights.reduce((sum, weight) => sum + weight, 0) || weights.length;
+    const result: string[] = [];
+    let start = 0;
+    let cumulative = 0;
+    for (const [index, weight] of weights.entries()) {
+        cumulative += weight || (total / weights.length);
+        const end = index === weights.length - 1 ? sentences.length
+            : Math.min(sentences.length, Math.max(start + (index === 0 ? 1 : 0),
+                Math.round(sentences.length * cumulative / total)));
+        result.push(sentences.slice(start, end).join(' '));
+        start = end;
+    }
+    return result;
+}
+
 /**
  * Allocate legal render windows without deleting dialogue or story beats. A change of
  * shot location also starts a new scene: H3 invents an unanchored in-clip location from
@@ -165,16 +205,33 @@ export function repairVideoTiming(plan: any, maximum: number, minimum: number): 
             for (const line of lines) {
                 let words = String(line.text || '').trim().split(/\s+/).filter(Boolean);
                 const parts: any[] = [];
-                while (words.length) {
+                const fits = (slice: string[]) => speechSeconds([{ ...line,
+                    text: slice.join(' '), spoken_text: undefined }]) <= maximum - 0.5;
+                const greedy = (from: string[]) => {
                     let count = 1;
-                    while (count < words.length && speechSeconds([{ ...line,
-                        text: words.slice(0, count + 1).join(' '), spoken_text: undefined }]) <= maximum - 0.5) count++;
+                    while (count < from.length && fits(from.slice(0, count + 1))) count++;
+                    return count;
+                };
+                while (words.length) {
+                    let count = greedy(words);
                     if (count < words.length) {
-                        // Prefer a sentence or clause boundary when it fits; never
-                        // delete words to satisfy the renderer's duration limit.
-                        for (let boundary = count; boundary >= Math.ceil(count / 2); boundary--) {
-                            if (/[.!?;,:]$/.test(words[boundary - 1])) { count = boundary; break; }
+                        // Never delete words to satisfy the renderer's duration limit. Balance the
+                        // pieces instead of packing the first one full: greedy packing left
+                        // f58476ba's final word "year" alone in a padded 5.5 s scene.
+                        let needed = 0;
+                        for (let rest = words; rest.length; rest = rest.slice(greedy(rest))) needed++;
+                        const even = Math.ceil(words.length / needed);
+                        const low = Math.max(1, Math.ceil(even * 0.6));
+                        const high = Math.min(count, Math.ceil(even * 1.4));
+                        const rank = (boundary: number) => /[.!?;,:]$/.test(words[boundary - 1]) ? 0
+                            : CLAUSE_OPENERS.test(words[boundary] || '') ? 1 : 2;
+                        let best = Math.min(count, even);
+                        for (let boundary = low; boundary <= high; boundary++) {
+                            const better = rank(boundary) - rank(best)
+                                || Math.abs(boundary - even) - Math.abs(best - even);
+                            if (better < 0) best = boundary;
                         }
+                        count = best;
                     }
                     const part = { ...line, text: words.slice(0, count).join(' ') };
                     if (part.text !== line.text) delete part.spoken_text;
@@ -188,6 +245,9 @@ export function repairVideoTiming(plan: any, maximum: number, minimum: number): 
                     batches[batches.length - 1].push(part);
                 }
             }
+            const visuals = typeof shot.visual === 'string' && batches.length > 1
+                ? distributeVisual(shot.visual, batches.map(batch => speechSeconds(batch)))
+                : null;
             for (const [batchIndex, batch] of batches.entries()) {
                 const authored = Number(shot.duration_seconds) || minimum;
                 const seconds = Math.max(0.5, Math.min(maximum, authored / batches.length), speechSeconds(batch));
@@ -195,15 +255,20 @@ export function repairVideoTiming(plan: any, maximum: number, minimum: number): 
                     ? [{ ...batch[0], beat_before: undefined }, ...batch.slice(1)]
                     : batch;
                 if (cleanedBatch[0] && cleanedBatch[0].beat_before === undefined) delete cleanedBatch[0].beat_before;
-                let visual = shot.visual;
+                let visual = visuals ? visuals[batchIndex] : shot.visual;
                 if (batchIndex > 0 && typeof visual === 'string') {
                     const stripped = visual
                         .replace(/^\s*(?:Opens?|Begins?|Starts?)\s+(?:on|from)\s+the\s+(?:exact\s+)?(?:supplied|reference|opening|source)\s+(?:frame|image)\.\s*/i, '')
                         .replace(/^\s*From\s+00:00\.000\s+(?:to|until)\s+00:00\.\d+\s+[^.]+\.\s*(?:Then,?\s*)?/i, '')
                         .trim();
-                    if (stripped) {
-                        visual = stripped.replace(/^(\p{Ll})/u, ch => ch.toLocaleUpperCase());
-                    }
+                    // A later piece continues from the previous piece's final frame, so it gets
+                    // only its share of the shot's action; repeating the whole visual made the
+                    // renderer replay the opening reveal (f58476ba).
+                    visual = withVisualStaging(stripped
+                        ? `The same take continues: ${stripped.replace(/^(\p{Ll})/u, ch => ch.toLocaleUpperCase())}`
+                        : CONTINUATION_HOLD, visualStaging(shot.visual));
+                } else if (visuals && typeof visual === 'string') {
+                    visual = withVisualStaging(visual, visualStaging(shot.visual));
                 }
                 const piece = { ...shot, visual, duration_seconds: Math.min(maximum, seconds), dialogue: cleanedBatch };
                 if (shotIndex > 0 && batchIndex === 0

@@ -80,6 +80,45 @@ test('timing repair preserves long dialogue, beat order, keyframe indexes, and i
     assert.deepEqual(value, before);
 });
 
+test('timing repair balances an unpunctuated long line and plays the shot action once (f58476ba)', () => {
+    const text = 'I just want a civil war to break out so I can go gut my high school english teacher '
+        + 'that gave me detention the last 4 days of my senior year';
+    const value = plan(text);
+    Object.assign(value.segments[0], { target_seconds: 19 });
+    Object.assign(value.segments[0].shots[0], {
+        duration_seconds: 19, camera_transition: 'continuous',
+        visual: 'Opens exactly on the supplied portrait: Meximutt scowls. He speaks to camera. '
+            + 'The camera slowly pulls back to reveal a garage war board. He pins a fifth slip to the board. '
+            + 'Dialogue staging: meximutt remains visible and delivers the assigned line with synchronized mouth movement. End dialogue staging.',
+    });
+    repairVideoTiming(value, 15, 5);
+    const lines = value.segments.map(segment => segment.shots[0].dialogue[0].text);
+    assert.equal(lines.join(' '), text);
+    assert.deepEqual(lines.map(line => line.split(' ').length), [19, 12]);
+    assert.ok(lines[1].startsWith('that '));
+    assert.deepEqual(value.segments.map(segment => segment.transition), ['start', 'continue']);
+    const [first, second] = value.segments.map(segment => segment.shots[0].visual);
+    assert.match(first, /^Opens exactly on the supplied portrait/);
+    assert.doesNotMatch(second, /supplied portrait|scowls/);
+    assert.match(second, /^The same take continues: The camera slowly pulls back/);
+    assert.doesNotMatch(first, /pulls back|fifth slip/);
+    for (const visual of [first, second]) assert.equal(visual.match(/Dialogue staging:/g).length, 1);
+    const before = structuredClone(value);
+    repairVideoTiming(value, 15, 5);
+    assert.deepEqual(value, before);
+});
+
+test('timing repair holds the frame when a split piece has no visual sentence of its own', () => {
+    const value = plan(Array.from({ length: 50 }, (_, i) => `word${i}`).join(' '));
+    Object.assign(value.segments[0], { target_seconds: 20 });
+    Object.assign(value.segments[0].shots[0], { duration_seconds: 20, visual: 'He talks to camera.' });
+    repairVideoTiming(value, 15, 5);
+    const visuals = value.segments.flatMap(segment => segment.shots.map(shot => shot.visual));
+    assert.equal(visuals[0], 'He talks to camera.');
+    assert.ok(visuals.length > 1);
+    for (const visual of visuals.slice(1)) assert.match(visual, /^The same take continues from the previous moment/);
+});
+
 function shotPlan(durations, transitions = []) {
     const shots = durations.map((duration, index) => ({ visual: `Shot ${index + 1}`, duration_seconds: duration,
         camera_transition: transitions[index] || 'cut', dialogue: [] }));
