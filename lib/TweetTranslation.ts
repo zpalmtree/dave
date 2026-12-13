@@ -1,7 +1,7 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import {
     type APIEmbed, ContainerBuilder, escapeMarkdown, MediaGalleryBuilder, MediaGalleryItemBuilder,
-    MessageFlags, SectionBuilder, SeparatorBuilder, TextDisplayBuilder, ThumbnailBuilder, time,
+    MessageFlags, SeparatorBuilder, TextDisplayBuilder, time,
 } from 'discord.js';
 import fetch from 'node-fetch';
 
@@ -16,7 +16,6 @@ export interface TweetLink {
 }
 
 const MAX_LOOKUPS = 4;
-const MAX_DISCORD_COMPONENTS = 40;
 
 export function tweetLinks(content: string): TweetLink[] {
     const links = new Map<string, TweetLink>();
@@ -114,10 +113,6 @@ function postDetails(post: Post) {
     const postUrl = `https://x.com/${user}/status/${post.id}`;
     const name = typeof post.author?.name === 'string' ? post.author.name.trim() : '';
     const byline = user === 'i' ? name || 'X post' : `${name} (@${user})`.trim();
-    const avatarUrl = post.author?.avatar_url;
-    const avatar = typeof avatarUrl === 'string' && avatarUrl.length <= 2048
-        && /^https:\/\/pbs\.twimg\.com\/profile_images\/(?:[\w-]+\/)*[\w-][\w.-]*$/.test(avatarUrl)
-        ? avatarUrl : undefined;
     const created = post.created_timestamp;
     // FxTwitter returns Unix seconds. Ignore invalid dates and millisecond values.
     const timestamp = typeof created === 'number' && Number.isSafeInteger(created) && created > 0 && created < 1e10
@@ -127,12 +122,16 @@ function postDetails(post: Post) {
         if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) footer.push(`${emoji} ${compact.format(value)}`);
     }
     const media = post.media?.all ?? [...(post.media?.photos ?? []), ...(post.media?.videos ?? [])];
-    return { user, postUrl, byline, avatar, timestamp, footer, media: media.slice(0, 4) };
+    return { user, postUrl, byline, timestamp, footer, media: media.slice(0, 4) };
 }
 
 // Uproar supports legacy embeds, but does not accept Discord components.
 function postCard({ post, text, language, quoted }: PostPart) {
-    const { user, postUrl, byline, avatar, timestamp, footer, media } = postDetails(post);
+    const { user, postUrl, byline, timestamp, footer, media } = postDetails(post);
+    const avatarUrl = post.author?.avatar_url;
+    const avatar = typeof avatarUrl === 'string' && avatarUrl.length <= 2048
+        && /^https:\/\/pbs\.twimg\.com\/profile_images\/(?:[\w-]+\/)*[\w-][\w.-]*$/.test(avatarUrl)
+        ? avatarUrl : undefined;
     if (language) footer.push(`Translated from ${language}`);
     const card: APIEmbed = {
         color: quoted ? 0x80858f : 0x6363ff,
@@ -256,18 +255,16 @@ function galleryItem(item: Media, spoiler: boolean) {
 }
 
 function discordPart({ post, text, language, quoted }: PostPart) {
-    const { postUrl, byline, avatar, timestamp, footer, media } = postDetails(post);
+    const { postUrl, byline, timestamp, footer, media } = postDetails(post);
     const items = media.map(item => galleryItem(item, !!post.possibly_sensitive));
     const label = truncate(plainText(byline.replace(/[\[\]\\]/g, '').replace(/\s+/g, ' ')), 100) || 'X post';
     const heading = `${quoted ? '↳ ' : ''}**[${label}](${postUrl})**` + (timestamp ? `\n-# ${time(timestamp, 'R')}` : '');
-    const thumbnail = avatar ? new ThumbnailBuilder().setURL(avatar)
-        .setDescription(`Profile picture of ${label}`) : null;
     // Wrap between metrics on narrow screens, keeping each emoji with its count.
     const counts = footer.map(metric => metric.replace(' ', '\u00a0')).join('   ');
     const stats = counts ? [`**${counts}**`] : [];
     if (language) stats.push(`-# Translated from ${language}`);
     const gallery = items.length ? new MediaGalleryBuilder().addItems(items) : null;
-    return { heading, text, quoted, thumbnail, gallery, footer: stats.join('\n') };
+    return { heading, text, gallery, footer: stats.join('\n') };
 }
 
 export async function discordTweetPreview(links: TweetLink[], request = fetch, translator = translate) {
@@ -291,22 +288,16 @@ export async function discordTweetPreview(links: TweetLink[], request = fetch, t
     const fallback = links.map(link => `[View post on X](${link.url.replace('fxtwitter.com', 'x.com')})`);
     let remaining = 4000;
     let bodies = 0;
-    // All missing links share a single text display.
-    let freeComponents = MAX_DISCORD_COMPONENTS - Number(cards.includes(null));
     for (const [index, parts] of cards.entries()) {
         if (!parts) remaining -= fallback[index].length + 1;
         else for (const part of parts) {
             remaining -= part.heading.length + part.footer.length + 1;
             if (part.text) bodies++;
-            // Each part needs a container or divider, its text, and any gallery and footer.
-            freeComponents -= 2 + Number(!!part.gallery) + Number(!!part.footer);
         }
     }
     const budget = Math.floor(remaining / Math.max(bodies, 1));
     if (budget < 40) return null;
-    // A thumbnail and its section cost two extra components. Keep original authors first.
-    const showAvatar = new Set(cards.flatMap(parts => parts ?? []).filter(part => part.thumbnail)
-        .sort((a, b) => Number(a.quoted) - Number(b.quoted)).slice(0, Math.floor(freeComponents / 2)));
+    // At most four cards with eight components each, plus one display for missing links.
     const components = [];
     const missing = [];
     for (const [index, parts] of cards.entries()) {
@@ -318,13 +309,7 @@ export async function discordTweetPreview(links: TweetLink[], request = fetch, t
         for (const [i, part] of parts.entries()) {
             if (i) card.addSeparatorComponents(new SeparatorBuilder().setDivider(true));
             const body = part.text ? '\n' + truncate(part.text, budget) : '';
-            const caption = new TextDisplayBuilder().setContent(part.heading + body);
-            if (part.thumbnail && showAvatar.has(part)) {
-                card.addSectionComponents(new SectionBuilder().addTextDisplayComponents(caption)
-                    .setThumbnailAccessory(part.thumbnail));
-            } else {
-                card.addTextDisplayComponents(caption);
-            }
+            card.addTextDisplayComponents(new TextDisplayBuilder().setContent(part.heading + body));
             if (part.gallery) card.addMediaGalleryComponents(part.gallery);
             if (part.footer) card.addTextDisplayComponents(new TextDisplayBuilder().setContent(part.footer));
         }

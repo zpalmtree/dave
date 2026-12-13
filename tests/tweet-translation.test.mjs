@@ -131,7 +131,7 @@ const quote = { type: 'status', id: '123', author: { name: 'Birds', screen_name:
     text: '鳥がいる', lang: 'ja', likes: 0, media: { all: [photo] } };
 const preview = (fields, translate = async () => 'Morning!') => uproarTweetPreview(links, async () => status(fields), translate);
 
-test('rich cards retain author, time, counts and multiple photos without the original text', async () => {
+test('Uproar cards retain author, time, counts and multiple photos without the original text', async () => {
     const second = { type: 'photo', url: 'https://pbs.twimg.com/media/two?format=png&name=large' };
     const { content, embeds } = await preview({ author, replies: 3400, reposts: 9300, likes: 133800, views: 4710000,
         created_timestamp: 1700000000, media: { all: [photo, second], photos: [photo, second] } });
@@ -145,6 +145,15 @@ test('rich cards retain author, time, counts and multiple photos without the ori
     assert.equal(card.url, url);
     assert.deepEqual(embeds[1], {url, image: {url: second.url}});
     assert.doesNotMatch(JSON.stringify(embeds), /早安/);
+});
+
+test('Uproar omits invalid profile image URLs', async () => {
+    for (const avatar_url of ['https://pbs.twimg.com.evil.test/profile_images/1/a.jpg',
+        'https://pbs.twimg.com/profile_images/../media/a.jpg', 'https://pbs.twimg.com/media/a.jpg',
+        'http://pbs.twimg.com/profile_images/1/a.jpg']) {
+        const { embeds } = await preview({author:{...author, avatar_url}});
+        assert.equal(embeds[0].author.icon_url, undefined);
+    }
 });
 
 test('groups two to four photos in order and keeps the quoted gallery separate', async () => {
@@ -229,10 +238,12 @@ const discord = (fields, translator = async () => 'Hello!') =>
     discordTweetPreview(links, async () => status({author, replies:4, likes:453, ...fields}), translator);
 
 const bird = { ...quote.author, avatar_url: 'https://pbs.twimg.com/profile_images/555/bird_200x200.jpg' };
+const byline = `**[Park Watch (@\u2060example)](${url})**`;
+const quoteByline = '↳ **[Birds (@\u2060bird)](https://x.com/bird/status/123)**';
 const allComponents = components => components.flatMap(c =>
     [c, ...allComponents(c.components ?? []), ...(c.accessory ? [c.accessory] : [])]);
 
-test('Discord places each avatar, relative timestamp, gallery and bold counts on its own side of the divider', async () => {
+test('Discord keeps linked names, relative times, galleries and bold counts on each side of the divider without avatars', async () => {
     for (const [own, attached] of [[[],[clip]], [[mp4],[]], [[mp4],[clip]], [[],[]],
         [[photo,mp4],[clip,photo]], [Array(4).fill(photo),Array(4).fill(photo)]]) {
         const called = [];
@@ -249,22 +260,19 @@ test('Discord places each avatar, relative timestamp, gallery and bold counts on
         assert.equal(payload.components[0].type, ComponentType.Container);
         assert.equal(payload.content, undefined);
         assert.equal(payload.embeds, undefined);
-        assert.doesNotMatch(JSON.stringify(payload), /fxtwitter|Buenos días/);
+        assert.doesNotMatch(JSON.stringify(payload), /fxtwitter|Buenos días|profile_images/);
         const parts = payload.components[0].components;
         const divider = parts.findIndex(c => c.type === ComponentType.Separator);
         assert.equal(divider, own.length ? 3 : 2);
         assert.equal(parts[divider].divider, true);
-        for (const [group, media, user, caption, stats] of [
-            [parts.slice(0,divider), own, author, '\n-# <t:1700000000:R>\nThis worked last time',
+        for (const [group, media, caption, stats] of [
+            [parts.slice(0,divider), own, byline + '\n-# <t:1700000000:R>\nThis worked last time',
                 '**💬\u00a04   🔁\u00a042   ❤️\u00a0453   👁️\u00a04.71M**'],
-            [parts.slice(divider+1), attached, bird, '\n-# <t:1699990000:R>\nGood morning',
+            [parts.slice(divider+1), attached, quoteByline + '\n-# <t:1699990000:R>\nGood morning',
                 '**❤️\u00a00**\n-# Translated from Spanish'],
         ]) {
-            assert.equal(group[0].type, ComponentType.Section);
-            assert.equal(group[0].accessory.type, ComponentType.Thumbnail);
-            assert.equal(group[0].accessory.media.url, user.avatar_url);
-            assert.ok(group[0].accessory.description.includes(user.name));
-            assert.ok(group[0].components[0].content.endsWith(caption));
+            assert.equal(group[0].type, ComponentType.TextDisplay);
+            assert.equal(group[0].content, caption);
             assert.equal(group.at(-1).content, stats);
             assert.equal(group.length, media.length ? 3 : 2);
             if (media.length) {
@@ -275,13 +283,19 @@ test('Discord places each avatar, relative timestamp, gallery and bold counts on
     }
 });
 
-test('Discord independently omits missing or invalid avatars, dates and counts', async () => {
-    for (const [avatar_url, created_timestamp] of [
-        [undefined, undefined], ['https://pbs.twimg.com.evil.test/profile_images/1/a.jpg', -1],
-        ['https://pbs.twimg.com/profile_images/../media/a.jpg', 1700000000000],
-        ['https://pbs.twimg.com/media/a.jpg', 1.5], ['http://pbs.twimg.com/profile_images/1/a.jpg', '1700000000'],
-    ]) {
-        const payload = await discord({ author: { ...author, avatar_url }, created_timestamp, likes:null, replies:null });
+test('Discord ignores profile pictures on text and media posts even when the author has a valid avatar', async () => {
+    for (const media of [[], [photo], [mp4]]) {
+        const fields = {lang:'en', text:'A walk in the park', media:{all:media}, created_timestamp:1700000000};
+        const result = await discord(fields);
+        assert.deepEqual(result, await discord({...fields, author:{...author, avatar_url:undefined}}));
+        assert.equal(result.components[0].components[0].type, ComponentType.TextDisplay);
+        assert.doesNotMatch(JSON.stringify(result), /profile_images/);
+    }
+});
+
+test('Discord omits missing or invalid dates and counts', async () => {
+    for (const created_timestamp of [undefined, -1, 1700000000000, 1.5, '1700000000']) {
+        const payload = await discord({ created_timestamp, likes:null, replies:null });
         const [caption, note] = payload.components[0].components;
         assert.equal(caption.type, ComponentType.TextDisplay);
         assert.doesNotMatch(caption.content, /<t:/);
@@ -289,10 +303,10 @@ test('Discord independently omits missing or invalid avatars, dates and counts',
     }
     const dated = await discord({author:quote.author, created_timestamp:1700000000});
     assert.match(dated.components[0].components[0].content, /<t:1700000000:R>/);
-    const avatarOnly = await discord({text:'', lang:'en', likes:null, replies:null, media:{all:[photo]}});
-    const parts = avatarOnly.components[0].components;
-    assert.deepEqual(parts.map(p => p.type), [ComponentType.Section, ComponentType.MediaGallery]);
-    assert.doesNotMatch(parts[0].components[0].content, /<t:/);
+    const mediaOnly = await discord({text:'', lang:'en', likes:null, replies:null, media:{all:[photo]}});
+    const parts = mediaOnly.components[0].components;
+    assert.deepEqual(parts.map(p => p.type), [ComponentType.TextDisplay, ComponentType.MediaGallery]);
+    assert.equal(parts[0].content, byline);
 });
 
 test('Discord keeps English-only and media-only previews, flags spoilers and selects safe MP4 variants', async () => {
@@ -340,8 +354,8 @@ test('four full cards retain all media, dates and dividers within Discord limits
         assert.equal(total(ComponentType.Container), 4);
         assert.equal(total(ComponentType.Separator), 4);
         assert.equal(total(ComponentType.MediaGallery), 8);
-        assert.equal(total(ComponentType.Thumbnail), count === 4 ? 4 : 3);
-        assert.ok(pieces.filter(c => c.type === ComponentType.Thumbnail).every(c => c.media.url === author.avatar_url));
+        assert.equal(total(ComponentType.Thumbnail), 0);
+        assert.equal(total(ComponentType.Section), 0);
         const text = pieces.map(c => c.content || '').join('');
         assert.equal(text.match(/<t:\d+:R>/g).length, 8);
         assert.ok(text.length <= 4000 && text.isWellFormed());
@@ -349,10 +363,17 @@ test('four full cards retain all media, dates and dividers within Discord limits
     }
 });
 
-test('replies resolve the media owner from the bot’s own Components V2 cards', async () => {
-    for (const own of [true,false]) for (const withAvatar of [true,false]) {
-        const payload = await discord({author:withAvatar ? author : {...author,avatar_url:undefined},
-            media:{all:own?[mp4]:[]},quote:{...quote,author:withAvatar ? bird : quote.author,media:{all:[clip]}}});
+test('replies resolve the media owner from current cards and previously sent cards with avatars', async () => {
+    for (const own of [true,false]) for (const previous of [false,true]) {
+        const payload = await discord({media:{all:own?[mp4]:[]},quote:{...quote,author:bird,media:{all:[clip]}}});
+        if (previous) {
+            const parts = payload.components[0].components;
+            const divider = parts.findIndex(c => c.type === ComponentType.Separator);
+            for (const [i, user] of [[0, author], [divider + 1, bird]]) {
+                parts[i] = {type:ComponentType.Section, components:[parts[i]],
+                    accessory:{type:ComponentType.Thumbnail, media:{url:user.avatar_url}}};
+            }
+        }
         const message = {author:{id:'bot'}, client:{user:{id:'bot'}},
             components:payload.components.map(c=>new ContainerComponent(c))};
         const expected = own ? id : quote.id;
