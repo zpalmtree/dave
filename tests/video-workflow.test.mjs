@@ -54,9 +54,10 @@ test('delivers only the MP4 publicly and provides all scenes privately across re
         const job = { id: 'd8572423-test', model: 'minimax', prompt: 'A duck waves.', result_path: path,
             command_message_id: 'command', delivery_revision: 0, delivered_revision: 0 };
         let sent;
-        const existing = { edit: async payload => { sent = payload; return existing; } };
+        let replies = 0;
+        const existing = { id: 'original', edit: async () => assert.fail('A regeneration must preserve the original video.') };
         const channel = { messages: { fetch: async id => typeof id === 'object' ? [] : id === 'command'
-            ? { reply: async payload => { sent = payload; return existing; } } : existing } };
+            ? { reply: async payload => { sent = payload; replies++; return replies === 1 ? existing : { id: 'reply-' + replies }; } } : existing } };
         await service.postDelivery(job, { channel });
         assert.equal(sent.files.length, 1);
         assert.equal(sent.files[0].attachment, path);
@@ -74,7 +75,8 @@ test('delivers only the MP4 publicly and provides all scenes privately across re
         execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=s=32x32:d=0.1',
             '-metadata', `workflow=${JSON.stringify(workflow)}`, '-movflags', '+use_metadata_tags', path]);
         await service.postDelivery({ ...job, delivery_message_id: 'original', delivery_revision: 1 }, { channel });
-        assert.deepEqual(sent.attachments, []);
+        assert.equal(replies, 2, 'A regeneration posts a fresh reply.');
+        assert.equal(sent.attachments, undefined);
         assert.equal(sent.files.length, 1);
         assert.equal(sent.files[0].attachment, path);
         const regeneratedButton = sent.components[0].toJSON().components[0];
