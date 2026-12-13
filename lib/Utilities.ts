@@ -483,7 +483,7 @@ export function monthDurationToSeconds(months: string): number {
 export function getImageURLsFromMessage(
     msg: Message,
     repliedMessage?: Message,
-    options: { includeEmbeds?: boolean } = {},
+    options: { includeEmbeds?: boolean; requireSupportedAttachments?: boolean } = {},
 ): string[] {
     const urlSet = new Set<string>();
     const supportedExtensions = ['png', 'gif', 'jpg', 'jpeg', 'webp'];
@@ -493,13 +493,13 @@ export function getImageURLsFromMessage(
         if (!canProcessMessage(message)) return;
         // Check attachments
         message.attachments.forEach((attachment) => {
-            if (supportedMimeTypes.includes(attachment.contentType || '')) {
+            const mime = attachment.contentType?.split(';')[0].trim().toLowerCase();
+            const extension = attachment.name?.split('.').pop()?.toLowerCase();
+            if (mime?.startsWith('image/') && !supportedMimeTypes.includes(mime) && options.requireSupportedAttachments) {
+                throw new Error(`Image ${urlSet.size + 1} must be a PNG, JPEG, WebP or GIF file.`);
+            }
+            if ((mime && supportedMimeTypes.includes(mime)) || (extension && supportedExtensions.includes(extension))) {
                 urlSet.add(attachment.url);
-            } else {
-                const extension = attachment.name?.split('.').pop()?.toLowerCase();
-                if (extension && supportedExtensions.includes(extension)) {
-                    urlSet.add(attachment.url);
-                }
             }
         });
 
@@ -507,8 +507,8 @@ export function getImageURLsFromMessage(
         // need browsing should not mistake their artwork for an attached image.
         if (options.includeEmbeds !== false) {
             message.embeds.forEach((embed) => {
-                if (embed.image) urlSet.add(embed.image.url);
-                if (embed.thumbnail) urlSet.add(embed.thumbnail.url);
+                if (embed.image?.url) urlSet.add(embed.image.url);
+                if (embed.thumbnail?.url) urlSet.add(embed.thumbnail.url);
             });
         }
 

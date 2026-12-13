@@ -234,7 +234,10 @@ export function buildVideoKeyframeReviewPrompt(
             `User request: ${keyframeString(plan?.recovery_request, plan?.intent || 'match the approved scene')}`,
             `Approved scene: ${JSON.stringify(firstSegment)}`,
             `Story cast: ${keyframeString(plan?.continuity_bible, 'as named in the approved scene').slice(0, 3000)}`,
-            keyframeCanvasContract(options), referenceContract(references, options), identityInstructions,
+            keyframeCanvasContract(options), referenceContract(references, options),
+            references.some(reference => reference.imageNumber)
+                ? 'Match numbered uploads to the assignments in the user request. Check the distinctive details of each required subject, object, logo, screen or location visible in this opening. For identity_preserved compare only characters required here. Return true when no character identity is required. An upload can supply a prop or setting without supplying a face.'
+                : identityInstructions,
             'Judge the candidate as a usable opening for this scene. Preserve the requested identity, core subjects, and premise. References supply identity, not an immutable crop or pose for every later scene.',
             'Distinguish explicit user requirements from staging invented by the planner. Exact gaze direction, speaking expression, camera choices, incidental prop shapes, background dressing, and the timing of an invented reveal may vary when the requested story remains clear. These variations alone must not fail review. Future action or subjects revealed later need not appear in the opening frame.',
             'Reject unsafe content, missing or substituted required identity, an incoherent scene, or a setup that cannot enact the requested action. Honor explicit user restrictions on framing, cast, pose, and action order. Do not invent restrictions from incidental screenplay choreography.',
@@ -985,9 +988,17 @@ export async function createVideoIdentityRestoreStill(
     original: VideoEditStillImage,
     identity: string,
     options: VideoEditStillOptions = {},
+    additionalReferences: VideoEditStillImage[] = [],
 ): Promise<VideoKeyframeResult> {
-    return requestVideoEditStill(frame, original, videoIdentityRestorePrompt(identity),
-        1 + (options.attemptOffset || 0), options, 'continuity_restore');
+    const prompt = additionalReferences.length ? [
+        'Image 1 is the latest video frame. The remaining images are the original references.',
+        'Match each recurring character to their own original appearance, using only references that show that character.',
+        'Preserve the crop, composition, head angles, expressions, body poses, outfits and surroundings of Image 1.',
+        'Restore only matching facial features, open eyes, skin and hair. Keep each person distinct and leave objects intact.',
+        `Recurring characters: ${identity.trim().slice(0, 1200)}`,
+    ].join(' ') : videoIdentityRestorePrompt(identity);
+    return requestVideoEditStill(frame, original, prompt,
+        1 + (options.attemptOffset || 0), options, 'continuity_restore', additionalReferences);
 }
 
 async function requestVideoEditStill(
@@ -1206,7 +1217,9 @@ export async function reviewVideoKeyframe(
                 review.best_effort_worthy = false;
                 review.issues.push('The original reference identity was not preserved.');
                 review.correction_prompt = [review.correction_prompt,
-                    'Reproduce the identity reference\'s exact face, head and body proportions, and hair silhouette. Clothing alone does not establish identity.',
+                    references.some(reference => reference.imageNumber)
+                        ? 'Restore each required character from their matching reference, preserving the original face, silhouette and proportions.'
+                        : 'Reproduce the identity reference\'s exact face, head and body proportions, and hair silhouette. Clothing alone does not establish identity.',
                 ].filter(Boolean).join(' ');
             }
         } catch (error) {
@@ -1417,7 +1430,7 @@ async function generateWithRetry(
         try {
             return provider === 'gemini'
                 ? await generateGeminiKeyframe(prompt, references, firstAttempt + retry, options)
-                : options.reviewPurpose === 'source-composite' && options.sourceCompositeProvider === 'grok'
+                : options.sourceCompositeProvider === 'grok'
                 ? await generateGrokComposite(prompt, references, firstAttempt + retry, options, editTarget)
                 : await generateOpenAIKeyframe(prompt, references, firstAttempt + retry, options, editTarget);
         } catch (error) {
@@ -1471,7 +1484,7 @@ async function repairReviewedOpenAIKeyframe(
 ): Promise<VideoKeyframeResult> {
     // Keep successful scene work during a source-composite repair. Always judge
     // the result against the originals, never against this rejected candidate.
-    const editTarget = options.reviewPurpose === 'source-composite' || options.reviewPurpose === 'character-opening'
+    const editTarget = options.sourceCompositeProvider || options.reviewPurpose === 'source-composite' || options.reviewPurpose === 'character-opening'
         ? rejectedCandidate : undefined;
     const repairPrompt = [
         prompt,
@@ -1760,10 +1773,11 @@ export async function createFrontierVideoKeyframe(
     options: VideoKeyframeOptions = {},
 ): Promise<VideoKeyframeResult> {
     if (options.requireIdentityPreservation) {
-        if (!references.some(reference => reference.kind === 'identity')) {
+        const numberedSet = options.reviewPurpose === 'recovery-scene' && references.filter(reference => reference.imageNumber).length > 1;
+        if (!numberedSet && !references.some(reference => reference.kind === 'identity')) {
             throw new Error('Required identity review needs an original identity reference.');
         }
-        if (options.reviewPurpose === 'source-composite' || options.reviewPurpose === 'character-opening') {
+        if (options.sourceCompositeProvider || options.reviewPurpose === 'source-composite' || options.reviewPurpose === 'character-opening') {
             // OALGO trials repeatedly lost facial/body proportions in Gemini. Use
             // native GPT Image edits with the original inputs for both attempts.
             let reviewAttempt = 0;

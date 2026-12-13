@@ -7,7 +7,7 @@ import { pipeline } from 'stream/promises';
 import { fileURLToPath } from 'url';
 import fetch from 'node-fetch';
 
-import { VIDEO_SOURCE_IMAGE_MAX_BYTES, VIDEO_SOURCE_IMAGE_MIME_TYPES } from './VideoProtocol.js';
+import { VIDEO_MAX_REFERENCE_IMAGES, VIDEO_SOURCE_IMAGE_MAX_BYTES, VIDEO_SOURCE_IMAGE_MIME_TYPES } from './VideoProtocol.js';
 import { VideoStickerSourceImage, videoStickerSourceImage, videoStickerFrameUrl } from './VideoSticker.js';
 import { isVideoSourceClipUrl, storeVideoSourceClip, LOCAL_VIDEO_INPUT_ARGS } from './VideoSourceClip.js';
 import { isTwitterImageUrl } from './TwitterVideo.js';
@@ -73,6 +73,25 @@ export function sourceImageDescriptor(value: any): VideoSourceImageDescriptor | 
         ...(bytes === undefined ? {} : { bytes }),
         name: String(value.name || 'start-frame').slice(0, 255),
     };
+}
+
+/** Only uploaded stills may form an array. Validate the full set before downloading anything. */
+export function videoImageInputs(value: unknown): {
+    first: VideoSourceImageDescriptor | null;
+    additional: VideoAttachmentSourceImageDescriptor[];
+} {
+    if (!Array.isArray(value)) return { first: sourceImageDescriptor(value), additional: [] };
+    if (value.length < 2 || value.length > VIDEO_MAX_REFERENCE_IMAGES) {
+        throw new Error(`Send one image or a set of 2 to ${VIDEO_MAX_REFERENCE_IMAGES} reference images.`);
+    }
+    const images = value.map((input, index) => {
+        const descriptor = sourceImageDescriptor(input);
+        if (!descriptor || !('url' in descriptor) || !isDiscordAttachmentUrl(descriptor.url)) {
+            throw new Error(`Reference image ${index + 1} must be a Discord image attachment.`);
+        }
+        return descriptor;
+    });
+    return { first: images[0], additional: images.slice(1) };
 }
 
 export function isPresetSourceImage(

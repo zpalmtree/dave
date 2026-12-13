@@ -1,6 +1,6 @@
 import { detectAnimatedPngs, isAnimatedPngAttachment } from './AnimatedPng.js';
 import { publicVideoFromMessage, stripResolvedVideoLinks } from './PublicVideo.js';
-import { fetchProcessableMessage } from './Privacy.js';
+import { readAIReply } from './AIImageReferences.js';
 import { videoSourceAudioFromMessages, VIDEO_SOURCE_AUDIO_GUIDANCE, SubmittedVideoSourceAudio } from './VideoSourceAudio.js';
 import { VideoStickerSourceImage, videoStickerSourceImage, videoStickerClip } from './VideoSticker.js';
 import { describeVideoSourceExcerpt, extractVideoSourceRange, videoSourceRange, VideoSourceRange } from './VideoSourceExcerpt.js';
@@ -29,6 +29,7 @@ import { Client, cleanContent, Message, MessageReaction, PermissionFlagsBits, Us
 import { formatDiscordDateAndRelative } from './DiscordTime.js';
 import {
     VIDEO_IMAGE_ONLY_AUTO_PROMPT,
+    VIDEO_MAX_REFERENCE_IMAGES,
     VIDEO_MODELS,
     VIDEO_MUSE_PLANNER_NOTICE,
     VIDEO_QWEN_PLANNER_NOTICE,
@@ -234,14 +235,15 @@ function videoJobDisplayName(job: Pick<VideoJobView, 'model' | 'command_variant'
 }
 
 export function videoSourceDescription(job: Pick<VideoJobView, 'command_variant'
-    | 'source_kind' | 'has_source_video' | 'has_source_image' | 'has_source_audio' | 'composed_song' | 'composed_score' | 'source_excerpt'>, rangeHint = false): string {
+    | 'source_kind' | 'source_image_count' | 'has_source_video' | 'has_source_image' | 'has_source_audio' | 'composed_song' | 'composed_score' | 'source_excerpt'>, rangeHint = false): string {
     const star = (videoCharacterForCommand(job.command_variant) || MEXIMUTT).name;
+    const references = job.source_image_count && job.source_image_count > 1 ? `${job.source_image_count} reference images` : '';
     const descriptions: Record<string, string> = {
         video_edit: 'Editing your video',
         video_frame: 'Using a frame from your video',
-        image: 'Using your image',
+        image: references ? `Using ${references}` : 'Using your image',
         preset: `Starring ${star}`,
-        preset_image: `Combining ${star} with your image`,
+        preset_image: `Combining ${star} with ${references || 'your image'}`,
         preset_video_frame: `Combining ${star} with a frame from your video`,
     };
     const excerpt = job.source_excerpt;
@@ -252,7 +254,7 @@ export function videoSourceDescription(job: Pick<VideoJobView, 'command_variant'
         : job.composed_song ? 'Singing an original song'
         : excerpt ? `Lip-syncing to ${describeVideoSourceExcerpt(excerpt, 'song')}` : 'Lip-syncing to your song';
     const hint = rangeHint && excerpt && excerpt.chosen !== 'range' ? ' (add a range like 1:05-1:35 to pick another part)' : '';
-    return [source, song].filter(Boolean).join(' · ') + hint;
+    return [source, job.has_source_video && references, song].filter(Boolean).join(' · ') + hint;
 }
 
 export function videoJobDirection(job: Pick<VideoJobView, 'prompt' | 'planned_intent'>): string {
@@ -340,10 +342,12 @@ export interface SubmittedVideoClipSourceImage {
     bytes?: number;
 }
 
-export type SubmittedVideoAttachmentOrClipSourceImage =
+type SubmittedVideoStill =
     | SubmittedVideoAttachmentSourceImage
-    | VideoStickerSourceImage
-    | SubmittedVideoClipSourceImage;
+    | SubmittedVideoAttachmentSourceImage[]
+    | VideoStickerSourceImage;
+
+export type SubmittedVideoAttachmentOrClipSourceImage = SubmittedVideoStill | SubmittedVideoClipSourceImage;
 
 export type SubmittedVideoSourceImage =
     | SubmittedVideoAttachmentOrClipSourceImage
@@ -366,16 +370,18 @@ function isAnimatedWebpAttachment(attachment: { contentType?: string | null; nam
     return (mime === 'image/webp' || inferredImageMime(attachment.name) === 'image/webp') && (bits & 32) !== 0;
 }
 
-export function videoSourceImageFromMessage(msg: Message): SubmittedVideoAttachmentSourceImage | VideoStickerSourceImage | null {
-    const candidates = [...msg.attachments.values()].filter(attachment => {
+function videoStillAttachments(msg: Message) {
+    return [...msg.attachments.values()].filter(attachment => {
         const mime = attachment.contentType?.split(';')[0].toLowerCase();
         if (mime === 'image/gif' || inferredImageMime(attachment.name) === 'image/gif') return false;
         if (isAnimatedWebpAttachment(attachment) || isAnimatedPngAttachment(attachment)) return false;
         return Boolean(mime?.startsWith('image/') || inferredImageMime(attachment.name));
     });
-    if (candidates.length > 1) {
-        throw new Error('Please attach just one image.');
-    }
+}
+
+/** Keep the single-image wire format. An ordered array means the inputs are references for one video. */
+export function videoSourceImageFromMessage(msg: Message, reply?: Message | null): SubmittedVideoStill | null {
+    const candidates = videoStillAttachments(msg);
     if (!candidates.length) {
         const stickers = [...(msg.stickers?.values() || [])];
         if (stickers.length > 1) throw new Error('Please send just one sticker for the starting image.');
@@ -385,21 +391,25 @@ export function videoSourceImageFromMessage(msg: Message): SubmittedVideoAttachm
         // Animated stickers are clips (videoClipSourceImageFromMessage), like GIF attachments.
         return videoStickerClip(descriptor) ? null : descriptor;
     }
-    const attachment = candidates[0];
-    const mime = attachment.contentType?.split(';')[0].toLowerCase()
-        || inferredImageMime(attachment.name);
-    if (!VIDEO_SOURCE_IMAGE_MIME_TYPES.includes(mime as any)) {
-        throw new Error('Your image must be a PNG, JPEG, or WebP file.');
+    if (reply) candidates.push(...videoStillAttachments(reply));
+    const images: SubmittedVideoAttachmentSourceImage[] = [];
+    for (const attachment of candidates) {
+        if (images.some(image => image.url === attachment.url)) continue;
+        if (images.length === VIDEO_MAX_REFERENCE_IMAGES) {
+            throw new Error(`Use up to ${VIDEO_MAX_REFERENCE_IMAGES} reference images across your command and the message you reply to.`);
+        }
+        const mime = attachment.contentType?.split(';')[0].toLowerCase() || inferredImageMime(attachment.name);
+        const subject = candidates.length > 1 ? `Image ${images.length + 1}` : 'Your image';
+        if (!VIDEO_SOURCE_IMAGE_MIME_TYPES.includes(mime as any)) {
+            throw new Error(`${subject} must be a PNG, JPEG, or WebP file.`);
+        }
+        if (!attachment.size || attachment.size > VIDEO_SOURCE_IMAGE_MAX_BYTES) {
+            throw new Error(`${subject} must be no larger than ${VIDEO_SOURCE_IMAGE_MAX_BYTES / 1024 / 1024} MiB.`);
+        }
+        images.push({ url: attachment.url, mime_type: mime as SubmittedVideoAttachmentSourceImage['mime_type'],
+            bytes: attachment.size, name: attachment.name || 'start-frame' });
     }
-    if (!attachment.size || attachment.size > VIDEO_SOURCE_IMAGE_MAX_BYTES) {
-        throw new Error(`Your image must be no larger than ${VIDEO_SOURCE_IMAGE_MAX_BYTES / 1024 / 1024} MiB.`);
-    }
-    return {
-        url: attachment.url,
-        mime_type: mime as SubmittedVideoAttachmentSourceImage['mime_type'],
-        bytes: attachment.size,
-        name: attachment.name || 'start-frame',
-    };
+    return images.length === 1 ? images[0] : images;
 }
 
 /** The broker extracts a representative frame from the clip with ffmpeg. */
@@ -434,13 +444,9 @@ export function videoClipSourceImageFromMessage(msg: Message): SubmittedVideoCli
 export function videoAttachmentImageFromMessages(
     commandMessage: Message,
     referencedMessage: Message | null,
-): SubmittedVideoAttachmentSourceImage | VideoStickerSourceImage | null {
-    for (const message of [commandMessage, referencedMessage]) {
-        if (!message) continue;
-        const image = videoSourceImageFromMessage(message);
-        if (image) return image;
-    }
-    return null;
+): SubmittedVideoStill | null {
+    return videoSourceImageFromMessage(commandMessage, referencedMessage)
+        || (referencedMessage && videoSourceImageFromMessage(referencedMessage));
 }
 
 export function videoClipFromMessages(
@@ -455,15 +461,16 @@ export function videoClipFromMessages(
     return null;
 }
 
-/** The command message's own attachment wins over the replied message's, and
- * an image wins over a video clip on the same message. */
+/** Stills on the command can be supplemented by reply stills. A command clip
+ * still takes precedence over media on the reply. */
 export function videoSourceImageFromMessages(
     commandMessage: Message,
     referencedMessage: Message | null,
 ): SubmittedVideoAttachmentOrClipSourceImage | null {
     for (const message of [commandMessage, referencedMessage]) {
         if (!message) continue;
-        const source = videoSourceImageFromMessage(message) || videoClipSourceImageFromMessage(message);
+        const source = videoSourceImageFromMessage(message, message === commandMessage ? referencedMessage : null)
+            || videoClipSourceImageFromMessage(message);
         if (source) return source;
     }
     return null;
@@ -483,7 +490,7 @@ export async function videoSourcesFromMessages(
     for (const message of [commandMessage, referencedMessage]) {
         if (!message) continue;
         if (!replacement) {
-            const attachment = videoSourceImageFromMessage(message);
+            const attachment = videoSourceImageFromMessage(message, message === commandMessage ? referencedMessage : null);
             if (attachment) return { image: attachment, clip: null, ...(postText ? { postText } : {}) };
         }
         // A YouTube link is only an edit's source footage; elsewhere it can name a song to sing.
@@ -562,17 +569,6 @@ export function videoPromptFromMessages(
     return current || referenced;
 }
 
-async function fetchReferencedVideoMessage(msg: Message): Promise<Message | null> {
-    const messageId = msg.reference?.messageId;
-    if (!messageId || !('messages' in msg.channel)) return null;
-    try {
-        return await fetchProcessableMessage(msg, messageId);
-    } catch (error) {
-        console.warn(`[Video] Could not fetch referenced message ${messageId}: ${String(error)}`);
-        return null;
-    }
-}
-
 const VIDEO_REPLY_CHAIN_MAX_EARLIER_MESSAGES = 3;
 const VIDEO_REPLY_CHAIN_MESSAGE_MAX_CHARS = 400;
 
@@ -581,7 +577,7 @@ export async function fetchEarlierVideoReplyChain(referencedMessage: Message | n
     const earlier: Message[] = [];
     let current = referencedMessage;
     while (current && earlier.length < VIDEO_REPLY_CHAIN_MAX_EARLIER_MESSAGES) {
-        current = await fetchReferencedVideoMessage(current);
+        current = (await readAIReply(current)).message || null;
         if (current) earlier.unshift(current);
     }
     return earlier;
@@ -630,14 +626,15 @@ function completionEstimate(job: VideoJobView, rough: boolean): string {
     return ` Usually takes **${roughRuntimeRange(job)}** ${waiting ? 'once it starts' : 'in total'}.`;
 }
 
-export function initialVideoRequestStatus(model: VideoModelId, commandVariant?: string): string {
+export function initialVideoRequestStatus(model: VideoModelId, commandVariant?: string, referenceCount = 0): string {
     const definition = VIDEO_MODELS[model];
     const fallback = roughRuntimeRange({
         estimate_low_seconds: definition.fallbackLowSeconds,
         estimate_high_seconds: definition.fallbackHighSeconds,
     });
     const name = videoJobDisplayName({ model, command_variant: commandVariant });
-    return `Got it! Getting your ${name} video ready. Usually takes **${fallback}**, plus any queue time.`;
+    const references = referenceCount > 1 ? ` with ${referenceCount} reference images` : '';
+    return `Got it! Getting your ${name} video ready${references}. Usually takes **${fallback}**, plus any queue time.`;
 }
 
 export function formatVideoJob(job: VideoJobView): string {
@@ -1365,7 +1362,11 @@ export async function handleVideoRequest(
 ): Promise<void> {
     const character = options.character || null;
     const commandVariant = character?.commands[model]?.variant;
-    const referencedMessage = await fetchReferencedVideoMessage(msg);
+    const { message: referencedMessage = null, error } = await readAIReply(msg);
+    if (error) {
+        await msg.reply(error);
+        return;
+    }
     const earlierReplyChain = fetchEarlierVideoReplyChain(referencedMessage);
     let attachedSourceImage: SubmittedVideoAttachmentOrClipSourceImage | null;
     let sourceAudio: SubmittedVideoSourceAudio | null;
@@ -1444,9 +1445,10 @@ export async function handleVideoRequest(
     const promptTease = classifyPromptTease(prompt);
     const pending = await msg.reply(replacementImagePrompt
         ? `Getting your video ready and creating ${replacement?.mode === 'add' ? 'what to add' : 'the replacement'} from your description…`
-        : initialVideoRequestStatus(model, commandVariant));
+        : initialVideoRequestStatus(model, commandVariant, Array.isArray(attachedSourceImage) ? attachedSourceImage.length : 0));
     const plannerGuidance = [
-        sourceAudio || audioVideo ? VIDEO_SOURCE_AUDIO_GUIDANCE : replacement || !character ? '' : videoCharacterPlannerGuidance(character),
+        sourceAudio || audioVideo ? VIDEO_SOURCE_AUDIO_GUIDANCE : replacement || !character ? ''
+            : videoCharacterPlannerGuidance(character, Array.isArray(compositeSourceImage)),
         isVideoClipSourceImage(sourceImage) ? VIDEO_CLIP_FRAME_PLANNER_GUIDANCE : '',
         videoReplyChainGuidance(await earlierReplyChain),
     ]
@@ -1483,7 +1485,7 @@ export async function handleVideoRequest(
                 source_image_provider: options.compositeProvider,
                 planner_guidance: plannerGuidance || undefined,
             }),
-        }, (sceneOpening || compositeSourceImage || sourceAudio || audioVideo || sourceVideo) ? VIDEO_SOURCE_SUBMISSION_TIMEOUT_MS : 45_000);
+        }, (sceneOpening || compositeSourceImage || Array.isArray(sourceImage) || sourceAudio || audioVideo || sourceVideo) ? VIDEO_SOURCE_SUBMISSION_TIMEOUT_MS : 45_000);
     } catch (error) {
         await pending.edit(`Couldn’t queue your video: ${error instanceof Error ? error.message : String(error)}`);
         return;

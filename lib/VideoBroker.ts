@@ -88,12 +88,13 @@ import {
     VideoSourceImageDescriptor,
     isClipSourceImage,
     isPresetSourceImage,
-    sourceImageDescriptor,
+    videoImageInputs,
     storeCompositedSourceImage,
     storeVideoSourceImage,
     videoCharacterBodySheet,
 } from './VideoSourceImage.js';
 import { composeOalgoSourceImages, createOalgoSceneOpening } from './VideoOalgoComposite.js';
+import { composeVideoReferences, localReferencePreview, videoReferenceGuidance } from './VideoReferences.js';
 import {
     MEXIMUTT,
     VideoCharacter,
@@ -397,11 +398,24 @@ interface JobRow {
     source_image_composite_mime: string | null;
     source_image_composite_bytes: number | null;
     source_image_composition: 'generated' | 'local_qwen' | null;
+    source_references_json: string | null;
     keyframe_path: string | null;
     keyframe_mime: string | null;
     keyframe_provider: string | null;
     keyframe_model: string | null;
     affinity_bypasses: number;
+}
+
+/** Only multi-image jobs need this field. The first upload uses the existing
+ * source (or character composition) columns so pre-existing jobs stay readable. */
+interface StoredVideoReferences {
+    count: number;
+    additional?: StoredVideoSourceImage[];
+    provider?: VideoSourceCompositeProvider;
+}
+
+function storedReferences(job: JobRow): StoredVideoReferences | null {
+    return job.source_references_json ? JSON.parse(job.source_references_json) : null;
 }
 
 interface SegmentKeyframeRow {
@@ -843,6 +857,7 @@ export class VideoBroker {
             source_image_composite_mime TEXT,
             source_image_composite_bytes INTEGER,
             source_image_composition TEXT,
+            source_references_json TEXT,
             keyframe_path TEXT,
             keyframe_mime TEXT,
             keyframe_provider TEXT,
@@ -950,6 +965,7 @@ export class VideoBroker {
             ['source_image_composite_mime', 'TEXT'],
             ['source_image_composite_bytes', 'INTEGER'],
             ['source_image_composition', 'TEXT'],
+            ['source_references_json', 'TEXT'],
             ['keyframe_path', 'TEXT'],
             ['keyframe_mime', 'TEXT'],
             ['keyframe_provider', 'TEXT'],
@@ -1492,6 +1508,10 @@ export class VideoBroker {
                 writeJson(res, 409, { error: 'Only a finished job or an exhausted recovery can be regenerated.' });
                 return;
             }
+            if (row.source_image_bytes && !row.source_image_path) {
+                writeJson(res, 409, { error: 'The original images expired. Please send the request again with the images attached.' });
+                return;
+            }
             const guidance = typeof body.planner_guidance === 'string' ? body.planner_guidance.slice(0, VIDEO_PLANNER_GUIDANCE_MAX_CHARS) : row.planner_guidance;
             // A quiet regenerate (an operator retrying a fix) shows the bots nothing until it is ready:
             // no progress edits and no failure post, while a success is delivered as usual.
@@ -1943,15 +1963,19 @@ export class VideoBroker {
         let audioDescriptor: SubmittedVideoSourceAudio | null;
         let audioVideoDescriptor: SubmittedVideoSourceClip | null;
         let compositeDescriptor: VideoSourceImageDescriptor | null;
+        let additionalImages: VideoAttachmentSourceImageDescriptor[];
         let sourceRange: VideoSourceRange | null;
         try {
             sourceRange = videoSourceRange(body.source_range);
             audioDescriptor = sourceAudioDescriptor(body.source_audio);
             audioVideoDescriptor = sourceClipDescriptor(body.source_audio_video);
             if ((audioDescriptor || audioVideoDescriptor) && body.model !== 'minimax') throw new Error('Song lip-sync is supported by MiniMax and OALGO.');
-            sourceDescriptor = sourceImageDescriptor(body.source_image);
+            const source = videoImageInputs(body.source_image);
+            const composite = videoImageInputs(body.source_image_composite);
+            sourceDescriptor = source.first;
             videoDescriptor = sourceClipDescriptor(body.source_video);
-            compositeDescriptor = sourceImageDescriptor(body.source_image_composite);
+            compositeDescriptor = composite.first;
+            additionalImages = [...source.additional, ...composite.additional];
             if (audioVideoDescriptor && (audioDescriptor || videoDescriptor
                 || (sourceDescriptor && isClipSourceImage(sourceDescriptor))
                 || (compositeDescriptor && isClipSourceImage(compositeDescriptor)))) {
@@ -1988,7 +2012,7 @@ export class VideoBroker {
             || isPresetSourceImage(compositeDescriptor))) {
             return {
                 status: 400,
-                body: { error: 'Image compositing requires a character preset and one Discord attachment.' },
+                body: { error: 'Image compositing requires a character preset and attached media.' },
             };
         }
         const compositeProvider: VideoSourceCompositeProvider = body.source_image_provider === undefined
@@ -2043,6 +2067,9 @@ export class VideoBroker {
         if (commandVariant !== VIDEO_MODELS[body.model as VideoModelId].command
             && commandCharacter?.commands[body.model as VideoModelId]?.variant !== commandVariant) {
             return { status: 400, body: { error: 'Invalid video command variant.' } };
+        }
+        if (additionalImages.length && !videoDescriptor && (presetCharacter || commandCharacter) && presetCharacter !== commandCharacter) {
+            return { status: 400, body: { error: 'A character reference set needs the matching character preset.' } };
         }
         if (presetCharacter && commandCharacter && presetCharacter !== commandCharacter) {
             return { status: 400, body: { error: 'The starting-image preset belongs to another character command.' } };
@@ -2127,6 +2154,7 @@ export class VideoBroker {
         }
         let sourceImage: StoredVideoSourceImage | null = null;
         let compositeSourceImage: StoredVideoSourceImage | null = null;
+        let referenceSet: StoredVideoReferences | null = null;
         let sourceImageDownloadSeconds: number | null = null;
         let sourceImageCompositionSeconds: number | null = null;
         let sourceImageComposition: 'generated' | 'local_qwen' | null = null;
@@ -2134,7 +2162,44 @@ export class VideoBroker {
             const sourceImageStarted = Date.now();
             try {
                 const sourceImageDownloader = this.options.sourceImageDownloader || storeVideoSourceImage;
-                if (replacementPrompt) {
+                if (additionalImages.length && sourceDescriptor) {
+                    // Keep the original bytes in distinct directories. Sequential downloads bound
+                    // memory and finish before any failure removes the entire job directory.
+                    const originals: StoredVideoSourceImage[] = [];
+                    for (const input of [sourceDescriptor, ...(compositeDescriptor ? [compositeDescriptor] : []), ...additionalImages]) {
+                        const destination = join(directory, 'references', String(originals.length));
+                        try {
+                            originals.push(await sourceImageDownloader(input, destination));
+                        } catch {
+                            const number = originals.length + 1 - Number(Boolean(compositeDescriptor));
+                            throw new Error(number ? `Couldn’t load reference image ${number}. Please reattach it and try again.`
+                                : 'Couldn’t load the built-in character portrait.');
+                        }
+                    }
+                    sourceImageDownloadSeconds = (Date.now() - sourceImageStarted) / 1000;
+                    referenceSet = { count: additionalImages.length + 1 };
+                    if (this.options.recoveryEnabled && !videoDescriptor) {
+                        // A recovery worker receives all originals again for each scene and retry.
+                        sourceImage = originals[0];
+                        if (compositeDescriptor) compositeSourceImage = originals[1];
+                        referenceSet.additional = originals.slice(compositeDescriptor ? 2 : 1);
+                        referenceSet.provider = body.source_image_provider;
+                    } else {
+                        // Clip edits and legacy renderers consume a single prepared input.
+                        const started = Date.now();
+                        try {
+                            const composed = await composeVideoReferences({
+                                originals, prompt, character: presetCharacter, provider: body.source_image_provider,
+                                editPlan: videoDescriptor ? videoReplacementReferencePlan(prompt, videoEditMode) : undefined,
+                            }, submissionHooks, this.options.keyframeGenerator || createFrontierVideoKeyframe);
+                            sourceImage = storeCompositedSourceImage(composed, directory);
+                            sourceImageComposition = 'generated';
+                            rmSync(join(directory, 'references'), { recursive: true, force: true });
+                        } finally {
+                            sourceImageCompositionSeconds = (Date.now() - started) / 1000;
+                        }
+                    }
+                } else if (replacementPrompt) {
                     const controller = new AbortController();
                     const timeout = setTimeout(() => controller.abort(), VIDEO_SOURCE_COMPOSITION_TIMEOUT_MS);
                     try {
@@ -2311,9 +2376,9 @@ export class VideoBroker {
                         source_video_path, source_video_seconds, video_edit_target, video_edit_effects, video_edit_subjects, video_edit_target_boxes, video_edit_mode, video_replacement_prompt,
                         source_image_path, source_image_mime, source_image_bytes,
                         source_image_composite_path, source_image_composite_mime, source_image_composite_bytes,
-                        source_image_composition,
+                        source_image_composition, source_references_json,
                         experiment_id, variant_id, command_variant, source_mode, requested_at, optimization_json, source_kind
-                    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+                    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
                     [
                         publicId,
                         String(body.command_message_id),
@@ -2348,6 +2413,7 @@ export class VideoBroker {
                         compositeSourceImage?.mimeType || null,
                         compositeSourceImage?.bytes || null,
                         sourceImageComposition,
+                        referenceSet ? JSON.stringify(referenceSet) : null,
                         optimization?.experimentId || experimentLabel(process.env.VIDEO_EXPERIMENT_ID, null),
                         optimization?.variantId || experimentLabel(process.env.VIDEO_PIPELINE_VARIANT, 'production-v1'),
                         commandVariant, sourceMode, requestedAt,
@@ -3995,6 +4061,7 @@ export class VideoBroker {
                 source_video_seconds: row.source_video_seconds,
                 video_edit_target: row.video_edit_target,
                 has_source_image: Boolean(row.source_image_path),
+                source_image_count: storedReferences(row)?.count,
                 source_image_composition: row.source_image_composition || null,
                 created_at: row.created_at,
                 updated_at: row.updated_at,
@@ -5021,6 +5088,28 @@ export class VideoBroker {
     }
 
     private recoverySources(job: JobRow): VideoPlanSourceImage[] {
+        const set = storedReferences(job);
+        if (set?.additional) {
+            const hasPortrait = job.source_kind === 'preset_image';
+            const files = [
+                { path: job.source_image_path, mimeType: job.source_image_mime, bytes: job.source_image_bytes },
+                ...(hasPortrait ? [{ path: job.source_image_composite_path, mimeType: job.source_image_composite_mime,
+                    bytes: job.source_image_composite_bytes }] : []),
+                ...set.additional,
+            ];
+            if (files.length !== set.count + Number(hasPortrait)) {
+                throw new RecoveryStoppedError('The saved reference set is incomplete. Please send the images again.');
+            }
+            return files.map(({ path, mimeType, bytes }, position) => {
+                const imageNumber = position + 1 - Number(hasPortrait);
+                if (!path || !mimeType || !VIDEO_SOURCE_IMAGE_MIME_TYPES.includes(mimeType as any)
+                    || !bytes || !existsSync(path) || statSync(path).size !== bytes) {
+                    throw new RecoveryStoppedError(`Missing ${imageNumber ? `reference image ${imageNumber}` : 'character portrait'}. Please send the request again.`);
+                }
+                return { data: readFileSync(path), mimeType: mimeType as VideoPlanSourceImage['mimeType'],
+                    ...(imageNumber ? { imageNumber } : {}) };
+            });
+        }
         return [[job.source_image_path, job.source_image_mime],
             [job.source_image_composite_path, job.source_image_composite_mime]]
             .filter(([path, mime]) => path && mime && existsSync(path))
@@ -5139,22 +5228,22 @@ export class VideoBroker {
         };
     }
 
-    private async prepareRecoveryJob(job: JobRow, criticalPath: boolean): Promise<any> {
+    private async prepareRecoveryJob(job: JobRow, criticalPath: boolean, originals?: VideoPlanSourceImage[]): Promise<any> {
         const pending = this.recoveryPlanning.get(job.public_id);
         if (pending) return pending;
-        const task = this.prepareRecoveryJobUnlocked(job, criticalPath);
+        const task = this.prepareRecoveryJobUnlocked(job, criticalPath, originals);
         this.recoveryPlanning.set(job.public_id, task);
         try { return await task; }
         finally { this.recoveryPlanning.delete(job.public_id); }
     }
 
-    private async prepareRecoveryJobUnlocked(job: JobRow, criticalPath: boolean): Promise<any> {
+    private async prepareRecoveryJobUnlocked(job: JobRow, criticalPath: boolean, originals?: VideoPlanSourceImage[]): Promise<any> {
         // Re-read after joining queued preparation; the worker uses exactly that saved contract.
         job = (await this.get<JobRow>('SELECT * FROM video_jobs WHERE public_id=?', [job.public_id]))!;
         const id = job.public_id;
         const state = job.recovery_json ? JSON.parse(job.recovery_json) : {};
         const persist = this.recoveryPersister(id, state);
-        const sources = this.recoverySources(job);
+        const sources = originals ?? this.recoverySources(job);
         const options = this.frontierOptions(job, criticalPath);
         const character = videoCharacterForCommand(job.command_variant);
         const sourceRequired = Boolean(character);
@@ -5214,7 +5303,8 @@ export class VideoBroker {
         const body = await readJson(req, 18 * 1024 * 1024);
         const state = job.recovery_json ? JSON.parse(job.recovery_json) : {};
         const persist = this.recoveryPersister(id, state);
-        const sources = this.recoverySources(job);
+        let sources: VideoPlanSourceImage[];
+        const references = storedReferences(job);
         const options = this.frontierOptions(job, true);
         const character = videoCharacterForCommand(job.command_variant);
         const sourceRequired = Boolean(character);
@@ -5241,6 +5331,9 @@ export class VideoBroker {
             if (state.prepared.prompt !== job.prompt || state.prepared.contract.prompt !== job.prompt) {
                 throw new RecoveryStoppedError('The saved plan rewrote the original request. Regenerate to plan the original request without an automatic rewrite.');
             }
+            if (references?.additional && !state.prepared.contract.use_source_images) {
+                throw new RecoveryStoppedError('The saved plan discarded your images. Regenerate with all references.');
+            }
             if (!character) return;
             if (!state.prepared.contract.use_source_images || !sources.length) {
                 throw new RecoveryStoppedError(`The saved plan discarded the required ${character.name} reference. Regenerate while retaining the original character.`);
@@ -5254,9 +5347,10 @@ export class VideoBroker {
         const writePrepared = () => writeJson(res, 200, { ...state.prepared, checkpoint: state.checkpoint || {},
             sources: state.prepared.contract.use_source_images ? encodedSources() : [] });
         try {
+            sources = this.recoverySources(job);
             validateReferences();
             if (operation === 'plan') {
-                Object.assign(state, await this.prepareRecoveryJob(job, true));
+                Object.assign(state, await this.prepareRecoveryJob(job, true, sources));
                 const song = await this.composedSongDirective(job, state, sources, options, persist);
                 if (song) {
                     writeJson(res, 200, { compose_song: song, checkpoint: state.checkpoint || {} });
@@ -5264,10 +5358,15 @@ export class VideoBroker {
                 }
                 validateReferences();
                 if (!state.prepared) {
+                    const preview = references?.additional ? await localReferencePreview(sources) : null;
+                    const guidance = preview && references
+                        ? [options.plannerGuidance, 'The input is a reference sheet. Read left to right, then top to bottom. Ignore empty cells. Never reproduce the grid.',
+                            videoReferenceGuidance(references.count, Boolean(character))].filter(Boolean).join('\n')
+                        : options.plannerGuidance || '';
                     writeJson(res, 200, { local_plan_required: true, reason_code: state.local_plan.reason_code,
                         prompt_analysis: state.local_plan.prompt_analysis || null,
-                        planner_guidance: options.plannerGuidance || '',
-                        checkpoint: state.checkpoint || {}, sources: encodedSources() });
+                        planner_guidance: guidance,
+                        checkpoint: state.checkpoint || {}, sources: preview ? [preview] : encodedSources() });
                     return;
                 }
                 writePrepared();
@@ -5383,7 +5482,8 @@ export class VideoBroker {
                             { bytes: frame.data, mimeType: frame.mimeType },
                             { bytes: anchors[0].data, mimeType: anchors[0].mimeType },
                             state.continuity[index].identity_description,
-                            { serviceTier: configuredVideoOpenAIServiceTier(), ...options, attemptOffset: index });
+                            { serviceTier: configuredVideoOpenAIServiceTier(), ...options, attemptOffset: index },
+                            references?.additional ? anchors.slice(1).map(anchor => ({ bytes: anchor.data, mimeType: anchor.mimeType })) : []);
                         mkdirSync(dirname(restoredPath), { recursive: true });
                         writeFileSync(restoredPath, still.bytes);
                         state.continuity[index].restored = key;
@@ -5425,7 +5525,7 @@ export class VideoBroker {
                     const identitySources = prepared.contract.use_source_images && sources.length ? [...sources]
                         : index > 0 && body.identity_anchor
                             ? [decodeContinuityImage(body.identity_anchor)] : [];
-                    const referenceRoles = identitySources.map((_, position) => recoveryReferenceRole(position));
+                    const referenceRoles = identitySources.map((_, position) => recoveryReferenceRole(position, sources[position]?.imageNumber));
                     const originalReferenceCount = identitySources.length;
                     // Older workers omit this optional reference. Never treat a generated
                     // scene as a replacement for the permanent original character image.
@@ -5440,10 +5540,13 @@ export class VideoBroker {
                         keyframe.prompt += ` Reference roles: ${referenceRoles.join(' ')} Current cast and permitted changes: `
                             + String(prepared.plan.continuity_bible || '').slice(0, 3000);
                     }
-                    const references: VideoKeyframeReference[] = identitySources.map((source, sourceIndex) => ({
+                    const frameReferences: VideoKeyframeReference[] = identitySources.map((source, sourceIndex) => ({
                         label: sourceIndex >= originalReferenceCount ? 'Returning supporting cast from preceding scene'
+                            : sources[sourceIndex]?.imageNumber ? `User image ${sources[sourceIndex].imageNumber}`
                             : sourceIndex ? 'Attached scene context' : 'Original identity',
-                        kind: sourceIndex >= originalReferenceCount ? 'character' : sourceIndex ? 'object' : 'identity',
+                        kind: sourceIndex >= originalReferenceCount ? 'character'
+                            : sourceIndex || sources[sourceIndex]?.imageNumber ? 'object' : 'identity',
+                        imageNumber: sources[sourceIndex]?.imageNumber,
                         visualFactsToPreserve: referenceRoles[sourceIndex],
                         bytes: source.data, mimeType: source.mimeType, sourceUrl: 'source:approved', contextUrl: 'source:approved',
                     }));
@@ -5457,8 +5560,9 @@ export class VideoBroker {
                             : sources[sources.length - 1]?.data);
                     try {
                         frame = await (this.options.keyframeGenerator || createFrontierVideoKeyframe)(
-                            { ...scenePlan, keyframe, segments: [segment], recovery_request: prepared.contract.prompt }, references,
-                            { ...options, aspectRatio, requireIdentityPreservation: references.length > 0, reviewPurpose: 'recovery-scene' });
+                            { ...scenePlan, keyframe, segments: [segment], recovery_request: prepared.contract.prompt }, frameReferences,
+                            { ...options, aspectRatio, requireIdentityPreservation: frameReferences.length > 0, reviewPurpose: 'recovery-scene',
+                                sourceCompositeProvider: index === 0 ? references?.provider : undefined });
                     } catch (error) {
                         if (!frontierKeyframeDeclined(error)) throw error;
                         console.log(`Image providers declined recovery scene ${index + 1} of ${id}; composing it locally.`);
@@ -5466,8 +5570,8 @@ export class VideoBroker {
                         const directive = { local_image_required: true,
                             keyframe: { prompt: local(keyframe.prompt), motion_contract: Object.fromEntries(
                                 Object.entries(keyframe.motion_contract || {}).map(([key, value]) => [key, local(String(value))])) },
-                            use_references: references.length > 0,
-                            opening_identity_required: references.length > 0 };
+                            use_references: frameReferences.length > 0,
+                            opening_identity_required: frameReferences.length > 0 };
                         state.local_openings ||= {};
                         state.local_openings[index] = directive;
                         await persist();
@@ -6382,15 +6486,16 @@ export class VideoBroker {
         );
         for (const row of rows) {
             try {
-                const storedPath = row.result_path || row.source_image_path || row.source_audio_path || row.source_video_path || row.keyframe_path;
-                if (storedPath) rmSync(dirname(resolve(storedPath)), { recursive: true, force: true });
+                // Originals can be nested several levels below the job, including failed jobs with no result.
+                rmSync(resolve(this.options.resultsDir, row.public_id), { recursive: true, force: true });
             } catch (error) {
                 console.warn(`Could not clean video result ${row.public_id}`, error);
                 continue;
             }
             await this.run('DELETE FROM video_segment_keyframes WHERE job_public_id = ?', [row.public_id]);
             await this.run(
-                `UPDATE video_jobs SET result_path = NULL, source_image_path = NULL, source_audio_path = NULL, source_video_path = NULL, keyframe_path = NULL,
+                `UPDATE video_jobs SET result_path = NULL, source_image_path = NULL, source_image_composite_path = NULL,
+                 source_references_json = NULL, source_audio_path = NULL, source_video_path = NULL, keyframe_path = NULL,
                  updated_at = ? WHERE public_id = ?`,
                 [nowSeconds(), row.public_id],
             );

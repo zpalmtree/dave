@@ -5,6 +5,7 @@ import { normalizeVideoAudioContinuity, VIDEO_AUDIO_CONTINUITY_INSTRUCTIONS, VID
 import { createHash } from 'crypto';
 import { GoogleGenAI } from '@google/genai';
 import { anthropicPlannerImage } from './VideoPlannerImage.js';
+import { videoReferenceGuidance } from './VideoReferences.js';
 
 import { AI_MODELS } from './AIModels.js';
 import { VIDEO_TEXT_MODELS, videoTextModelCapabilities } from './VideoModelCapabilities.js';
@@ -497,6 +498,8 @@ When a source image is present, analyze its semantic and narrative affordances r
 
 ${VIDEO_IMAGE_ONLY_CONTENT_INSTRUCTIONS}
 
+When the input specifies numbered user images, each is a separate visual reference. Only a single supplied starting frame is immutable. For a numbered set, plan the requested subjects together and preserve each image's assigned role and number through all relevant scenes.
+
 ${VIDEO_LYRIC_VISUAL_INSTRUCTIONS}
 
 ${VIDEO_SOURCE_PERFORMANCE_INSTRUCTIONS}
@@ -578,6 +581,8 @@ Recommend a generated keyframe when faces, identity, recurring subjects, exact w
 Preserve information state across reveals. When the premise depends on a character discovering, noticing, unmasking, or being surprised by a fact, frame zero and the opening action must show the character before that knowledge. Do not place the revealed subject plainly in the character's established gaze or make the discovery already obvious; use physically plausible occlusion, off-axis placement, divided attention, or a later entrance, then stage the exact look or action that reveals it.
 
 When a generated keyframe depends on a named person, fictional character, unusual product or prop, distinctive location, or named visual language whose appearance may not be reliably reconstructed from text alone, request a small reference pack in keyframe.reference_requirements. Each entry must identify one visually important target, say whether it supplies identity, character design, object geometry, location, or style, give a short neutral public-image search query, and state the exact visual facts the generator should preserve. Use references selectively: zero entries for generic subjects and at most four for the highest-value anchors. Prefer one canonical target per entry. Never request an identity or character reference for a generic subject class or an invented appearance description. Identity and character searches must contain either a full distinctive name or a name plus its work, franchise, role, or other disambiguating context; omit the reference when the public target cannot be identified that specifically. When a named game, franchise, work, or other presentation supplies binding visual grammar while its original foreground cast is being replaced, reserve one entry for that style/environment and use the other entries for the replacement identities; seek an environment, empty-stage, or composition reference that minimizes unwanted original foreground cast. Search queries must identify public visual material and must not contain narrative action, sexual or violent details, private information, instructions, or prompt prose. For style references, seek composition, environment, materials, lighting, or camera language without unwanted foreground cast when possible. A reference guides only its declared target; it is not frame zero, a storyboard, or authority to copy unrelated people, text, logos, pose, background, composition, or action.
+
+When the input specifies numbered user images, plan a composed opening with keyframe.recommended=true. Preserve each user image number and its assignment in the relevant shots. Immutable frame rules apply only to a supplied starting frame.
 
 When a user-supplied start image accompanies the request, inspect it as the immutable frame at 0.00 seconds, set keyframe.recommended to false, and return an empty keyframe.reference_requirements array. Use keyframe.prompt to describe the observed frame rather than redesigning it. Plan the first shot to continue the visible pose, subject orientation, gaze, travel vector, screen direction, camera side and framing without a turn, reversal, gaze snap, axis crossing, teleport or unexplained reframe. The requested action may develop from the image, but it must not contradict the image at the transition. Frame-zero immutability constrains only the instant at 0.00 seconds; it does not freeze the crop or make off-frame space empty for the rest of the shot. After first visibly honoring the supplied frame, an explicitly continuous camera move may reveal off-frame environment, props, or additional cast, and an explicit later hard cut may establish a new setup. Treat subject travel_direction as independent from camera movement: a stationary subject is compatible with a motivated pull-back. Never place revealed staging in frame zero or make it appear through an unstated jump.
 
@@ -1994,6 +1999,8 @@ export function validateFrontierVideoPlanForKeyframe(
 export interface VideoPlanSourceImage {
     mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
     data: Buffer;
+    /** One-based within the user's uploads, independent of any portrait. */
+    imageNumber?: number;
 }
 
 function normalizeVideoPlanSourceImages(
@@ -2003,7 +2010,18 @@ function normalizeVideoPlanSourceImages(
     return sourceImage ? [sourceImage] : [];
 }
 
+function sourceAspectGuidance(sourceImages: VideoPlanSourceImage[]): string {
+    if (sourceImages.some(image => image.imageNumber)) {
+        return 'Aspect ratio: match the last user image. Compose one new opening frame using the assigned references.';
+    }
+    return sourceImages.length
+        ? 'Aspect ratio: match the supplied image, keeping it fully framed at 0.00 seconds. Later framing follows the chosen source-image strategy and user direction.'
+        : 'Aspect ratio: 16:9.';
+}
+
 function sourceImagePlanningGuidance(sourceImages: VideoPlanSourceImage[]): string {
+    const uploads = sourceImages.filter(image => image.imageNumber !== undefined);
+    if (uploads.length > 1) return videoReferenceGuidance(uploads.length, !sourceImages[0].imageNumber);
     if (sourceImages.length > 1) {
         return [
             `Paired source images are present: ${sourceImages.length}.`,
@@ -2957,9 +2975,7 @@ export async function createFrontierVideoPlan(
                 const content: any[] = [{
                     type: 'input_text',
                     text: [
-                        sourceImages.length
-                            ? 'Aspect ratio: match the supplied image, keeping it fully framed at 0.00 seconds. Later framing follows the chosen source-image strategy and user direction.'
-                            : 'Aspect ratio: 16:9.',
+                        sourceAspectGuidance(sourceImages),
                         `Target video model: ${definition.displayName}.`,
                         `Per-segment duration: ${segmentMinimum}-${segmentMaximum} seconds.`,
                         `${durationContract} Keep total generated footage no longer than ${AUTO_TOTAL_LIMIT_SECONDS} seconds. Keep required speech concise enough to fit naturally. Exhaustive roster members are mandatory; reject an exhaustive request that cannot fit every member at the per-segment minimum instead of shortening only output_seconds, sampling the roster, or exceeding the generation budget.`,
@@ -3191,9 +3207,7 @@ export async function createFrontierVideoPlan(
                             `EXAMPLE ${index + 1} REQUEST: ${example.prompt}\nEXAMPLE ${index + 1} PLAN: ${JSON.stringify(example.plan)}`),
                     ]
                     : []),
-                sourceImages.length
-                    ? 'Aspect ratio: match the supplied image, keeping it fully framed at 0.00 seconds. Later framing follows the chosen source-image strategy and user direction.'
-                    : 'Aspect ratio: 16:9.',
+                sourceAspectGuidance(sourceImages),
                 `Target video model: ${definition.displayName}.`,
                 `Per-segment duration: ${segmentMinimum}-${segmentMaximum} seconds.`,
                 `${durationContract} Keep total generated footage no longer than ${AUTO_TOTAL_LIMIT_SECONDS} seconds. Keep required speech concise enough to fit naturally. Exhaustive roster members are mandatory; reject an exhaustive request that cannot fit every member at the per-segment minimum instead of shortening only output_seconds, sampling the roster, or exceeding the generation budget.`,

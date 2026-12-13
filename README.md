@@ -31,6 +31,26 @@ that intent so mention-based privacy controls remain available. Ordinary prefix
 commands and automatic features are limited until access is restored. Restart
 the bot after restoring the intent to enable full functionality again.
 
+## Using multiple reference images
+
+Attach the images to your command, reply to an illustrated message, or do both.
+The bots number uploads on your command first and continue with the images
+on the direct reply. Built-in character portraits have a separate slot.
+For example, attach a logo, a phone screenshot and a sign in that order.
+
+```text
+$oalgo Show the logo from image 1 on the phone screen from image 2. Cut to the sign in image 3.
+$gimage Put the logo from image 1 above the sign from image 3.
+$claude Compare the lettering in images 1 and 3.
+```
+
+All [video commands](VIDEO_GENERATION.md#discord-commands), including the fast
+versions, take up to three PNG, JPEG or still WebP uploads of up to 20 MiB each.
+`$grokimage`, `$qwenimage` and `$qwenedit` also take up to three references.
+`$cimage`, `$gimage`, `$caption` and `$removebg` use the references together
+in one output. ChatGPT, Claude, Grok and Gemini can compare multiple images.
+The individual providers' request and file limits still apply.
+
 ## Tweet previews
 
 Share an X or Twitter post link in an ordinary Discord message. The bot uses

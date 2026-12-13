@@ -1,5 +1,6 @@
 import { requestPlannerResponse, VIDEO_PLANNER_PRIMARY_MODEL, VideoPlanSourceImage } from './VideoFrontierPlanner.js';
 import { VideoFrontierCallOptions } from './VideoUsage.js';
+import { videoReferenceOrder } from './VideoReferences.js';
 import { youtubeVideoFromMessage } from './YoutubeVideo.js';
 
 /**
@@ -82,11 +83,13 @@ reason: one short sentence explaining the decision.`;
 
 function songwriterInput(input: { prompt: string; plannerGuidance?: string; requestedDurationSeconds?: number | null;
     sources: VideoPlanSourceImage[] }): any[] {
+    const uploads = input.sources.filter(source => source.imageNumber);
     const text = [
         `Request: ${input.prompt}`,
         input.requestedDurationSeconds ? `Requested video length: ${input.requestedDurationSeconds} seconds.` : '',
         input.plannerGuidance ? `Character guidance:\n${input.plannerGuidance}` : '',
-        input.sources.length ? 'The attached image shows who appears in the video.' : '',
+        uploads.length > 1 ? videoReferenceOrder(uploads.length, !input.sources[0].imageNumber)
+            : input.sources.length ? 'The attached imagery shows who appears in the video.' : '',
     ].filter(Boolean).join('\n\n');
     return [{
         role: 'user',

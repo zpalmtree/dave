@@ -1351,6 +1351,30 @@ test('frontier planner applies experimental guidance to both passes and fingerpr
     }
 });
 
+test('both frontier planning strategies send every upload in order after the portrait', async t => {
+    const sources = ['portrait', 'logo', 'screen', 'sign'].map((name, index) => ({
+        mimeType: 'image/png', data: Buffer.from(name), imageNumber: index || undefined,
+    }));
+    const requests = [];
+    t.mock.method(globalThis, 'fetch', async (_url, init) => {
+        requests.push(JSON.parse(init.body));
+        const result = [frontierAnalysis(), frontierPlan(), { prompt_analysis: frontierAnalysis(), plan: frontierPlan() }];
+        return jsonResponse({ status: 'completed', output_text: JSON.stringify(result[requests.length - 1]), model: VIDEO_PLANNER_MODEL });
+    });
+    for (const options of [{}, { plannerStrategy: 'single-pass' }]) {
+        await createFrontierVideoPlan('A dog runs through a park.', 'minimaxfast', 'requester-refs', sources, options);
+    }
+    assert.equal(requests.length, 3);
+    for (const request of requests) {
+        const parts = request.input[0].content;
+        assert.match(parts[0].text, /Picture 1 is the built-in character portrait/);
+        assert.match(parts[0].text, /Picture 4 is user image 3/);
+        assert.doesNotMatch(parts[0].text, /match the supplied image, keeping it fully framed/);
+        assert.deepEqual(parts.filter(part => part.type === 'input_image').map(part => part.image_url),
+            sources.map(source => 'data:image/png;base64,' + source.data.toString('base64')));
+    }
+});
+
 test('single-pass frontier planner returns validated analysis and screenplay from one call', async () => {
     const requests = [];
     const originalFetch = globalThis.fetch;
@@ -2714,7 +2738,7 @@ test('frontier prompt analysis classifies intent independently before screenplay
     assert.match(VIDEO_PLANNER_INSTRUCTIONS, /accessory adjustment, or panel pan is not sufficient/);
 });
 
-test('video commands accept exactly one supported attached start frame', () => {
+test('video commands retain single start frames and preserve ordered multi-image references', () => {
     const attachment = {
         url: 'https://cdn.discordapp.com/attachments/1/2/frame.png',
         contentType: 'image/png',
@@ -2728,12 +2752,12 @@ test('video commands accept exactly one supported attached start frame', () => {
         bytes: 1234,
         name: 'frame.png',
     });
-    assert.throws(
-        () => videoSourceImageFromMessage({ attachments: new Map([
+    assert.deepEqual(
+        videoSourceImageFromMessage({ attachments: new Map([
             ['one', attachment],
             ['two', { ...attachment, url: `${attachment.url}?second=1` }],
         ]) }),
-        /just one image/,
+        [selected, { ...selected, url: `${attachment.url}?second=1` }],
     );
     assert.equal(
         videoSourceImageFromMessage({
@@ -2773,12 +2797,12 @@ test('video commands combine reply context and current instructions while inheri
         videoSourceImageFromMessages(commandWithoutImage, reply).url,
         replyAttachment.url,
     );
-    assert.equal(
+    assert.deepEqual(
         videoSourceImageFromMessages(
             { attachments: new Map([['command', commandAttachment]]) },
             reply,
-        ).url,
-        commandAttachment.url,
+        ).map(image => image.url),
+        [commandAttachment.url, replyAttachment.url],
     );
 });
 

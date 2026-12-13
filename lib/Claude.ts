@@ -1,10 +1,9 @@
-import { fetchProcessableMessage, PrivacyAwareHistoryCache } from './Privacy.js';
+import { PrivacyAwareHistoryCache } from './Privacy.js';
 import { Message } from 'discord.js';
 import Anthropic from '@anthropic-ai/sdk';
 import { config } from './Config.js';
 import {
     createSystemPrompt,
-    getImageURLsFromMessage,
     getUsername,
     replyLongMessage,
     withTyping,
@@ -19,7 +18,7 @@ import {
 } from './ClaudeResponse.js';
 import { recordTokenSpend } from './TokenSpend.js';
 import { AI_MODELS } from './AIModels.js';
-import fetch from 'node-fetch';
+import { inlineImageReferences, readAIImageContext } from './AIImageReferences.js';
 
 const anthropic = new Anthropic({
     apiKey: config.claudeApiKey,
@@ -55,52 +54,6 @@ interface ClaudeResponse {
     messages?: Anthropic.MessageParam[];
 }
 
-function combineConsecutiveUserMessages(messages: Anthropic.MessageParam[]): Anthropic.MessageParam[] {
-    return messages.reduce((acc: Anthropic.MessageParam[], current, index) => {
-        if (index === 0 || current.role !== 'user' || acc[acc.length - 1].role !== 'user') {
-            acc.push(current);
-        } else {
-            // Combine with the previous user message
-            acc[acc.length - 1].content += '\n\n' + current.content;
-        }
-        return acc;
-    }, []);
-}
-
-async function convertImageToBase64(url: string): Promise<{ data: string; mediaType: string } | null> {
-    try {
-        const response = await fetch(url);
-        if (!response.ok) {
-            console.error(`Failed to fetch image: ${response.status} ${response.statusText}`);
-            return null;
-        }
-
-        const contentType = response.headers.get('content-type');
-        if (!contentType || !contentType.startsWith('image/')) {
-            console.error(`URL did not return an image: ${contentType}`);
-            return null;
-        }
-
-        // Check if the media type is supported
-        const supportedTypes = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
-        if (!supportedTypes.includes(contentType)) {
-            console.error(`Unsupported image type: ${contentType}`);
-            return null;
-        }
-
-        const buffer = await response.buffer();
-        const base64Data = buffer.toString('base64');
-
-        return {
-            data: base64Data,
-            mediaType: contentType,
-        };
-    } catch (error) {
-        console.error('Error converting image to base64:', error);
-        return null;
-    }
-}
-
 async function masterClaudeHandler(options: ClaudeHandlerOptions): Promise<ClaudeResponse> {
     const {
         msg,
@@ -115,86 +68,29 @@ async function masterClaudeHandler(options: ClaudeHandlerOptions): Promise<Claud
         return { error: 'Sorry, this function has been disabled for your user.' };
     }
 
-    const prompt = args.trim();
-
     const username = await getUsername(msg.author.id, msg.guild);
     const fullSystemPrompt = createSystemPrompt(systemPrompt || getDefaultSystemPrompt(), username);
 
-    const reply = msg?.reference?.messageId;
-    let previousConvo: Anthropic.MessageParam[] = [];
-
-    if (reply) {
-        previousConvo = chatHistoryCache.get(reply) || [];
-
-        if (previousConvo.length === 0) {
-            const repliedMessage = await fetchProcessableMessage(msg, reply);
-
-            if (repliedMessage) {
-                previousConvo.push({
-                    role: 'user',
-                    content: repliedMessage.content,
-                });
-            }
+    const { message: repliedMessage, imageURLs, error } = await readAIImageContext(msg, { includeImages });
+    if (error) return { error };
+    const reply = msg.reference?.messageId;
+    const previousConvo = (reply && chatHistoryCache.get(reply)) || [];
+    const messages = [...previousConvo];
+    // Keep a reply's text and all its images in one user turn. String-concatenating
+    // consecutive user messages would flatten image blocks on a follow-up.
+    const prompt = [!messages.length && repliedMessage?.content?.trim(), args.trim()].filter(Boolean).join('\n\n');
+    let userContent: Anthropic.MessageParam['content'] = prompt;
+    if (imageURLs.length) {
+        try {
+            const images = await inlineImageReferences(imageURLs);
+            userContent = images.map(({ mimeType, data }) => ({
+                type: 'image', source: { type: 'base64', media_type: mimeType, data },
+            }));
+            if (prompt) userContent.push({ type: 'text', text: prompt });
+        } catch (error) {
+            return { error: error instanceof Error ? error.message : 'Could not load the reference images.' };
         }
     }
-
-    let messages: Anthropic.MessageParam[] = [
-        ...previousConvo
-    ];
-
-    // Combine consecutive user messages
-    messages = combineConsecutiveUserMessages(messages);
-
-    let imageURLs: string[] = [];
-    let repliedMessage: Message | undefined;
-
-    // Process images if enabled
-    if (includeImages) {
-        if (msg.reference?.messageId) {
-            try {
-                repliedMessage = await fetchProcessableMessage(msg, msg.reference.messageId);
-            } catch (error) {
-                console.error("Failed to fetch replied message:", error);
-            }
-        }
-
-        imageURLs = getImageURLsFromMessage(msg, repliedMessage);
-    }
-
-    // If there are images, create content blocks with images and text
-    let userContent: string | Array<any>;
-    
-    if (imageURLs.length > 0) {
-        userContent = [];
-        
-        // Process each image
-        for (const url of imageURLs) {
-            const base64Image = await convertImageToBase64(url);
-            if (base64Image) {
-                userContent.push({
-                    type: "image",
-                    source: {
-                        type: "base64",
-                        media_type: base64Image.mediaType,
-                        data: base64Image.data
-                    }
-                });
-            }
-        }
-        
-        // Add the text content after the images
-        if (prompt) {
-            userContent.push({
-                type: "text",
-                text: prompt
-            });
-        }
-    } else {
-        // No images, just use the text prompt
-        userContent = prompt;
-    }
-
-    // Add the user message with content
     messages.push({ role: 'user', content: userContent });
 
     try {
