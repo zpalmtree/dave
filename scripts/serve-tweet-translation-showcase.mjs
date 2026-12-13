@@ -13,7 +13,7 @@ const photos = ['rainy-1', 'day', 'thunder', 'night'].map(name => ({
     type: 'photo', url: `https://pbs.twimg.com/media/${name}.png`,
 }));
 const author = { screen_name:'park', name:'Park news', avatar_url:'https://pbs.twimg.com/profile_images/101/day.png' };
-// Freeze the demo clock so the comparison always shows the same relative times.
+// Freeze the demo clock so sample posts always show the same relative times.
 const now = moment.parseZone('2026-04-18T17:35:00-04:00');
 const posted = now.unix() - 8 * 3600;
 const quote = { type:'status', id:'120', text:'雨が降りそうです。', lang:'ja', likes:350,
@@ -72,13 +72,6 @@ async function example(title, description, ids, mode) {
             const [lang, text, , details] = posts[id];
             const status = {type:'status', id, lang, text, author, created_timestamp:posted,
                 replies:3400, reposts:9300, likes:133800, views:4710000, ...details};
-            // Simulate missing avatars at the source, keeping the real card layout and limits.
-            if (mode === 'no-avatars' || mode === 'text-avatars') {
-                const profile = post => mode === 'text-avatars' && !post.media?.all?.length
-                    ? post.author : {...post.author, avatar_url:undefined};
-                status.author = profile(status);
-                if (status.quote) status.quote = {...status.quote, author:profile(status.quote)};
-            }
             return new Response(JSON.stringify({code:200, status}));
         }, async text => {
             if (mode === 'empty') return '';
@@ -93,15 +86,11 @@ async function example(title, description, ids, mode) {
     return {title, description, output};
 }
 
-const comparisons = Promise.all([
-    example('Both avatars', 'Show an avatar for each author.', [122]),
-    example('No avatars', 'Leave the full width for text.', [122], 'no-avatars'),
-    example('Text-only posts', 'Hide avatars on posts with media.', [122], 'text-avatars'),
-]);
-const cases = await Promise.all([
+const [sample, ...cases] = await Promise.all([
+    example('Quoted photo', 'Sample post with a fixed demo clock. Photo from Unsplash.', [122]),
     example('English translation', 'The time refers to the original post.', [101]),
     example('Quoted post', 'Each author has a timestamp and counts.', [121]),
-    example('No avatar or date', 'The author link stays visible when details are missing.', [117]),
+    example('No timestamp', 'The author link stays visible when the date is missing.', [117]),
     example('Long name and large counts', 'Each emoji stays with its count on narrow screens.', [119]),
     example('Quoted video', 'The video follows the translated quote.', [113]),
     example('Original video', 'The quoted post contains only text.', [114]),
@@ -125,19 +114,15 @@ const cases = await Promise.all([
     example('Removed by author', 'The author used ❌ within one minute.', [101], 'remove'),
     example('Sending disabled', 'The bot lacks permission to send messages.', [101], 'disabled'),
     example('No tweet link', 'Ordinary conversation requires no preview.', []),
-    example('Four posts with quotes', 'The bot prioritizes original authors’ avatars when Discord limits the number of components.', [107, 111, 113, 114]),
+    example('Four posts with quotes', 'Each post keeps its own divider, captions and media.', [107, 111, 113, 114]),
 ]);
 const revision = execFileSync('git', ['rev-parse', '--short', 'HEAD'], {encoding:'utf8'}).trim();
 const hash = createHash('sha256');
 for (const file of ['ConvertTwitterLinks', 'TweetTranslation']) hash.update(readFileSync(new URL(`../dist/${file}.js`, import.meta.url)));
 const escape = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 // Map fixture CDN URLs to local sample assets and MDN's demonstration videos.
-const icons = new Map([...photos.map(p => p.url), author.avatar_url, quote.author.avatar_url].map(url =>
+const icons = new Map(photos.map(({url}) =>
     [url, 'data:image/png;base64,' + readFileSync(new URL(`../images/${url.split('/').at(-1)}`, import.meta.url)).toString('base64')]));
-for (const {avatar_url} of [ridge, notes]) {
-    const path = new URL(`../images/slugs/${avatar_url.split('/').at(-1)}`, import.meta.url);
-    icons.set(avatar_url, 'data:image/png;base64,' + readFileSync(path).toString('base64'));
-}
 const photoId = '1470252649378-9c29740c9fa8';
 const localPhoto = new URL(`../artifacts/tweet-options/${photoId}.jpg`, import.meta.url);
 icons.set(sunrise.url, existsSync(localPhoto) ? 'data:image/jpeg;base64,' + readFileSync(localPhoto).toString('base64')
@@ -158,10 +143,6 @@ function render(c) {
         case ComponentType.Container:
             return `<section style="border-color:#${c.accent_color.toString(16)}">${c.components.map(render).join('')}</section>`;
         case ComponentType.Separator: return '<hr>';
-        case ComponentType.Section:
-            return `<div class="profile"><div>${c.components.map(render).join('')}</div>${render(c.accessory)}</div>`;
-        case ComponentType.Thumbnail:
-            return `<img class="avatar" src="${icons.get(c.media.url)}" alt="${escape(c.description).replaceAll('"','&quot;')}">`;
         case ComponentType.TextDisplay:
             return c.content.split('\n').map(line => {
                 const timestamp = /^-# <t:(\d+):R>$/.exec(line);
@@ -193,7 +174,7 @@ function format(output) {
     return output.components.map(render).join('');
 }
 const build = `${revision} · ${hash.digest('hex').slice(0,8)}`;
-function page(title, examples, compare = false) {
+function page(title, content, single = false) {
     return `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,"><title>${title} · Dave</title><style>
@@ -204,7 +185,6 @@ p{margin:0 0 16px;color:#4d605d}main{display:grid;grid-template-columns:repeat(2
 article{border-top:1px solid #b6c7be;padding-top:14px}h2{margin:0 0 6px;font-size:19px}
 section{background:#2d2f36;color:#f3f3f5;border-radius:6px;border-left:4px solid #858bff;padding:14px;overflow-wrap:anywhere;font-size:15px}
 section+section,.link{margin-top:8px}code,strong{color:#bfcfff}.link{display:block;color:#285951}section div+div{margin-top:4px}hr{border:0;border-top:1px solid #50535a;margin:12px 0}
-.profile{display:grid;grid-template-columns:minmax(0,1fr) 80px;gap:12px}.avatar{width:80px;height:80px;border-radius:8px;background:#40434b}
 time{display:block;width:fit-content;padding:0 3px;background:#45474e;border-radius:3px;color:#d6d8de;font-size:12px;margin:2px 0 5px}.counts{display:block;color:inherit;white-space:pre-wrap;margin-top:8px}
 figure{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;margin:10px 0;overflow:hidden;border-radius:6px}
 figure[data-count="1"]{grid-template-columns:1fr}figure img{background:#40434b;object-fit:none;width:100%;height:100%;min-height:84px;max-height:128px}
@@ -212,27 +192,23 @@ figure[data-count="3"] img:first-child{grid-row:span 2;max-height:none}video{bac
 .spoiler{filter:blur(12px)}footer{font-size:12px;color:#c6c9d2;white-space:pre-wrap;margin-top:7px}footer+footer{margin-top:2px}
 nav{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 a{color:#285951;text-underline-offset:4px;font-size:14px}
-.compare{max-width:1520px;padding:28px 4%}.compare main{grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;margin-top:26px}
-.compare h1{font-size:clamp(34px,4vw,52px)}.compare h2{display:flex;align-items:center;gap:10px}
-h2 span{background:#185346;color:white;font:600 15px/28px system-ui;text-align:center;width:28px;border-radius:50%}
-.compare figure img{aspect-ratio:16/9;height:auto;max-height:none;object-fit:cover}.compare p{font-size:15px}
-.compare article{border-color:#95afa6}.compare aside{margin-top:22px;color:#4d605d;font-size:13px}
-@media(max-width:1119px){.compare{max-width:580px}.compare main{grid-template-columns:minmax(0,1fr)}}
+.single{max-width:459px;padding:24px min(5%,24px)}.single main{display:block;margin-top:18px}
+.single h1{font-size:38px}.single small{font-size:11px}.single aside{margin-top:16px;color:#4d605d;font-size:13px}
+.single figure img{aspect-ratio:16/9;height:auto;max-height:none;object-fit:cover}
 @media(min-width:761px){article:has(>section:nth-of-type(4)){grid-column:1/-1;display:grid;grid-template-columns:inherit;column-gap:36px;align-items:start}
 article:has(>section:nth-of-type(4))>:is(h2,p){grid-column:1/-1}
 article:has(>section:nth-of-type(4))>section{margin:0 0 16px}}
 @media(max-width:760px){main{grid-template-columns:minmax(0,1fr)}body{padding:24px 5%}}
-</style><body class="${compare ? 'compare' : ''}"><nav><small>DAVE &amp; SLUGLICIOUS / ${build}</small>
-${compare ? '<a href="/">All tweet previews →</a>' : '<a href="/avatars">Compare avatars →</a>'}</nav>
-<h1>${title}</h1>${compare ? '' : '<p>Sample posts use the bot’s Discord components and a fixed demo clock. Videos from MDN start muted.</p>'}
-<main>${examples.map(({title,description,output}, i) => `<article><h2>${compare ? '<span>' + 'ABC'[i] + '</span>' : ''}${title}</h2>
-<p>${escape(description)}</p>${format(output)}</article>`).join('')}</main>
-${compare ? '<aside>Preview built from Discord components with a fixed demo clock. Photo from Unsplash.</aside>' : ''}
+</style><body class="${single ? 'single' : ''}"><nav><small>DAVE &amp; SLUGLICIOUS / ${build}</small>
+${single ? '<a href="/">All previews →</a>' : '<a href="/avatars">Quoted photo →</a>'}</nav>
+<h1>${title}</h1>${content}
 <script>const videos=document.querySelectorAll('video');for(const v of videos)v.onplay=()=>{for(const other of videos)if(v!==other)other.pause()}</script></body></html>`;
 }
 const pages = new Map([
-    ['/', page('Tweet previews', cases)],
-    ['/avatars', page('Tweet avatars', await comparisons, true)],
+    ['/', page('Tweet previews', `<p>Sample posts use the bot’s Discord components and a fixed demo clock. Videos from MDN start muted.</p>
+        <main>${cases.map(({title,description,output}) => `<article><h2>${title}</h2>
+        <p>${escape(description)}</p>${format(output)}</article>`).join('')}</main>`)],
+    ['/avatars', page(sample.title, `<main>${format(sample.output)}</main><aside>${escape(sample.description)}</aside>`, true)],
 ]);
 createServer((req, res) => {
     const video = files.get(req.url);
