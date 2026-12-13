@@ -259,7 +259,7 @@ function discordPart({ post, text, language, quoted }: PostPart) {
     const { postUrl, byline, avatar, timestamp, footer, media } = postDetails(post);
     const items = media.map(item => galleryItem(item, !!post.possibly_sensitive));
     const label = truncate(plainText(byline.replace(/[\[\]\\]/g, '').replace(/\s+/g, ' ')), 100) || 'X post';
-    const heading = `${quoted ? '↳ ' : ''}**[${label}](${postUrl})**` + (timestamp ? `\n-# ${time(timestamp, 'f')}` : '');
+    const heading = `${quoted ? '↳ ' : ''}**[${label}](${postUrl})**` + (timestamp ? `\n-# ${time(timestamp, 'R')}` : '');
     const thumbnail = avatar ? new ThumbnailBuilder().setURL(avatar)
         .setDescription(`Profile picture of ${label}`) : null;
     // Wrap between metrics on narrow screens, keeping each emoji with its count.
