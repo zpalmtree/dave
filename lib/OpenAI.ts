@@ -1,3 +1,4 @@
+import { readAIImageContext } from './AIImageReferences.js';
 import { fetchProcessableMessage, PrivacyAwareHistoryCache } from './Privacy.js';
 import {
     Message,
@@ -14,7 +15,6 @@ import { config } from './Config.js';
 import {
     extractURLs,
     getUsername,
-    getImageURLsFromMessage,
     createSystemPrompt,
     withTyping,
     replyLongMessage,
@@ -425,7 +425,6 @@ async function formatTranscriptionText(rawTranscript: string, userId: string): P
 
 async function masterOpenAIHandler(
   options: OpenAIHandlerOptions,
-  isRetry: boolean = false,
 ): Promise<OpenAIResponse> {
   return withTyping(options.msg.channel, async () => {
       const {
@@ -453,31 +452,12 @@ async function masterOpenAIHandler(
         username,
       );
 
-      // fetch reply-thread history (our cache stores UniversalMessage[])
-      const reply = msg?.reference?.messageId;
-      let previousConvo: UniversalMessage[] = [];
-      if (reply) {
-        previousConvo = chatHistoryCache.get(reply) || [];
-        if (previousConvo.length === 0) {
-          const repliedMessage = await fetchProcessableMessage(msg, reply);
-          if (repliedMessage) {
-            previousConvo.push({ role: 'user', content: repliedMessage.content });
-          }
-        }
-      }
-
-      // Add (optional) inline images only on the first attempt
-      let imageURLs: string[] = [];
-      if (!isRetry && includeFiles) {
-        let repliedMessage: Message | undefined;
-        if (msg.reference?.messageId) {
-          try {
-            repliedMessage = await fetchProcessableMessage(msg, msg.reference.messageId);
-          } catch (e) {
-            console.error('Failed to fetch replied message:', e);
-          }
-        }
-        imageURLs = getImageURLsFromMessage(msg, repliedMessage);
+      const { message: repliedMessage, imageURLs, error } = await readAIImageContext(msg, { includeImages: includeFiles });
+      if (error) return { error };
+      const reply = msg.reference?.messageId;
+      const previousConvo: UniversalMessage[] = [...((reply && chatHistoryCache.get(reply)) || [])];
+      if (!previousConvo.length && repliedMessage?.content?.trim()) {
+          previousConvo.push({ role: 'user', content: repliedMessage.content });
       }
 
       // Build current user message
@@ -604,13 +584,8 @@ async function masterOpenAIHandler(
         convo.push({ role: 'assistant', content: generation });
         return { result: generation, messages: convo };
       } catch (err: any) {
-        // Retry without images if image format is unsupported
-        if (
-          err.message?.includes('unsupported image') ||
-          err.message?.includes('Invalid image')
-        ) {
-          console.log('Retrying without images due to unsupported image error');
-          return masterOpenAIHandler(options, true);
+        if (imageURLs.length && /unsupported image|invalid image/i.test(err.message || '')) {
+          return { error: 'OpenAI could not read one of the images. Please reattach the references as PNG or JPEG files.' };
         }
         return { error: formatProviderApiError({ provider: 'OpenAI', error: err }) };
       }
@@ -744,34 +719,6 @@ function getExtensionFromMime(mimeType: string): string {
   if (parts.length < 2) return 'png';
   const subtype = parts[1].split('+')[0];
   return subtype || 'png';
-}
-
-async function gatherImageURLsForRequest(
-  msg: Message,
-  referencedMessage?: Message,
-): Promise<string[]> {
-  const urls = new Set<string>(getImageURLsFromMessage(msg));
-
-  let contextMessage = referencedMessage;
-
-  if (!contextMessage && msg.reference?.messageId) {
-    try {
-      contextMessage = await fetchProcessableMessage(msg, msg.reference.messageId);
-    } catch (err) {
-      console.warn('Failed to fetch referenced message for image context', err);
-    }
-  }
-
-  if (contextMessage) {
-    const referencedUrls = getImageURLsFromMessage(contextMessage);
-    if (contextMessage.author?.bot && referencedUrls.length > 0) {
-      urls.add(referencedUrls[0]);
-    } else {
-      referencedUrls.forEach((url) => urls.add(url));
-    }
-  }
-
-  return Array.from(urls);
 }
 
 function getDefaultSystemPrompt(): string {
@@ -961,16 +908,12 @@ export async function handleRemoveBg(msg: Message, args: string): Promise<void> 
     const userArgs = args.trim();
     const MAX_STREAM_PARTIALS = 3;
 
-    let referencedMessage: Message | undefined;
-    if (msg.reference?.messageId) {
-        try {
-            referencedMessage = await fetchProcessableMessage(msg, msg.reference.messageId);
-        } catch (err) {
-            console.warn('Failed to fetch referenced message for prompt context', err);
-        }
+    const { message: referencedMessage, imageURLs, error } = await readAIImageContext(msg);
+    if (error) {
+        await msg.reply(error);
+        return;
     }
 
-    const imageURLs = await gatherImageURLsForRequest(msg, referencedMessage);
     if (imageURLs.length === 0) {
         await msg.reply('Please attach an image (or reply to a message with one) for me to remove the background.');
         return;
@@ -981,6 +924,9 @@ export async function handleRemoveBg(msg: Message, args: string): Promise<void> 
         'Remove the background from the provided image(s), keeping the primary subject intact with crisp, accurate edges. Return a PNG with a fully transparent (alpha) background and no added shadows, text, or props. Preserve the subject\'s colors, proportions, and lighting. Crop tightly around the subject so there is minimal empty padding.',
     ];
 
+    if (imageURLs.length > 1) {
+        instructions.push('Use all references in the supplied order to make one transparent cutout. Preserve distinct subjects and treat multiple views of the same subject as reference for a single cutout of that subject.');
+    }
     if (userArgs.length > 0) {
         instructions.push(`User notes: ${userArgs}`);
     }
@@ -1342,13 +1288,10 @@ function isUnsupportedTransparentBackgroundError(errorText?: string): boolean {
 export async function handleCImage(msg: Message, args: string): Promise<void> {
     const userArgs = args.trim();
 
-    let referencedMessage: Message | undefined;
-    if (msg.reference?.messageId) {
-        try {
-            referencedMessage = await fetchProcessableMessage(msg, msg.reference.messageId);
-        } catch (err) {
-            console.warn('Failed to fetch referenced message for prompt context', err);
-        }
+    const { message: referencedMessage, imageURLs, error } = await readAIImageContext(msg);
+    if (error) {
+        await msg.reply(error);
+        return;
     }
 
     const referencedText = referencedMessage?.content?.trim();
@@ -1365,7 +1308,6 @@ export async function handleCImage(msg: Message, args: string): Promise<void> {
     const promptTease = classifyPromptTease(prompt);
     await withTyping(msg.channel, async () => {
         const username = await getUsername(msg.author.id, msg.guild);
-        const imageURLs = await gatherImageURLsForRequest(msg, referencedMessage);
 
         const contentParts: OpenAI.Chat.ChatCompletionContentPart[] = [
             { type: 'text', text: prompt },

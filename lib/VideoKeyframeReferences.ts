@@ -29,6 +29,8 @@ export interface VideoKeyframeReferenceRequirement {
 export interface VideoKeyframeReference {
     label: string;
     kind: VideoKeyframeReferenceKind;
+    /** One-based user upload number, excluding any built-in portrait. */
+    imageNumber?: number;
     visualFactsToPreserve: string;
     bytes: Buffer;
     mimeType: 'image/jpeg' | 'image/png' | 'image/webp';

@@ -1,4 +1,4 @@
-import { fetchProcessableMessage, PrivacyAwareHistoryCache } from './Privacy.js';
+import { PrivacyAwareHistoryCache } from './Privacy.js';
 import {
     Message,
     AttachmentBuilder,
@@ -14,13 +14,13 @@ import {
 } from '@google/genai';
 import { config } from './Config.js';
 import {
-    getImageURLsFromMessage,
     replyLongMessage,
     trySendTyping,
 } from './Utilities.js';
 import { formatProviderApiError } from './ApiErrors.js';
 import { recordTokenSpend } from './TokenSpend.js';
 import { AI_MODELS } from './AIModels.js';
+import { inlineImageReferences, InlineImage, readAIImageContext } from './AIImageReferences.js';
 import { classifyPromptTease } from './PromptTease.js';
 
 function recordGeminiUsage(
@@ -57,12 +57,6 @@ interface GeminiOptions {
     imageOnly?: boolean;
     timeoutMs?: number;
 }
-
-interface ImageData {
-    mimeType: string;
-    data: string;
-}
-
 
 // Hardcoded banned users list
 const BANNED_USERS = ['663270358161293343'];
@@ -127,57 +121,8 @@ const SAFETY_SETTINGS: SafetySetting[] = [
 // Cache for conversation history
 const chatHistoryCache = new PrivacyAwareHistoryCache<any[]>();
 
-/**
- * Fetches an image from a URL and converts it to base64
- * @param {string} url - The image URL to fetch
- * @returns {Promise<ImageData | null>} - Object with mime type and base64 data
- */
-async function fetchImageAsBase64(url: string): Promise<ImageData | null> {
-    try {
-        const response = await fetch(url);
-        if (!response.ok) {
-            throw new Error(`Failed to fetch image: ${response.status} ${response.statusText}`);
-        }
-
-        const contentType = response.headers.get('content-type') || 'image/jpeg';
-        const buffer = await response.arrayBuffer();
-        const base64Data = Buffer.from(buffer).toString('base64');
-
-        return {
-            mimeType: contentType,
-            data: base64Data
-        };
-    } catch (error) {
-        console.error('Error fetching image:', error);
-        return null;
-    }
-}
-
-/**
- * Prepare content parts for Gemini API including text and images
- * @param {string} text - The text content
- * @param {string[]} imageURLs - Array of image URLs
- * @returns {Promise<Array<any>>} - Array of content parts for Gemini API
- */
-async function prepareContentParts(text: string, imageURLs: string[] = []): Promise<Part[]> {
-    const contentParts: Part[] = [{ text }];
-
-    // Process images if any
-    if (imageURLs && imageURLs.length > 0) {
-        for (const url of imageURLs) {
-            const imageData = await fetchImageAsBase64(url);
-            if (imageData) {
-                contentParts.push({
-                    inlineData: {
-                        mimeType: imageData.mimeType,
-                        data: imageData.data
-                    }
-                });
-            }
-        }
-    }
-
-    return contentParts;
+function geminiParts(text: string, images: InlineImage[]): Part[] {
+    return [{ text }, ...images.map(inlineData => ({ inlineData }))];
 }
 
 /**
@@ -372,46 +317,13 @@ export async function handleGemini(msg: Message, args: string, options: GeminiOp
             return;
         }
 
-        // Check for replied message for context
-        const replyMsgId = msg?.reference?.messageId;
-        let history: any[] = [];
-        let contextMessage: Message | undefined;
-
-        if (replyMsgId) {
-            const cachedHistory = chatHistoryCache.get(replyMsgId);
-            if (cachedHistory) {
-                history = cachedHistory;
-            }
-
-            // If no history found but replying to message, fetch it for context
-            if (history.length === 0) {
-                try {
-                    contextMessage = await fetchProcessableMessage(msg, replyMsgId);
-                } catch (error) {
-                    console.error("Failed to fetch replied message:", error);
-                }
-            }
-        }
-
-        // Get image URLs - all from current message, first from replied bot message
-        let imageURLs: string[] = [];
-
-        // Always get all images from current user message
-        const currentMessageImages = getImageURLsFromMessage(msg);
-        imageURLs.push(...currentMessageImages);
-
-        // If replying to a message, add images from it
-        if (contextMessage) {
-            const repliedMessageImages = getImageURLsFromMessage(contextMessage);
-            if (repliedMessageImages.length > 0) {
-                // If replied message is from bot, only use first image
-                if (contextMessage.author.bot) {
-                    imageURLs.push(repliedMessageImages[0]);
-                } else {
-                    // If replied message is from user, use all images
-                    imageURLs.push(...repliedMessageImages);
-                }
-            }
+        const replyMsgId = msg.reference?.messageId;
+        const history = (replyMsgId && chatHistoryCache.get(replyMsgId)) || [];
+        // Cached chat history does not contain the bot's attached generated images.
+        const { message: contextMessage, imageURLs, error } = await readAIImageContext(msg);
+        if (error) {
+            await msg.reply(error);
+            return;
         }
 
         // Adjust the prompt based on whether this is image-only mode
@@ -423,27 +335,13 @@ export async function handleGemini(msg: Message, args: string, options: GeminiOp
 
         // Add replied message context if present
         let fullPrompt = effectivePrompt;
-        if (contextMessage && contextMessage.content.trim()) {
+        if (!history.length && contextMessage?.content?.trim()) {
             fullPrompt = contextMessage.content.trim() + '\n' + effectivePrompt;
         }
 
         // Route image-only requests to the image model directly
         if (imageOnly) {
             const promptTease = classifyPromptTease(fullPrompt);
-            let sourceImages: ImageData[] | null = null;
-            if (imageURLs.length > 0) {
-                const collectedImages: ImageData[] = [];
-                for (const url of imageURLs) {
-                    const imageData = await fetchImageAsBase64(url);
-                    if (imageData) {
-                        collectedImages.push(imageData);
-                    }
-                }
-                if (collectedImages.length > 0) {
-                    sourceImages = collectedImages;
-                }
-            }
-
             // Check rate limit (god user and exempt users are exempt)
             if (msg.author.id !== config.god && !RATE_LIMIT_EXEMPT_USERS.includes(msg.author.id)) {
                 const rateCheck = checkImageRateLimit(msg.author.id);
@@ -454,7 +352,7 @@ export async function handleGemini(msg: Message, args: string, options: GeminiOp
                 }
             }
 
-            const imagePaths = await generateSingleImage(fullPrompt, options, sourceImages);
+            const imagePaths = await generateSingleImage(fullPrompt, options, await inlineImageReferences(imageURLs));
             if (imagePaths.length === 0) {
                 await msg.reply("I couldn't generate an image for that request. Please try a different description.");
                 return;
@@ -476,7 +374,7 @@ export async function handleGemini(msg: Message, args: string, options: GeminiOp
             return;
         }
 
-        const contentParts = await prepareContentParts(fullPrompt, imageURLs);
+        const contentParts = geminiParts(fullPrompt, await inlineImageReferences(imageURLs));
 
         const chat = genAI.chats.create({
             model: TEXT_MODEL,
@@ -570,20 +468,8 @@ export async function handleGemini(msg: Message, args: string, options: GeminiOp
             await fs.unlink(imagePath).catch(console.error);
         }
 
-        let updatedHistory: any[] = [];
-
-        if (history.length > 0) {
-            updatedHistory = [...history];
-        } else if (replyMessage) {
-            updatedHistory = [{
-                role: "user",
-                parts: [{ text: replyMessage.content }]
-            }, {
-                role: "model",
-                parts: [{ text: responseText }]
-            }];
-        }
-
+        // The current parts already contain any uncached reply text and images.
+        const updatedHistory = [...history];
         updatedHistory.push({
             role: "user",
             parts: contentParts
@@ -695,18 +581,19 @@ async function processResponseImages(response: GenerateContentResponse | Generat
  * Generate a single image using Gemini with timeout
  * @param {string} prompt - The image description
  * @param {GeminiOptions} options - Additional options
- * @param {ImageData[]|null} sourceImages - Optional array of source images for editing
+ * @param {InlineImage[]} sourceImages - Optional array of source images for editing
  * @returns {Promise<string[]>} - Array of paths to saved images
  */
 async function generateSingleImage(
     prompt: string,
     options: GeminiOptions = {},
-    sourceImages: ImageData[] | null = null
+    sourceImages: InlineImage[] = []
 ): Promise<string[]> {
     const timeoutMs = options.timeoutMs || 120_000;
 
+    let timer: NodeJS.Timeout | undefined;
     const timeoutPromise = new Promise<string[]>((_, reject) => {
-        setTimeout(() => reject(new Error("Image generation timed out")), timeoutMs);
+        timer = setTimeout(() => reject(new Error("Image generation timed out")), timeoutMs);
     });
 
     const generationPromise = async (): Promise<string[]> => {
@@ -735,18 +622,7 @@ async function generateSingleImage(
             effectivePrompt = `${imageOptions.systemPrompt}\n${effectivePrompt}`;
         }
 
-        const parts: Part[] = [{ text: effectivePrompt }];
-        if (sourceImages && sourceImages.length > 0) {
-            for (const src of sourceImages) {
-                parts.push({
-                    inlineData: {
-                        mimeType: src.mimeType,
-                        data: src.data,
-                    },
-                });
-            }
-        }
-
+        const parts = geminiParts(effectivePrompt, sourceImages);
         const response = await genAI.models.generateContent({
             model: IMAGE_MODEL,
             contents: [{ role: 'user', parts }],
@@ -774,7 +650,7 @@ async function generateSingleImage(
         throw new Error(formatGeminiImageResponseError(response));
     };
 
-    return Promise.race([generationPromise(), timeoutPromise]);
+    return Promise.race([generationPromise(), timeoutPromise]).finally(() => clearTimeout(timer));
 }
 
 /**
@@ -786,8 +662,6 @@ async function generateSingleImage(
 export async function handleGeminiImageGen(msg: Message, args: string): Promise<void> {
     // Create an array to track created image paths for cleanup
     const allImagePaths: string[] = [];
-    // Array to collect error messages from failed generations
-    const errorMessages: string[] = [];
 
     try {
         // Check rate limit (god user and exempt users are exempt)
@@ -802,90 +676,15 @@ export async function handleGeminiImageGen(msg: Message, args: string): Promise<
 
         await trySendTyping(msg.channel);
 
-        // Check for images - all from current message, first from replied bot message
-        let imageURLs: string[] = [];
-        let contextMessage: Message | undefined;
-
-        // Always get all images from current user message
-        const currentMessageImages = getImageURLsFromMessage(msg);
-        imageURLs.push(...currentMessageImages);
-
-        // Check for replied message
-        if (msg.reference?.messageId) {
-            try {
-                contextMessage = await fetchProcessableMessage(msg, msg.reference.messageId);
-                if (contextMessage) {
-                    const repliedMessageImages = getImageURLsFromMessage(contextMessage);
-                    if (repliedMessageImages.length > 0) {
-                        // If replied message is from bot, only use first image
-                        if (contextMessage.author.bot) {
-                            imageURLs.push(repliedMessageImages[0]);
-                        } else {
-                            // If replied message is from user, use all images
-                            imageURLs.push(...repliedMessageImages);
-                        }
-                    }
-                }
-            } catch (error) {
-                console.error("Failed to fetch replied message:", error);
-            }
-        }
-
-        // Add replied message context if present
-        let fullPrompt = args;
-        if (contextMessage && contextMessage.content.trim()) {
-            fullPrompt = contextMessage.content.trim() + '\n' + args;
-        }
-        const promptTease = classifyPromptTease(fullPrompt);
-
-        // Generate multiple images
-        if (imageURLs.length > 0) {
-            // SOURCE IMAGE MODE: Process all images as sources for editing
-            const sourceImageDataArray: ImageData[] = [];
-            for (const imageUrl of imageURLs) {
-                const imageData = await fetchImageAsBase64(imageUrl);
-                if (imageData) {
-                    sourceImageDataArray.push(imageData);
-                }
-            }
-
-            if (sourceImageDataArray.length === 0) {
-                await msg.reply("Failed to process the source images. Please try with different images.");
-                return;
-            }
-
-            // Generate a single image with the source image
-            try {
-                const paths = await generateSingleImage(fullPrompt, { temperature: 1 }, sourceImageDataArray);
-                allImagePaths.push(...paths);
-            } catch (error: any) {
-                errorMessages.push(formatProviderApiError({ provider: 'Gemini', error }));
-            }
-        } else {
-            // Generate a single image from text
-            try {
-                const paths = await generateSingleImage(fullPrompt, { temperature: 1 });
-                allImagePaths.push(...paths);
-            } catch (error: any) {
-                console.error("Image generation error:", error);
-                errorMessages.push(formatProviderApiError({ provider: 'Gemini', error }));
-            }
-        }
-
-        if (allImagePaths.length === 0) {
-            // If we have error messages, provide them to the user
-            if (errorMessages.length > 0) {
-                await msg.reply([...new Set(errorMessages)].join('\n').slice(0, 1900));
-            } else {
-                // Fallback if no specific errors were captured
-                const errorMessage = imageURLs.length > 0
-                    ? "I couldn't edit the image based on that prompt. The API didn't return any specific errors. Please try a different description or image."
-                    : "I couldn't generate any images based on that prompt. The API didn't return any specific errors. Please try a different description.";
-
-                await msg.reply(errorMessage);
-            }
+        const { message: contextMessage, imageURLs, error } = await readAIImageContext(msg);
+        if (error) {
+            await msg.reply(error);
             return;
         }
+        const fullPrompt = contextMessage?.content?.trim() ? contextMessage.content.trim() + '\n' + args : args;
+        const images = await inlineImageReferences(imageURLs);
+        const promptTease = classifyPromptTease(fullPrompt);
+        allImagePaths.push(...await generateSingleImage(fullPrompt, { temperature: 1 }, images));
 
         // Create attachments for Discord
         const attachments = [];
@@ -932,51 +731,24 @@ export async function handleGeminiCaption(msg: Message, args: string): Promise<v
 
         await trySendTyping(msg.channel);
 
-        // Get image URLs - all from current message, first from replied bot message
-        let imageURLs: string[] = [];
-
-        // Always get all images from current user message
-        const currentMessageImages = getImageURLsFromMessage(msg);
-        imageURLs.push(...currentMessageImages);
-
-        // Check for replied message
-        if (msg.reference?.messageId) {
-            try {
-                const contextMessage = await fetchProcessableMessage(msg, msg.reference.messageId);
-                if (contextMessage) {
-                    const repliedMessageImages = getImageURLsFromMessage(contextMessage);
-                    if (repliedMessageImages.length > 0) {
-                        // If replied message is from bot, only use first image
-                        if (contextMessage.author.bot) {
-                            imageURLs.push(repliedMessageImages[0]);
-                        } else {
-                            // If replied message is from user, use all images
-                            imageURLs.push(...repliedMessageImages);
-                        }
-                    }
-                }
-            } catch (error) {
-                console.error("Failed to fetch replied message:", error);
-            }
+        const { imageURLs, error } = await readAIImageContext(msg);
+        if (error) {
+            await msg.reply(error);
+            return;
         }
-
         if (imageURLs.length === 0) {
             await msg.reply("Please provide an image to add a caption to. You can upload an image with your command or reply to a message containing an image.");
             return;
         }
 
-        // Use only the first image for captioning
-        const imageUrl = imageURLs[0];
-        const imageData = await fetchImageAsBase64(imageUrl);
-
-        if (!imageData) {
-            await msg.reply("Failed to process the image. Please try with a different image.");
-            return;
-        }
+        const images = await inlineImageReferences(imageURLs);
 
         // Create a specific prompt for adding captions
         const captionText = args.trim();
-        const captionPrompt = `Add the following text as a visible caption directly ON this image (not as a separate image or description):
+        const layout = images.length > 1
+            ? 'Create one composition incorporating the main subjects of all supplied images in order. Apply the caption once. '
+            : '';
+        const captionPrompt = `${layout}Add the following text as a visible caption directly ON this image (not as a separate image or description):
 
 "${captionText}"
 
@@ -995,7 +767,7 @@ The caption should be:
         const generatedImagePaths = await generateSingleImage(captionPrompt, {
             temperature: 1,
             systemPrompt,
-        }, [imageData]);
+        }, images);
 
         imagePaths.push(...generatedImagePaths);
 

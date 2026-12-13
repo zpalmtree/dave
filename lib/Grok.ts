@@ -1,11 +1,11 @@
-import { fetchProcessableMessage, PrivacyAwareHistoryCache } from './Privacy.js';
+import { readAIImageContext } from './AIImageReferences.js';
+import { PrivacyAwareHistoryCache } from './Privacy.js';
 import { Message, AttachmentBuilder, MessageFlags } from 'discord.js';
 import { createCanvas, loadImage } from 'canvas';
 import { config } from './Config.js';
 import {
     truncateResponse,
     getUsername,
-    getImageURLsFromMessage,
     createSystemPrompt,
     withTyping,
 } from './Utilities.js';
@@ -133,7 +133,7 @@ async function prepareGrokImageInput(url: string, signal: AbortSignal): Promise<
     return `data:image/png;base64,${png.toString('base64')}`;
 }
 
-async function masterGrokHandler(options: GrokHandlerOptions, isRetry: boolean = false): Promise<GrokResponse> {
+async function masterGrokHandler(options: GrokHandlerOptions): Promise<GrokResponse> {
     const {
         msg,
         args,
@@ -154,44 +154,15 @@ async function masterGrokHandler(options: GrokHandlerOptions, isRetry: boolean =
     const username = await getUsername(msg.author.id, msg.guild);
     const fullSystemPrompt = createSystemPrompt(systemPrompt || getDefaultSystemPrompt(), username);
 
-    const reply = msg?.reference?.messageId;
-    let previousConvo: XAIMessage[] = [];
-
-    if (reply) {
-        previousConvo = chatHistoryCache.get(reply) || [];
-
-        if (previousConvo.length === 0) {
-            const repliedMessage = await fetchProcessableMessage(msg, reply);
-
-            if (repliedMessage) {
-                previousConvo.push({
-                    role: 'user',
-                    content: repliedMessage.content || ' ',
-                });
-            }
-        }
-    }
-
-    // Build input for Responses API
-    let imageURLs: string[] = [];
-
-    if (!isRetry && includeFiles) {
-        let repliedMessage: Message | undefined;
-        if (msg.reference?.messageId) {
-            try {
-                repliedMessage = await fetchProcessableMessage(msg, msg.reference.messageId);
-            } catch (error) {
-                console.error("Failed to fetch replied message:", error);
-            }
-        }
-
-        /* Discord turns links such as X posts into embeds with poster images.
-         * Treating those previews as user-provided images switches xAI to the
-         * non-agentic chat endpoint and prevents the model from searching the
-         * linked post. Explicit attachments and direct image URLs still work. */
-        imageURLs = getImageURLsFromMessage(msg, repliedMessage, {
-            includeEmbeds: false,
-        });
+    // Link previews would switch xAI to image chat and prevent searches of linked posts.
+    const { message: repliedMessage, imageURLs, error } = await readAIImageContext(msg, {
+        includeImages: includeFiles, includeEmbeds: false,
+    });
+    if (error) return { error };
+    const reply = msg.reference?.messageId;
+    const previousConvo: XAIMessage[] = [...((reply && chatHistoryCache.get(reply)) || [])];
+    if (!previousConvo.length && repliedMessage?.content?.trim()) {
+        previousConvo.push({ role: 'user', content: repliedMessage.content });
     }
 
     // Build conversation context from previous messages
@@ -323,11 +294,8 @@ async function masterGrokHandler(options: GrokHandlerOptions, isRetry: boolean =
             return { error: 'Request timed out' };
         }
 
-        const isInvalidImage = err.message?.includes('unsupported image') || err.message?.includes('Invalid image');
-
-        if (isInvalidImage && !isRetry) {
-            console.log("Retrying without images due to unsupported image error");
-            return masterGrokHandler({ ...options, includeFiles: false }, true);
+        if (imageURLs.length && /unsupported image|invalid image/i.test(err.message || '')) {
+            return { error: 'Grok could not read one of the images. Please reattach the references as PNG or JPEG files.' };
         }
 
         return { error: formatProviderApiError({ provider: 'xAI', error: err }) };
@@ -513,13 +481,10 @@ export async function handleGrokImage(msg: Message, args: string): Promise<void>
         return;
     }
 
-    let repliedMessage: Message | undefined;
-    if (msg.reference?.messageId) {
-        try {
-            repliedMessage = await fetchProcessableMessage(msg, msg.reference.messageId);
-        } catch (error) {
-            console.error("Failed to fetch replied message:", error);
-        }
+    const { message: repliedMessage, imageURLs: sourceImageURLs, error } = await readAIImageContext(msg);
+    if (error) {
+        await msg.reply(error);
+        return;
     }
 
     const repliedText = repliedMessage?.content?.trim() ?? '';
@@ -533,8 +498,10 @@ export async function handleGrokImage(msg: Message, args: string): Promise<void>
         return;
     }
 
-    const sourceImageURLs = getImageURLsFromMessage(msg, repliedMessage)
-        .slice(0, MAX_GROK_IMAGE_EDIT_SOURCES);
+    if (sourceImageURLs.length > MAX_GROK_IMAGE_EDIT_SOURCES) {
+        await msg.reply(`Use up to ${MAX_GROK_IMAGE_EDIT_SOURCES} reference images across your command and the message you reply to.`);
+        return;
+    }
     const promptTease = classifyPromptTease(effectivePrompt);
 
     const response = await withTyping(msg.channel, async () => {

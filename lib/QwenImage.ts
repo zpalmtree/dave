@@ -1,4 +1,4 @@
-import { fetchProcessableMessage } from './Privacy.js';
+import { readAIReply } from './AIImageReferences.js';
 import { existsSync } from 'fs';
 import { AttachmentBuilder, Client, Message } from 'discord.js';
 
@@ -155,7 +155,9 @@ export async function qwenImageReferencesFromMessages(
         if (!message) continue;
         const attached = attachmentReferences(message);
         if (attached.length) {
-            references.push(...attached);
+            for (const image of attached) {
+                if (!references.some(existing => existing.url === image.url)) references.push(image);
+            }
             continue;
         }
         for (const link of qwenImageLinksFromMessage(message)) {
@@ -299,13 +301,10 @@ export function startQwenImageService(client: Client, delayMs = 0): void {
 
 async function handleQwenImageRequest(msg: Message, args: string, model: QwenImageModelId): Promise<void> {
     const definition = QWEN_IMAGE_MODELS[model];
-    let referenced: Message | null = null;
-    if (msg.reference?.messageId) {
-        try {
-            referenced = await fetchProcessableMessage(msg, msg.reference.messageId);
-        } catch {
-            referenced = null;
-        }
+    const { message: referenced, error } = await readAIReply(msg);
+    if (error) {
+        await msg.reply(error);
+        return;
     }
     let prompt: string;
     let aspect: QwenImageAspect | undefined;

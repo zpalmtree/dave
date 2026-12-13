@@ -272,10 +272,12 @@ function quotedList(phrases: string[]): string {
     return [...phrases.slice(0, -1).map(phrase => `“${phrase},”`), `and “${phrases.at(-1)}”`].join(' ');
 }
 
-export function videoCharacterPlannerGuidance(character: VideoCharacter): string {
+export function videoCharacterPlannerGuidance(character: VideoCharacter, multipleReferences = false): string {
     const { name } = character;
     return [
-        `${name} is the recurring character in an enacted visual story. Treat the supplied portrait as his identity and opening frame, not as a requirement to hold its crop, background, or pose for the entire video.`,
+        multipleReferences
+            ? `${name} is the recurring character. Use the built-in portrait for his identity and stage him naturally with the uploaded visual references.`
+            : `${name} is the recurring character in an enacted visual story. Treat the supplied portrait as his identity and opening frame, not as a requirement to hold its crop, background, or pose for the entire video.`,
         'Resolve spoken wording and visual subject matter independently. When the prompt is a boast, rant, or other utterance about concrete projects, places, objects, transformations, or game mechanics, preserve the appropriate spoken wording while visibly staging its distinctive ideas as actions with consequences. Put those visible beats in the analysis actions and inferred_staging, then realize them in shot.visual; mentioning them only in dialogue, intent, or eyebrow gestures does not cover them.',
         isPixelSprite(character)
             ? `${name} is a pixel-art ${character.noun} sprite loose in photorealistic live-action footage. Stage real, physically present places, people, creatures, and props around him in photographic realism, and keep ${name} himself the same crisp pixel-art sprite as his portrait in every shot: flat blocky pixels, hard dark outlines, his ${character.physique}, and his own ${character.eyes}, unless the user asks for another rendering style. He glides on his tail and gestures with his small arms; his sprite may turn, squash, and stretch while staying pixel art. In every shot and close-up his eyes stay the same flat pixel eyes as the portrait, with the same color, size, and pupils, changing only by blinking or narrowing for an expression.`

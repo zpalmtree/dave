@@ -8,6 +8,8 @@ export const VIDEO_DISCORD_TIER_2_UPLOAD_BYTES = 50 * 1024 * 1024;
 export const VIDEO_DISCORD_TIER_3_UPLOAD_BYTES = 100 * 1024 * 1024;
 export const VIDEO_RESULT_MAX_BYTES = VIDEO_DISCORD_TIER_3_UPLOAD_BYTES;
 export const VIDEO_SOURCE_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
+// Three uploads leave room for the cast portrait and one corrective edit target.
+export const VIDEO_MAX_REFERENCE_IMAGES = 3;
 export const VIDEO_SOURCE_IMAGE_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
 // Allow two three-minute image attempts and their 75-second visual reviews.
 export const VIDEO_SOURCE_COMPOSITION_TIMEOUT_MS = 9 * 60 * 1000;
@@ -254,6 +256,8 @@ export interface VideoJobView {
     result_path: string | null;
     result_bytes: number | null;
     has_source_image: boolean;
+    /** Number of user images in a multi-reference request, excluding any built-in portrait. */
+    source_image_count?: number;
     has_source_video?: boolean;
     command_variant?: string | null;
     source_kind?: VideoSourceKind | null;

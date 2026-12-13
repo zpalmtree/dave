@@ -1,8 +1,9 @@
 # Original-song lip-sync
 
 Attach one audio file to `$minimax` or `$oalgo`, or reply to a message containing
-one. An image may be attached alongside it. `$oalgo` keeps its built-in character;
-`$minimax` uses the supplied image or its normal generated opening image.
+one. You can add up to three reference images alongside the audio. `$oalgo`
+keeps its built-in character. `$minimax` uses the supplied visuals or generates
+an opening when no image is provided.
 
 Examples:
 
@@ -14,7 +15,7 @@ A video can also supply the original soundtrack: attach or reply to a clip, or
 include a supported Twitter/X or YouTube link, and request
 `$oalgo make a music video for this song`. The bot extracts the video's audio and
 uses Meximutt's portrait for the new visuals, without compositing a source-video
-frame. `$minimax` can use a separately attached image. An explicit audio attachment
+frame. `$minimax` can use separate image references. An explicit audio attachment
 takes precedence over a clip's soundtrack. Requests to react to or replace a subject
 in a clip retain their existing behavior. Silent or undecodable clips are rejected.
 The same song excerpt selection, time ranges and fixed-original-audio rendering

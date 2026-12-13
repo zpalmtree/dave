@@ -1,9 +1,13 @@
 # Generic video replacement
 
-Use either video command with a source clip and a replacement image or description:
+Use a source clip with a replacement description or up to three reference
+images. When you provide multiple images, the broker combines them into
+one replacement before applying it to the clip. Identify each image by its
+number, counting command attachments before those on the direct reply.
 
 ```text
 $minimax replace the red car with the blue car in the attached image
+$minimax replace the dancer with the person from image 1 wearing the jacket from image 2
 $oalgo replace the dancer with Meximutt, keeping the same moves
 $minimax replace the character with slugs
 $oalgo make him a robot lol

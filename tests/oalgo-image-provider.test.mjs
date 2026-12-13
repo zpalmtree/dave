@@ -70,6 +70,39 @@ test('Grok repair preserves original authority, carries JPEG MIME, and records e
     assert.equal(attempts.filter(e=>e.stage==='keyframe_candidate_grok').length,2);
 });
 
+for (const provider of ['sunburst', 'grok']) {
+    test(`${provider} repairs a scene with portrait and three user images while keeping every original`, async () => {
+        const inputs = [references[0], ...[1, 2, 3].map(imageNumber => ({
+            ...references[1], imageNumber, label: 'User image ' + imageNumber,
+            bytes: Buffer.concat([PNG, Buffer.from('image-' + imageNumber)]),
+        }))];
+        const originals = inputs.map(item => item.bytes.toString('base64'));
+        const edits = [], reviews = [];
+        const result = await mocked(async (url, init) => {
+            if (String(url).endsWith('/images/edits')) {
+                if (provider === 'grok') {
+                    assert.equal(String(url), 'https://api.x.ai/v1/images/edits');
+                    edits.push(JSON.parse(init.body).images.map(item => item.url.split(',')[1]));
+                } else {
+                    assert.equal(String(url), 'https://api.openai.com/v1/images/edits');
+                    edits.push(await Promise.all(init.body.getAll('image[]').map(async file =>
+                        Buffer.from(await file.arrayBuffer()).toString('base64'))));
+                }
+                return imageResponse(edits.length === 1 ? JPEG : PNG);
+            }
+            assert.equal(String(url), 'https://api.openai.com/v1/responses');
+            const parts = JSON.parse(init.body).input[0].content;
+            reviews.push(parts.filter(item => item.type === 'input_image').slice(1).map(item => item.image_url.split(',')[1]));
+            return verdict(reviews.length === 2);
+        }, () => createFrontierVideoKeyframe(plan, inputs, {
+            ...options, sourceCompositeProvider: provider, reviewPurpose: 'recovery-scene',
+        }));
+        assert.equal(result.reviewStatus, 'accepted');
+        assert.deepEqual(edits, [originals, [...originals, JPEG.toString('base64')]]);
+        assert.deepEqual(reviews, [originals, originals]);
+    });
+}
+
 test('Grok moderation is billed once and never triggers repair or another provider',async()=>{
     for(const error of ['Generated image rejected by content moderation.',{code:'content-moderated',message:'Rejected'}]){
         const usage=[];let calls=0;

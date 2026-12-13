@@ -154,9 +154,9 @@ function characterVideoCommands(character: VideoCharacter): Command[] {
             primaryCommand: {
                 argsFormat: Args.Combined,
                 implementation: characterVideoHandler(character, 'minimax'),
-                description: `Make a video starring ${character.name}. Attach an image or clip for the scene, or use “replace” to edit someone in a video or GIF.`,
+                description: `Make a video starring ${character.name}. Use up to 3 reference images or a clip. Use “replace” to edit someone in a video or GIF.`,
                 examples: [{ value: `${minimax.variant} ${character.example}` },
-                    { value: `${minimax.variant} --image-provider grok reacts to the attached image` },
+                    { value: `${minimax.variant} --image-provider grok shows the logo from image 1 on the phone in image 2` },
                     { value: `${minimax.variant} replace the dancer with ${character.name}, keeping the same moves` }],
             },
             relatedCommands: [...(minimaxfast ? [minimaxfast.variant] : []), ...costars, 'minimax', 'minimaxfast', 'videoqueue'],
@@ -170,9 +170,9 @@ function characterVideoCommands(character: VideoCharacter): Command[] {
             primaryCommand: {
                 argsFormat: Args.Combined,
                 implementation: characterVideoHandler(character, 'minimaxfast'),
-                description: `Make a faster ${character.name} video from your idea, image, or a frame from a clip.`,
+                description: `Make a faster ${character.name} video from your idea, up to 3 reference images, or a frame from a clip.`,
                 examples: [{ value: `${minimaxfast.variant} ${character.example}` },
-                    { value: `${minimaxfast.variant} --image-provider grok reacts to the attached image` }],
+                    { value: `${minimaxfast.variant} --image-provider grok shows the logo from image 1 on the phone in image 2` }],
             },
             relatedCommands: [...(minimax ? [minimax.variant] : []), 'minimaxfast', 'videoqueue'],
             commandGates: [discordOnlyGate, singleVideoResponderGate],
@@ -189,7 +189,7 @@ function castVideoCommand(cast: string, first: VideoCharacter): Command {
         primaryCommand: {
             argsFormat: Args.Combined,
             implementation: castVideoHandler(cast),
-            description: `Make a video starring a random ${first.name} from the cast, or pick one with #number. Attach an image or clip for the scene, or use “replace” to edit someone in a video or GIF.`,
+            description: `Make a video starring a random ${first.name} from the cast, or pick one with #number. Use up to 3 reference images or a clip. Use “replace” to edit someone in a video or GIF.`,
             examples: [{ value: `${cast} ${first.example}` },
                 { value: `${cast} #${pinned} ${first.example}` },
                 { value: `${cast} replace the dancer with the ${first.noun || first.name}, keeping the same moves` }],
@@ -217,8 +217,9 @@ const sharedCommands: Command[] = [
         primaryCommand: {
             argsFormat: Args.Combined,
             implementation: handleMinimaxVideo,
-            description: 'Make a video from your idea or image. Add “replace” to edit a subject in a video or GIF; otherwise a clip supplies one starting frame.',
+            description: 'Make a video with up to 3 attached or replied-to images. Use “replace” to edit a video or GIF. Other clips supply a starting frame.',
             examples: [{ value: 'minimax an arcade kart race between historical figures' },
+                { value: 'minimax put the dog from image 1 in the car from image 2 on the street in image 3' },
                 { value: 'minimax replace the red car with the blue car in the attached image' }],
         },
         relatedCommands: ['minimaxfast', 'oalgo', 'slug', 'videoqueue'],
@@ -231,7 +232,7 @@ const sharedCommands: Command[] = [
         primaryCommand: {
             argsFormat: Args.Combined,
             implementation: handleMinimaxFastVideo,
-            description: 'Make a faster video from your idea, image, or a frame from a clip.',
+            description: 'Make a faster video from your idea, up to 3 reference images, or a frame from a clip.',
             examples: [{ value: 'minimaxfast an arcade kart race between historical figures' }],
         },
         relatedCommands: ['minimax', 'oalgo', 'videoqueue'],
@@ -243,7 +244,7 @@ const sharedCommands: Command[] = [
         primaryCommand: {
             argsFormat: Args.Combined,
             implementation: handleQwenImage,
-            description: 'Generate or edit an image with local Qwen Image 2.1; optional --aspect 16:9 and up to 3 attached or replied-to images',
+            description: 'Generate or edit an image with local Qwen Image 2.1. Use optional --aspect 16:9 and up to 3 attached or replied-to images',
             examples: [
                 { value: 'qwenimage a lighthouse keeper feeding seagulls at dawn' },
                 { value: 'qwenimage --aspect 9:16 a neon ramen stall in the rain' },
@@ -258,7 +259,7 @@ const sharedCommands: Command[] = [
         primaryCommand: {
             argsFormat: Args.Combined,
             implementation: handleQwenEdit,
-            description: 'Edit or combine up to 3 attached or replied-to images with local Qwen-Image-Edit-2511; --fast for the 4-step mode',
+            description: 'Edit or combine up to 3 attached or replied-to images with local Qwen-Image-Edit-2511. Use --fast for 4 steps',
             examples: [
                 { value: 'qwenedit put him on a pirate ship' },
                 { value: 'qwenedit --fast give him a fez' },
@@ -748,7 +749,7 @@ const sharedCommands: Command[] = [
         primaryCommand: {
             argsFormat: Args.Combined,
             implementation: handleTranslate,
-            description: 'Translate text from one language to another',
+            description: 'Translate text from a message or multiple images',
             examples: [
                 {
                     name: 'Translate to english',
@@ -1138,7 +1139,7 @@ const sharedCommands: Command[] = [
         primaryCommand: {
             argsFormat: Args.Combined,
             implementation: handleChatGPT,
-            description: 'Ask ChatGPT something',
+            description: 'Ask ChatGPT a question or compare multiple images',
         },
         relatedCommands: [
             'drunk',
@@ -1204,7 +1205,7 @@ const sharedCommands: Command[] = [
         primaryCommand: {
             argsFormat: Args.Combined,
             implementation: handleClaude,
-            description: 'Ask Claude something',
+            description: 'Ask Claude a question or compare multiple images',
         },
         relatedCommands: [
             'drunk',
@@ -1218,7 +1219,7 @@ const sharedCommands: Command[] = [
         primaryCommand: {
             argsFormat: Args.Combined,
             implementation: handleGrok,
-            description: 'Ask Grok something',
+            description: 'Ask Grok a question or compare multiple images',
         },
         relatedCommands: [
             'chatgpt',
@@ -1234,7 +1235,7 @@ const sharedCommands: Command[] = [
         primaryCommand: {
             argsFormat: Args.Combined,
             implementation: handleGrokImage,
-            description: 'Generate or edit an image using Grok',
+            description: 'Generate or edit with Grok using up to 3 attached or replied-to images',
         },
         relatedCommands: [
             'grok',
@@ -1250,7 +1251,7 @@ const sharedCommands: Command[] = [
         primaryCommand: {
             argsFormat: Args.Combined,
             implementation: handleGemini,
-            description: 'Ask Gemini something',
+            description: 'Ask Gemini a question or compare multiple images',
         },
         commandGates: [
             slugUserGate,
@@ -1261,7 +1262,7 @@ const sharedCommands: Command[] = [
         primaryCommand: {
             argsFormat: Args.Combined,
             implementation: handleGeminiImageGen,
-            description: 'Generate an image using Gemini',
+            description: 'Generate or edit with Gemini using one or more reference images',
         },
         relatedCommands: [
             'cimage',
@@ -1275,7 +1276,7 @@ const sharedCommands: Command[] = [
         primaryCommand: {
             argsFormat: Args.Combined,
             implementation: handleCImage,
-            description: 'Generate an image using GPT Image',
+            description: 'Generate or edit with GPT Image using one or more reference images',
         },
         relatedCommands: [
             'gimage',
@@ -1290,7 +1291,7 @@ const sharedCommands: Command[] = [
         primaryCommand: {
             argsFormat: Args.Combined,
             implementation: handleRemoveBg,
-            description: 'Remove the background from an image using GPT Image',
+            description: 'Make a transparent cutout from one or more reference images with GPT Image',
             examples: [
                 {
                     value: 'removebg',
@@ -1313,7 +1314,7 @@ const sharedCommands: Command[] = [
         primaryCommand: {
             argsFormat: Args.Combined,
             implementation: handleGeminiCaption,
-            description: 'Caption an image using Gemini',
+            description: 'Add a caption to one image or combine several images under one caption with Gemini',
         },
         commandGates: [
             slugUserGate,

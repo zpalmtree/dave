@@ -1,5 +1,6 @@
 import { GoogleGenAI, MediaResolution, ThinkingLevel } from '@google/genai';
 import { AI_MODELS } from './AIModels.js';
+import { userReferenceRole } from './VideoReferences.js';
 import { config } from './Config.js';
 import { VideoProviderHooks, geminiVideoUsage, videoRequestInputTokenBound } from './VideoUsage.js';
 
@@ -11,12 +12,13 @@ export interface CharacterContinuityDecision {
     restore_face: boolean;
 }
 
-export interface ContinuityImage { mimeType: 'image/png' | 'image/jpeg' | 'image/webp'; data: Buffer }
+export interface ContinuityImage { mimeType: 'image/png' | 'image/jpeg' | 'image/webp'; data: Buffer; imageNumber?: number }
 
 const INDIVIDUAL_IDENTITY_INSTRUCTION = 'Compare the particular individual, not merely species, breed, coat color, or general character category. For animals, compare muzzle length and width, nose shape and pigmentation, eye size and spacing, ear shape and placement, head silhouette, and visible coat markings against the original image. A same-breed replacement with a different face or newly invented facial markings is an identity failure. Normal jaw articulation during speech or singing is acceptable; a redesigned muzzle or nose is not explained by lip-sync. Do not infer hidden or illegible details from a small reference. Base any identity description on distinguishing visible features in the original, not generic breed traits or the candidate. The original image outranks the screenplay and continuity bible: their breed labels or descriptions cannot establish a visual match. Compare the visible face feature by feature before deciding; do not dismiss structural or pigmentation differences as animation, expression, improved detail, or lighting without visible support.';
 
 /** The recovery API supplies the original identity first, then optional scene context. */
-export function recoveryReferenceRole(position: number): string {
+export function recoveryReferenceRole(position: number, imageNumber?: number): string {
+    if (imageNumber) return userReferenceRole(position, imageNumber);
     return position === 0
         ? 'Picture 1 defines the original recurring character identity: face proportions, eyes, nose, lips, cheeks, hair silhouette and body. Preserve these wherever the screenplay places that character, across style changes, except for explicit screenplay transformations. A scene the screenplay stages without him needs no Picture 1 character, and every other person keeps a face and body of their own.'
         : `Picture ${position + 1} supplies scene context and only the additional subjects explicitly assigned to it by the screenplay. A subject the screenplay names from it keeps their own identity from Picture ${position + 1} as a separate person from the Picture 1 character. When the screenplay casts the Picture 1 character in its protagonist's role, he plays that role with the Picture 1 identity. Import neither unrequested cast nor an unrequested rendering style.`;
@@ -61,8 +63,8 @@ export async function checkVideoOpeningIdentity(
     const parts = [
         { text: JSON.stringify({ continuity: String(plan.continuity_bible || '').slice(0, 3000),
             opening: String(opening.visual || '').slice(0, 2000), camera: String(opening.camera || '').slice(0, 500) }) },
-        ...anchors.slice(0, 2).flatMap((anchor, position) => [
-            { text: recoveryReferenceRole(position) },
+        ...anchors.flatMap((anchor, position) => [
+            { text: recoveryReferenceRole(position, anchor.imageNumber) },
             { inlineData: { mimeType: anchor.mimeType, data: anchor.data.toString('base64') } },
         ]),
         { text: 'Candidate opening still' },
@@ -149,7 +151,7 @@ export async function checkVideoCharacterContinuity(
         { text: JSON.stringify({ continuity_bible: plan.continuity_bible,
             previous_segment: plan.segments[index - 1], next_segment: plan.segments[index] }) },
         ...anchors.flatMap((anchor, position) => [
-            { text: `Permanent original reference ${position + 1}. ${recoveryReferenceRole(position)}` },
+            { text: `Permanent original reference ${position + 1}. ${recoveryReferenceRole(position, anchor.imageNumber)}` },
             { inlineData: { mimeType: anchor.mimeType, data: anchor.data.toString('base64') } },
         ]),
         { text: 'Candidate continuation frame' },
