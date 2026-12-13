@@ -1,5 +1,5 @@
 import { pinVideoPlanToAudio, VideoSourceAudioLyrics } from './VideoSourceAudio.js';
-import { configuredVideoPlannerVariant, createFrontierVideoPlan, FrontierPlannerRejectedError, VideoPlanSourceImage } from './VideoFrontierPlanner.js';
+import { configuredVideoPlannerVariant, createFrontierVideoPlan, FrontierPlannerRejectedError, VideoPlannerTimeoutError, VideoPlanSourceImage } from './VideoFrontierPlanner.js';
 import { VideoFrontierCallOptions, VideoPlannerRequestLimitError, VideoUsagePersistenceError, withVideoPlannerRequestLimit } from './VideoUsage.js';
 import { videoTextModelCapabilities } from './VideoModelCapabilities.js';
 import { VIDEO_MUSE_PLANNER_MODEL, VIDEO_MODELS, VideoModelId } from './VideoProtocol.js';
@@ -7,6 +7,11 @@ import { approvedRecoveryContract, recoveryHash, repairVideoTiming, requireRecov
 import { classificationReviewHash, reviewVideoMinorClassification, VideoClassificationReview } from './VideoClassificationReview.js';
 
 export class RecoveryStoppedError extends Error {}
+
+// The desktop waits 600s for /recovery/plan. Keep time for Muse, a possible
+// 90s classification review and the response carrying the source images.
+const PRIMARY_PLANNING_MS = 420_000;
+const TOTAL_PLANNING_MS = 495_000;
 
 /** The frontier planner rejected the request; the worker must plan it with local Qwen. */
 export class RecoveryLocalPlanRequired extends Error {
@@ -74,11 +79,13 @@ export async function prepareRecoveryPlan(input: {
     const plannerModel = input.options.plannerModel || configuredVideoPlannerVariant().plannerModel;
     const options = videoTextModelCapabilities(plannerModel).provider === 'meta'
         ? withVideoPlannerRequestLimit(input.options, 2) : input.options;
+    const plannerDeadlineMs = options.plannerDeadlineMs ?? Date.now() + PRIMARY_PLANNING_MS;
     for (let attempt = 0; attempt < 2; attempt++) {
         try {
             const plan: any = await planner(prompt, input.model, input.requester,
                 input.sources, {
                     ...options,
+                    plannerDeadlineMs,
                     ...(input.sourceAudioSeconds ? { truncateAutomaticDuration: false } : {}),
                     plannerGuidance: `${input.options.plannerGuidance || ''}\nPreserve all permitted speech and major story beats. The requested total runtime is binding; preserve every requested scene and line, and never extend the runtime without authorization. Shot timings are flexible; divide long speech across segments rather than truncating it. For a mouthless source character, speech comes from its established speaker or voice mechanism without adding human facial anatomy or lip sync. When action must finish before speech, allocate separate timed action and speaking shots and reserve the full speaking duration after the action.`
                         + (input.requireSourceIdentity ? '\nThe supplied character identity is required. Do not invent a replacement person or change their anatomy, body proportions, hair, or clothing.' : '')
@@ -105,6 +112,9 @@ export async function prepareRecoveryPlan(input: {
             return { plan, contract, contract_hash: recoveryHash(contract), prompt, notice };
         } catch (error) {
             if (error instanceof VideoUsagePersistenceError) throw error;
+            if (error instanceof VideoPlannerTimeoutError) {
+                throw new RecoveryLocalPlanRequired('planner_timeout', null, error.message);
+            }
             if (error instanceof VideoPlannerRequestLimitError) {
                 throw await localPlanRequired('planner_budget_exhausted', null, error.message, input);
             }
@@ -131,12 +141,15 @@ function museFallbackOptions(options: VideoFrontierCallOptions): VideoFrontierCa
 
 /** Try the bounded cloud fallback before handing an unplanned recovery job to the GPU worker. */
 export async function prepareRecoveryPlanWithMuseFallback(input: Parameters<typeof prepareRecoveryPlan>[0]): Promise<any> {
+    const deadline = Date.now() + TOTAL_PLANNING_MS;
     try {
         return await prepareRecoveryPlan(input);
     } catch (original) {
         if (!(original instanceof RecoveryLocalPlanRequired) || !useMuseFallback(input.options)) throw original;
         try {
-            const prepared = await prepareRecoveryPlan({ ...input, options: museFallbackOptions(input.options) });
+            const prepared = await prepareRecoveryPlan({ ...input, options: {
+                ...museFallbackOptions(input.options), plannerDeadlineMs: deadline,
+            } });
             prepared.plan._planner_model = VIDEO_MUSE_PLANNER_MODEL;
             return prepared;
         } catch (error) {
