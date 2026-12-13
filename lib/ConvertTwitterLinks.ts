@@ -34,7 +34,7 @@ export async function convertTwitterLinks(msg: Message, preview = translatedPrev
             if (msg.author.bot || !canProcessMessage(msg)) return;
             const translated = await runWithTokenSpendContext(msg, 'tweet-translation', () => preview(links));
             if (translated && !removed && canProcessMessage(msg)) {
-                await sentMsg.edit({ content: translated, allowedMentions: { parse: [] } });
+                await sentMsg.edit({ ...translated, allowedMentions: { parse: [] } });
             }
         };
         await Promise.all([suppress(), tryReactMessage(sentMsg, '❌'), addTranslation()]);

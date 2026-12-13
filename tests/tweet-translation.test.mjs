@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { EmbedBuilder } from 'discord.js';
 import { Response } from 'node-fetch';
 import { convertTwitterLinks } from '../dist/ConvertTwitterLinks.js';
 import { tweetLinks, translatedPreview } from '../dist/TweetTranslation.js';
@@ -31,7 +32,10 @@ test('sends only public post text for translation and preserves the original pre
         assert.equal(text, '早安！');
         return 'Good morning!\n☀️';
     });
-    assert.equal(content, `${fixed}\n**Translated from Chinese**\n> Good morning!\n> ☀️`);
+    assert.equal(content.content, `<${fixed}>`);
+    assert.equal(content.embeds[0].description, 'Good morning!\n☀️');
+    assert.equal(content.embeds[0].footer.text, 'Translated from Chinese');
+    assert.doesNotMatch(JSON.stringify(content), /早安/);
 });
 
 test('skips English, unknown, empty, unavailable and mismatched posts before calling AI', async () => {
@@ -55,8 +59,8 @@ test('no edit when lookup or translation fails or the model returns no translati
 test('neutralizes pings, Markdown and extra embeds from the translated text', async () => {
     const result = await translatedPreview(links, async () => status(),
         async () => '**Hello** @everyone <@123> https://x.com/demo/status/42');
-    assert.ok(result.startsWith(fixed));
-    assert.doesNotMatch(result, /@everyone|<@123>|\*\*Hello\*\*|https:\/\/x\.com/);
+    assert.equal(result.content, `<${fixed}>`);
+    assert.doesNotMatch(result.embeds[0].description, /@everyone|<@123>|\*\*Hello\*\*|https:\/\/x\.com/);
 });
 
 test('bounds requests and long translations while keeping every link in order', async () => {
@@ -68,10 +72,13 @@ test('bounds requests and long translations while keeping every link in order', 
         return id === '101' ? new Response('', {status:404}) : status({id});
     }, async () => 'Long ' + '🍎'.repeat(2000));
     assert.equal(calls, 4);
-    assert.deepEqual(content.split('\n').filter(line => line.startsWith('https:')), many.map(link => link.url));
-    assert.equal(content.match(/Translated from/g).length, 3);
-    assert.ok(content.length <= 2000 && content.isWellFormed());
-    assert.match(content, /…/);
+    assert.deepEqual(content.content.split('\n'), many.map(({ url }, i) => [0, 2, 3].includes(i) ? `<${url}>` : url));
+    assert.equal(content.embeds.length, 3);
+    assert.ok(content.embeds.reduce((sum, card) => sum + EmbedBuilder.from(card).length, 0) <= 6000);
+    for (const card of content.embeds) {
+        assert.ok(card.description.isWellFormed());
+        assert.match(card.description, /…$/);
+    }
 });
 
 function discordFixture(allowed = true) {
@@ -98,7 +105,7 @@ test('posts immediately, edits in place with mentions off, and respects author r
     const success = discordFixture();
     const removed = discordFixture();
     const disabled = discordFixture(false);
-    const content = fixed + '\n**Translated from Chinese**\n> Hello!';
+    const content = await translatedPreview(links, async () => status(), async () => 'Hello!');
     const pending = Promise.withResolvers();
     const work = [success, removed, disabled].map(({msg}) => convertTwitterLinks(msg, () => pending.promise));
     await new Promise(resolve => setImmediate(resolve));
@@ -111,6 +118,79 @@ test('posts immediately, edits in place with mentions off, and respects author r
     await removed.sent.collect();
     pending.resolve(content);
     await Promise.all(work);
-    assert.deepEqual(success.events, [fixed, 'suppressed', '❌', {content,allowedMentions:{parse:[]}}, 'suppressed']);
+    assert.deepEqual(success.events, [fixed, 'suppressed', '❌', {...content, allowedMentions: {parse: []}}, 'suppressed']);
     assert.deepEqual(removed.events, [fixed, 'suppressed', '❌', 'deleted', 'suppressed']);
+});
+
+const photo = { type: 'photo', url: 'https://pbs.twimg.com/media/Example.jpg' };
+const author = { name: 'Park Watch', screen_name: 'example', avatar_url: 'https://pbs.twimg.com/profile_images/123/avatar.jpg' };
+const quote = { type: 'status', id: '123', author: { name: 'Birds', screen_name: 'bird' },
+    text: '鳥がいる', lang: 'ja', likes: 0, media: { all: [photo] } };
+const preview = (fields, translate = async () => 'Morning!') => translatedPreview(links, async () => status(fields), translate);
+
+test('rich cards retain author, time, counts and multiple photos without the original text', async () => {
+    const second = { type: 'photo', url: 'https://pbs.twimg.com/media/two?format=png&name=large' };
+    const { content, embeds } = await preview({ author, replies: 3400, reposts: 9300, likes: 133800, views: 4710000,
+        created_timestamp: 1700000000, media: { all: [photo, second], photos: [photo, second] } });
+    assert.equal(content, `<${fixed}>`);
+    assert.equal(embeds.length, 2);
+    const card = EmbedBuilder.from(embeds[0]).toJSON();
+    assert.deepEqual(card.author, { name: 'Park Watch (@example)', url, icon_url: author.avatar_url });
+    assert.equal(card.timestamp, new Date(1700000000000).toISOString());
+    assert.match(card.footer.text, /3\.4K.*9\.3K.*133\.8K.*4\.71M.*Translated from Chinese/);
+    assert.deepEqual(embeds.map(e => e.image.url), [photo.url, second.url]);
+    assert.doesNotMatch(JSON.stringify(embeds), /早安/);
+});
+
+test('translates quotes independently with their attribution, original links, counts and photos', async () => {
+    const seen = [];
+    const { embeds } = await preview({ author, quote }, async text => {
+        seen.push(text);
+        return text === quote.text ? 'There is a bird' : 'Good morning!';
+    });
+    assert.deepEqual(seen, ['早安！', quote.text]);
+    assert.deepEqual(embeds.map(e => e.description), ['Good morning!', 'There is a bird']);
+    assert.match(embeds[1].author.name, /Quoted .*Birds \(@bird\)/);
+    assert.equal(embeds[1].author.url, 'https://x.com/bird/status/123');
+    assert.equal(embeds[1].image.url, photo.url);
+    assert.match(embeds[1].footer.text, /❤️ 0.*Japanese/);
+    assert.doesNotMatch(JSON.stringify(embeds), /早安|鳥/);
+});
+
+test('English text on either side of a quote is kept verbatim without another AI call', async () => {
+    for (const englishParent of [true, false]) {
+        const english = { text: 'A rainy day', lang: 'en' };
+        const fields = englishParent ? { ...english, quote } : { quote: { ...quote, ...english } };
+        const calls = [];
+        const { embeds } = await preview(fields, async text => { calls.push(text); return 'Hello'; });
+        assert.deepEqual(calls, [englishParent ? quote.text : '早安！']);
+        assert.equal(embeds[englishParent ? 0 : 1].description, english.text);
+    }
+    assert.equal(await preview({quote}, async text => text === quote.text ? '' : 'Hello'), null);
+    const removed = await preview({quote: {type:'tombstone'}});
+    assert.match(removed.embeds[0].description, /Quoted post unavailable/);
+});
+
+test('video and GIF gallery links select the right media and never include arbitrary third-party images', async () => {
+    const { content, embeds } = await preview({ author, media: { all: [photo, {type:'video'}] },
+        quote: { ...quote, media: { all: [{type:'gif'}] } } });
+    assert.equal(content, [`https://g.fxtwitter.com/example/status/${id}/video/2`,
+        'https://g.fxtwitter.com/bird/status/123/video/1'].join('\n'));
+    assert.equal(embeds[0].image.url, photo.url);
+    const malicious = await preview({ author: {...author, avatar_url:'https://bad.test/avatar'},
+        media: { all: [{type:'photo', url:'https://bad.test/file'}] } });
+    assert.doesNotMatch(JSON.stringify(malicious), /bad\.test/);
+    const sensitive = await preview({ possibly_sensitive:true, media:{ all:[photo] } });
+    assert.equal(sensitive.embeds[0].image, undefined);
+    assert.match(sensitive.content, /g\.fxtwitter\.com/);
+    const single = await preview({ author, media: { all: [{type:'video'}] } });
+    assert.equal(single.content, fixed.replace('fxtwitter.com', 'g.fxtwitter.com'));
+});
+
+test('leaves excess photo sets native instead of exceeding the shared embed limit', async () => {
+    const many = tweetLinks([10, 11, 12].map(i => `https://x.com/demo/status/${i}`).join(' '));
+    const response = await translatedPreview(many, async endpoint =>
+        status({ id: endpoint.split('/').at(-1), media: {all: Array(4).fill(photo)} }), async () => 'Morning!');
+    assert.equal(response.embeds.length, 8);
+    assert.equal(response.content.split('\n')[2], many[2].url);
 });
