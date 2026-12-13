@@ -36,8 +36,8 @@ the bot after restoring the intent to enable full functionality again.
 Share an X or Twitter post link in an ordinary Discord message. The bot uses
 FxTwitter for post data and sends one card per post. The original appears
 first, followed by the quoted post below a divider. Each author’s name links
-to the source. When available, the card shows the author’s avatar and the
-original post time in your local time zone. Photos, videos and GIFs appear
+to the source. When available, the card shows the author’s avatar and how
+long ago they posted, such as “8 hours ago.” Photos, videos and GIFs appear
 under their own caption, followed by bold reply, repost, like and view counts.
 If a batch reaches Discord’s component limit, the bot omits some avatars
 to keep the posts and their media together.
@@ -50,8 +50,9 @@ be built, the regular FxTwitter preview remains available. In a mixed batch
 unavailable or extra posts have links to X. The sender can remove the preview
 with ❌ for one minute. Uproar keeps its legacy embeds.
 
-To preview sample messages locally, run `yarn build && node scripts/serve-tweet-translation-showcase.mjs`
-and open <http://localhost:4197/>.
+Run `yarn build && node scripts/serve-tweet-translation-showcase.mjs` to
+[preview sample messages](http://localhost:4197/) or [compare avatar layouts](http://localhost:4197/avatars).
+The preview uses a fixed clock. Discord updates relative times automatically.
 
 ## Prerequisites
 

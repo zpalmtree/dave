@@ -232,7 +232,7 @@ const bird = { ...quote.author, avatar_url: 'https://pbs.twimg.com/profile_image
 const allComponents = components => components.flatMap(c =>
     [c, ...allComponents(c.components ?? []), ...(c.accessory ? [c.accessory] : [])]);
 
-test('Discord places each avatar, local timestamp, gallery and bold counts on its own side of the divider', async () => {
+test('Discord places each avatar, relative timestamp, gallery and bold counts on its own side of the divider', async () => {
     for (const [own, attached] of [[[],[clip]], [[mp4],[]], [[mp4],[clip]], [[],[]],
         [[photo,mp4],[clip,photo]], [Array(4).fill(photo),Array(4).fill(photo)]]) {
         const called = [];
@@ -255,9 +255,9 @@ test('Discord places each avatar, local timestamp, gallery and bold counts on it
         assert.equal(divider, own.length ? 3 : 2);
         assert.equal(parts[divider].divider, true);
         for (const [group, media, user, caption, stats] of [
-            [parts.slice(0,divider), own, author, '\n-# <t:1700000000:f>\nThis worked last time',
+            [parts.slice(0,divider), own, author, '\n-# <t:1700000000:R>\nThis worked last time',
                 '**💬\u00a04   🔁\u00a042   ❤️\u00a0453   👁️\u00a04.71M**'],
-            [parts.slice(divider+1), attached, bird, '\n-# <t:1699990000:f>\nGood morning',
+            [parts.slice(divider+1), attached, bird, '\n-# <t:1699990000:R>\nGood morning',
                 '**❤️\u00a00**\n-# Translated from Spanish'],
         ]) {
             assert.equal(group[0].type, ComponentType.Section);
@@ -288,7 +288,7 @@ test('Discord independently omits missing or invalid avatars, dates and counts',
         assert.equal(note.content, '-# Translated from Chinese');
     }
     const dated = await discord({author:quote.author, created_timestamp:1700000000});
-    assert.match(dated.components[0].components[0].content, /<t:1700000000:f>/);
+    assert.match(dated.components[0].components[0].content, /<t:1700000000:R>/);
     const avatarOnly = await discord({text:'', lang:'en', likes:null, replies:null, media:{all:[photo]}});
     const parts = avatarOnly.components[0].components;
     assert.deepEqual(parts.map(p => p.type), [ComponentType.Section, ComponentType.MediaGallery]);
@@ -343,7 +343,7 @@ test('four full cards retain all media, dates and dividers within Discord limits
         assert.equal(total(ComponentType.Thumbnail), count === 4 ? 4 : 3);
         assert.ok(pieces.filter(c => c.type === ComponentType.Thumbnail).every(c => c.media.url === author.avatar_url));
         const text = pieces.map(c => c.content || '').join('');
-        assert.equal(text.match(/<t:\d+:f>/g).length, 8);
+        assert.equal(text.match(/<t:\d+:R>/g).length, 8);
         assert.ok(text.length <= 4000 && text.isWellFormed());
         if (count === 5) assert.match(text, /status\/14\)/);
     }
