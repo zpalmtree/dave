@@ -1,44 +1,40 @@
-import { Message, PermissionsBitField, TextChannel, MessageReaction, User } from 'discord.js';
+import { Message, PermissionsBitField, TextChannel, MessageReaction, User, type MessageCreateOptions } from 'discord.js';
 
 import { canProcessMessage } from './Privacy.js';
 import { runWithTokenSpendContext } from './TokenSpend.js';
-import { translatedPreview, tweetLinks } from './TweetTranslation.js';
+import { discordTweetPreview, uproarTweetPreview, tweetLinks, type TweetLink } from './TweetTranslation.js';
 import { sleep, tryDeleteMessage, tryReactMessage } from './Utilities.js';
 
-export async function convertTwitterLinks(msg: Message, preview = translatedPreview): Promise<void> {
+type Preview = (links: TweetLink[]) => Promise<MessageCreateOptions | null>;
+
+export async function convertTwitterLinks(msg: Message, preview?: Preview): Promise<void> {
     const links = tweetLinks(msg.content);
     if (!links.length || !msg.guild?.members.me?.permissionsIn(msg.channel as TextChannel).has(PermissionsBitField.Flags.SendMessages)) {
         return;
     }
 
     try {
-        const content = links.map(link => link.url).join('\n');
-        if (content.length > 2000) return;
-        const sentMsg = await (msg.channel as TextChannel).send(content);
-        const suppress = async () => {
-            await msg.suppressEmbeds(true).catch(() => {});
-            await sleep(2000);
-            // Discord can load the original embed after the first suppression.
-            await msg.suppressEmbeds(true).catch(() => {});
-        };
-
-        let removed = false;
+        const fallback = links.map(link => link.url).join('\n');
+        if (fallback.length > 2000 || !canProcessMessage(msg)) return;
+        const render: Preview = preview ?? ('platform' in msg && msg.platform === 'uproar' ? uproarTweetPreview : discordTweetPreview);
+        const payload = msg.author.bot ? null : await runWithTokenSpendContext(msg, 'tweet-translation', () => render(links))
+            .catch(() => null);
+        if (!canProcessMessage(msg)) return;
+        const channel = msg.channel as TextChannel;
+        // Send once, so a native unfurl cannot appear above the card during translation.
+        const sentMsg = await channel.send(payload ?? fallback).catch(error => {
+            if (payload && error?.code === 50035) return channel.send(fallback);
+            throw error;
+        });
         const filter = (reaction: MessageReaction, user: User) => reaction.emoji.name === '❌' && user.id === msg.author.id;
         const collector = sentMsg.createReactionCollector({ filter, time: 60000, max: 1 });
-        collector.on('collect', async () => {
-            removed = true;
-            await tryDeleteMessage(sentMsg);
-        });
+        collector.on('collect', () => tryDeleteMessage(sentMsg));
 
-        const addTranslation = async () => {
-            if (msg.author.bot || !canProcessMessage(msg)) return;
-            const translated = await runWithTokenSpendContext(msg, 'tweet-translation', () => preview(links));
-            if (translated && !removed && canProcessMessage(msg)) {
-                await sentMsg.edit({ ...translated, allowedMentions: { parse: [] } });
-            }
-        };
-        await Promise.all([suppress(), tryReactMessage(sentMsg, '❌'), addTranslation()]);
+        await Promise.all([msg.suppressEmbeds(true).catch(() => {}), tryReactMessage(sentMsg, '❌')]);
+        await sleep(2000);
+        // Discord can load the original embed after the first suppression.
+        await msg.suppressEmbeds(true).catch(() => {});
     } catch (err) {
-        console.warn('[Twitter] Could not update link preview', err instanceof Error ? err.name : 'unknown error');
+        console.warn('[Twitter] Could not post link preview', err instanceof Error ? err.name : 'unknown error');
     }
 }

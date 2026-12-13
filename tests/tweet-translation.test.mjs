@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { EmbedBuilder } from 'discord.js';
+import { EmbedBuilder, MessageFlags, ComponentType, ContainerComponent } from 'discord.js';
 import { Response } from 'node-fetch';
 import { convertTwitterLinks } from '../dist/ConvertTwitterLinks.js';
-import { tweetLinks, translatedPreview } from '../dist/TweetTranslation.js';
+import { tweetLinks, discordTweetPreview, uproarTweetPreview } from '../dist/TweetTranslation.js';
+
+import { twitterPostFromMessage } from '../dist/TwitterVideo.js';
 
 const id = '2131232003303625013';
 const url = `https://x.com/example/status/${id}`;
@@ -23,7 +25,7 @@ test('converts individual X and Twitter URLs, even on one line, without repostin
 });
 
 test('sends only public post text for translation and preserves the original preview URL', async () => {
-    const content = await translatedPreview(links, async (endpoint, options) => {
+    const content = await uproarTweetPreview(links, async (endpoint, options) => {
         assert.equal(endpoint, `https://api.fxtwitter.com/2/status/${id}`);
         assert.equal(options.redirect, 'error');
         assert.ok(options.signal);
@@ -42,22 +44,22 @@ test('skips English, unknown, empty, unavailable and mismatched posts before cal
     let calls = 0;
     for (const fields of [{lang:'en'}, {lang:'en-US'}, {lang:'und'}, {lang:null}, {lang:'zxx'},
         {text:'🌻 https://t.co/photo'}, {text:''}, {text:'a'.repeat(4001)}, {type:'tombstone'}, {id:'999'}]) {
-        assert.equal(await translatedPreview(links, async () => status(fields), async () => { calls++; }), null);
+        assert.equal(await uproarTweetPreview(links, async () => status(fields), async () => { calls++; }), null);
     }
     assert.equal(calls, 0);
 });
 
-test('no edit when lookup or translation fails or the model returns no translation', async () => {
+test('legacy preview falls back when lookup or translation fails or the model returns no translation', async () => {
     const fail = async () => { throw new Error('fixture timeout'); };
-    assert.equal(await translatedPreview(links, fail, fail), null);
-    assert.equal(await translatedPreview(links, async () => new Response('', {status:429}), fail), null);
-    assert.equal(await translatedPreview(links, async () => status(), fail), null);
-    assert.equal(await translatedPreview(links, async () => status(), async text => text), null);
-    assert.equal(await translatedPreview(links, async () => status(), async () => ''), null);
+    assert.equal(await uproarTweetPreview(links, fail, fail), null);
+    assert.equal(await uproarTweetPreview(links, async () => new Response('', {status:429}), fail), null);
+    assert.equal(await uproarTweetPreview(links, async () => status(), fail), null);
+    assert.equal(await uproarTweetPreview(links, async () => status(), async text => text), null);
+    assert.equal(await uproarTweetPreview(links, async () => status(), async () => ''), null);
 });
 
 test('neutralizes pings, Markdown and extra embeds from the translated text', async () => {
-    const result = await translatedPreview(links, async () => status(),
+    const result = await uproarTweetPreview(links, async () => status(),
         async () => '**Hello** @everyone <@123> https://x.com/demo/status/42');
     assert.equal(result.content, `<${fixed}>`);
     assert.doesNotMatch(result.embeds[0].description, /@everyone|<@123>|\*\*Hello\*\*|https:\/\/x\.com/);
@@ -66,7 +68,7 @@ test('neutralizes pings, Markdown and extra embeds from the translated text', as
 test('bounds requests and long translations while keeping every link in order', async () => {
     const many = tweetLinks(Array.from({length:6}, (_, i) => `https://x.com/demo/status/10${i}`).join(' '));
     let calls = 0;
-    const content = await translatedPreview(many, async endpoint => {
+    const content = await uproarTweetPreview(many, async endpoint => {
         calls++;
         const id = endpoint.split('/').at(-1);
         return id === '101' ? new Response('', {status:404}) : status({id});
@@ -101,32 +103,33 @@ function discordFixture(allowed = true) {
     return {msg, events, sent};
 }
 
-test('posts immediately, edits in place with mentions off, and respects author removal during translation', async () => {
+test('sends one finished Discord card without flashing URLs, then accepts only author removal', async () => {
     const success = discordFixture();
     const removed = discordFixture();
     const disabled = discordFixture(false);
-    const content = await translatedPreview(links, async () => status(), async () => 'Hello!');
+    const content = await discordTweetPreview(links, async () => status(), async () => 'Hello!');
     const pending = Promise.withResolvers();
     const work = [success, removed, disabled].map(({msg}) => convertTwitterLinks(msg, () => pending.promise));
     await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(success.events, [fixed, 'suppressed', '❌']);
+    assert.deepEqual(success.events, []);
+    pending.resolve(content);
+    await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(disabled.events, []);
     const {filter, time} = removed.sent.options;
     assert.equal(time, 60000);
     assert.equal(filter({emoji:{name:'❌'}}, {id:'other'}), false);
     assert.equal(filter({emoji:{name:'❌'}}, removed.msg.author), true);
     await removed.sent.collect();
-    pending.resolve(content);
     await Promise.all(work);
-    assert.deepEqual(success.events, [fixed, 'suppressed', '❌', {...content, allowedMentions: {parse: []}}, 'suppressed']);
-    assert.deepEqual(removed.events, [fixed, 'suppressed', '❌', 'deleted', 'suppressed']);
+    assert.deepEqual(success.events, [content, 'suppressed', '❌', 'suppressed']);
+    assert.deepEqual(removed.events, [content, 'suppressed', '❌', 'deleted', 'suppressed']);
 });
 
 const photo = { type: 'photo', url: 'https://pbs.twimg.com/media/Example.jpg' };
 const author = { name: 'Park Watch', screen_name: 'example', avatar_url: 'https://pbs.twimg.com/profile_images/123/avatar.jpg' };
 const quote = { type: 'status', id: '123', author: { name: 'Birds', screen_name: 'bird' },
     text: '鳥がいる', lang: 'ja', likes: 0, media: { all: [photo] } };
-const preview = (fields, translate = async () => 'Morning!') => translatedPreview(links, async () => status(fields), translate);
+const preview = (fields, translate = async () => 'Morning!') => uproarTweetPreview(links, async () => status(fields), translate);
 
 test('rich cards retain author, time, counts and multiple photos without the original text', async () => {
     const second = { type: 'photo', url: 'https://pbs.twimg.com/media/two?format=png&name=large' };
@@ -214,8 +217,110 @@ test('video and GIF gallery links select the right media and never include arbit
 
 test('leaves excess photo sets native instead of exceeding the shared embed limit', async () => {
     const many = tweetLinks([10, 11, 12].map(i => `https://x.com/demo/status/${i}`).join(' '));
-    const response = await translatedPreview(many, async endpoint =>
+    const response = await uproarTweetPreview(many, async endpoint =>
         status({ id: endpoint.split('/').at(-1), media: {all: Array(4).fill(photo)} }), async () => 'Morning!');
     assert.equal(response.embeds.length, 8);
     assert.equal(response.content.split('\n')[2], many[2].url);
+});
+
+const mp4 = { type: 'video', url: 'https://video.twimg.com/ext_tw_video/123/vid/main.mp4?tag=17' };
+const clip = { type: 'video', url: 'https://video.twimg.com/amplify_video/456/vid/quote.mp4' };
+const discord = (fields, translator = async () => 'Hello!') =>
+    discordTweetPreview(links, async () => status({author, replies:4, likes:453, ...fields}), translator);
+
+test('Discord A places each gallery between its own caption and counts, with one divider', async () => {
+    for (const [own, attached] of [[[],[clip]], [[mp4],[]], [[mp4],[clip]], [[],[]],
+        [[photo,mp4],[clip,photo]], [Array(4).fill(photo),Array(4).fill(photo)]]) {
+        const called = [];
+        const payload = await discord({lang:'en', text:'This worked last time', media:{all:own},
+            quote:{...quote,lang:'es',text:'Buenos días',media:{all:attached}}}, async value => {
+            called.push(value);
+            return 'Good morning';
+        });
+        assert.deepEqual(called,['Buenos días']);
+        assert.equal(payload.flags, MessageFlags.IsComponentsV2);
+        assert.deepEqual(payload.allowedMentions.parse, []);
+        assert.equal(payload.components.length, 1);
+        assert.equal(payload.components[0].type, ComponentType.Container);
+        assert.equal(payload.content, undefined);
+        assert.equal(payload.embeds, undefined);
+        assert.doesNotMatch(JSON.stringify(payload), /fxtwitter|Buenos días/);
+        const parts = payload.components[0].components;
+        const divider = parts.findIndex(c => c.type === ComponentType.Separator);
+        assert.equal(divider, own.length ? 3 : 2);
+        for (const [group, media, heading, stats] of [
+            [parts.slice(0,divider), own, 'This worked last time', /💬 4.*❤️ 453/],
+            [parts.slice(divider+1), attached, 'Good morning', /❤️ 0.*\n-# Translated from Spanish/],
+        ]) {
+            assert.ok(group[0].content.endsWith(heading));
+            assert.match(group.at(-1).content, stats);
+            assert.equal(group.length, media.length ? 3 : 2);
+            if (media.length) {
+                assert.equal(group[1].type, ComponentType.MediaGallery);
+                assert.deepEqual(group[1].items.map(i => i.media.url), media.map(i => i.url));
+            }
+        }
+    }
+});
+
+test('Discord keeps English-only and media-only previews, flags spoilers and selects safe MP4 variants', async () => {
+    const fields = {lang:'en', text:'', possibly_sensitive:true, media:{all:[photo,
+        {type:'gif', formats:[{url:'https://bad.test/malicious.mp4',bitrate:9000},
+            {url:clip.url,bitrate:500},{url:mp4.url,bitrate:3000}]}]}};
+    const result = await discord(fields, () => assert.fail('English does not require translation'));
+    const items = result.components[0].components[1].items;
+    assert.deepEqual(items.map(i => i.media.url),[photo.url,mp4.url]);
+    assert.ok(items.every(i => i.spoiler));
+    assert.equal(await discord({media:{all:[{type:'photo',url:'https://bad.test/file.png'}]}}), null);
+    assert.equal(await discord({media:{all:[{type:'video',url:'https://video.twimg.com/file.m3u8'}]}}),null);
+    assert.equal(await discord({},async () => ''),null);
+    const missing = await discord({quote:{type:'tombstone'}});
+    assert.match(JSON.stringify(missing),/Quoted post unavailable/);
+});
+
+test('Discord shares the text budget, limits lookups, and keeps failed and excess links accessible', async () => {
+    const many = tweetLinks([10,11,12,13,14].map(i => `https://x.com/park/status/${i}`).join(' '));
+    let calls = 0;
+    const payload = await discordTweetPreview(many, async endpoint => {
+        calls++;
+        const id = endpoint.split('/').at(-1);
+        if (id === '11') return new Response('',{status:404});
+        return status({id, author, quote,media:{all:[mp4]}});
+    },async () => '@everyone **hey** https://bad.test ' + '🍎'.repeat(3000));
+    assert.equal(calls,4);
+    const pieces = payload.components.flatMap(c => [c, ...c.components ?? []]);
+    const text = pieces.map(c => c.content || '').join('');
+    assert.ok(pieces.length<=40 && text.length<=4000 && text.isWellFormed());
+    assert.doesNotMatch(text, /@everyone|\*\*hey\*\*|bad\.test/);
+    assert.match(text,/status\/11\)/);
+    assert.match(text,/status\/14\)/);
+});
+
+test('replies resolve the media owner from the bot’s own Components V2 cards', async () => {
+    for (const own of [true,false]) {
+        const payload = await discord({media:{all:own?[mp4]:[]},quote:{...quote,media:{all:[clip]}}});
+        const message = {author:{id:'bot'}, client:{user:{id:'bot'}},
+            components:payload.components.map(c=>new ContainerComponent(c))};
+        const expected = own ? id : quote.id;
+        const post = await twitterPostFromMessage(message,async endpoint=>{
+            assert.equal(endpoint,`https://api.fxtwitter.com/2/status/${expected}`);
+            return status({id:expected,media:{videos:[own?mp4:clip]}});
+        });
+        assert.equal(post.clip.clip_url,own?mp4.url:clip.url);
+        assert.equal(await twitterPostFromMessage({...message,author:{id:'other'}},async()=>assert.fail()),null);
+    }
+});
+
+test('failed lookups and rejected Discord component payloads keep the regular preview', async () => {
+    const lookup = discordFixture();
+    const invalid = discordFixture();
+    const send = invalid.msg.channel.send;
+    invalid.msg.channel.send = async payload => {
+        if (payload.flags) throw Object.assign(new Error('Rejected'), {code:50035});
+        return send(payload);
+    };
+    await Promise.all([convertTwitterLinks(lookup.msg, async () => null),
+        convertTwitterLinks(invalid.msg, async () => discord({}))]);
+    assert.equal(lookup.events[0],fixed);
+    assert.equal(invalid.events[0],fixed);
 });
