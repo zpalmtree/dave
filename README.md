@@ -34,11 +34,14 @@ the bot after restoring the intent to enable full functionality again.
 ## Tweet previews
 
 Share an X or Twitter post link in an ordinary message. The bot posts the
-FxTwitter preview immediately. When FxTwitter identifies non-English text,
-the bot sends just the public post text to Gemini and edits the same message
-to include an English translation. English posts, media without captions and
-failed lookups keep the regular preview. The sender can remove the bot message
-with ❌ for one minute.
+FxTwitter preview immediately. If the post or its quoted post is in another
+language, the bot sends the non-English public text to Gemini. It then edits
+the same message so the translation replaces the original caption. Click the
+author to open the original post. Each card shows the available counts for
+replies, reposts, likes and views. Photos appear on the cards, and videos
+and GIFs use FxTwitter gallery links. English-only posts and failed lookups
+or translations keep the regular preview. The sender can remove the bot
+message with ❌ for one minute.
 
 The bot checks up to four distinct posts per message, skips captions longer
 than 4,000 characters and shortens translations to fit Discord's message limit.

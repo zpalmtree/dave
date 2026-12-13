@@ -1,10 +1,11 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
-import { escapeMarkdown } from 'discord.js';
+import { type APIEmbed, escapeMarkdown } from 'discord.js';
 import fetch from 'node-fetch';
 
 import { AI_MODELS } from './AIModels.js';
 import { config } from './Config.js';
 import { recordTokenSpend } from './TokenSpend.js';
+import { isTwitterImageUrl } from './TwitterVideo.js';
 
 interface TweetLink {
     id: string;
@@ -12,7 +13,6 @@ interface TweetLink {
 }
 
 const MAX_LOOKUPS = 4;
-const MESSAGE_LIMIT = 2000;
 
 export function tweetLinks(content: string): TweetLink[] {
     const links = new Map<string, TweetLink>();
@@ -58,49 +58,136 @@ async function translate(text: string): Promise<string> {
     return typeof result?.translation === 'string' ? result.translation : '';
 }
 
-const languages = new Intl.DisplayNames(['en'], { type: 'language', fallback: 'none' });
+interface Post {
+    type: string;
+    id: string;
+    text?: string;
+    lang?: string;
+    author?: { name?: string; screen_name?: string; avatar_url?: string };
+    replies?: number;
+    reposts?: number;
+    likes?: number;
+    views?: number;
+    created_timestamp?: number;
+    quote?: Post;
+    possibly_sensitive?: boolean;
+    media?: { all?: Media[]; photos?: Media[]; videos?: Media[] };
+}
+interface Media { type: string; url?: string }
 
-async function translationFor(id: string, request: typeof fetch, translator: typeof translate): Promise<string> {
+const languages = new Intl.DisplayNames(['en'], { type: 'language', fallback: 'none' });
+const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 2 });
+
+function truncate(text: string, limit: number): string {
+    return text.length <= limit ? text : text.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, '') + '…';
+}
+
+function plainText(text: string): string {
+    return escapeMarkdown(text.replace(/https?:\/\/\S+/gi, '').replace(/@/g, '@\u200b').trim(),
+        { maskedLink: true, heading: true });
+}
+
+async function caption(post: Post, translator: typeof translate) {
+    const lang = typeof post.lang === 'string' ? post.lang.toLowerCase().split('-')[0] : '';
+    const text = typeof post.text === 'string' ? post.text.replace(/https?:\/\/\S+/gi, '').trim() : '';
+    const language = /^[a-z]{2,3}$/.test(lang) && !['en', 'und', 'zxx', 'mul'].includes(lang)
+        ? languages.of(lang) : undefined;
+    if (!language || !/\p{L}/u.test(text)) return { text: plainText(text), language: undefined };
+    if (text.length > 4000) return null;
+    const english = plainText(await translator(text));
+    return english && english !== plainText(text) ? { text: english, language } : null;
+}
+
+function postCard(post: Post, text: string, language: string | undefined, quoted: boolean) {
+    const handle = post.author?.screen_name;
+    const user = handle && /^\w{1,30}$/.test(handle) ? handle : 'i';
+    const name = typeof post.author?.name === 'string' ? post.author.name.trim() : '';
+    const byline = user === 'i' ? name || 'X post' : `${name} (@${user})`.trim();
+    const avatar = post.author?.avatar_url;
+    const footer = [];
+    for (const [emoji, value] of [['💬', post.replies], ['🔁', post.reposts], ['❤️', post.likes], ['👁️', post.views]] as const) {
+        if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) footer.push(`${emoji} ${compact.format(value)}`);
+    }
+    if (language) footer.push(`Translated from ${language}`);
+    const card: APIEmbed = {
+        color: quoted ? 0x80858f : 0x6363ff,
+        author: {
+            name: truncate((quoted ? '↳ Quoted · ' : '') + byline, 256),
+            url: `https://x.com/${user}/status/${post.id}`,
+            icon_url: avatar && /^https:\/\/pbs\.twimg\.com\/profile_images\/[\w./-]+$/.test(avatar) ? avatar : undefined,
+        },
+        description: text || undefined,
+        footer: footer.length ? { text: footer.join('   ') } : undefined,
+        timestamp: post.created_timestamp && Number.isSafeInteger(post.created_timestamp)
+            ? new Date(post.created_timestamp * 1000).toISOString() : undefined,
+    };
+    const embeds = [card];
+    const galleries: string[] = [];
+    const media = post.media?.all ?? [...(post.media?.photos ?? []), ...(post.media?.videos ?? [])];
+    for (const [index, item] of media.slice(0, 4).entries()) {
+        if (item.type === 'photo' && !post.possibly_sensitive && item.url && isTwitterImageUrl(item.url)) {
+            const image = { url: item.url };
+            if (card.image) embeds.push({ image });
+            else card.image = image;
+        } else if (['video', 'gif', 'photo'].includes(item.type)) {
+            // Discord custom embeds cannot supply a video player. Gallery previews omit the caption.
+            const kind = item.type === 'photo' ? 'photo' : 'video';
+            const selector = media.length === 1 && !quoted ? '' : `/${kind}/${index + 1}`;
+            galleries.push(`https://g.fxtwitter.com/${user}/status/${post.id}${selector}`);
+        }
+    }
+    return { embeds, galleries };
+}
+
+async function previewFor(id: string, request: typeof fetch, translator: typeof translate) {
     const response = await request(`https://api.fxtwitter.com/2/status/${id}`, {
         redirect: 'error', size: 1024 * 1024, signal: AbortSignal.timeout(5_000),
     });
-    if (!response.ok) return '';
+    if (!response.ok) return null;
     const payload = await response.json();
-    const post = payload?.status;
-    if (payload?.code !== 200 || post?.type !== 'status' || post.id !== id) return '';
-    const lang = typeof post.lang === 'string' ? post.lang.toLowerCase().split('-')[0] : '';
-    if (!/^[a-z]{2,3}$/.test(lang) || ['en', 'und', 'zxx', 'mul'].includes(lang)) return '';
-    const language = languages.of(lang);
-    const text = typeof post.text === 'string' ? post.text.replace(/https?:\/\/\S+/gi, '').trim() : '';
-    if (!language || !/\p{L}/u.test(text) || text.length > 4000) return '';
-
-    const english = (await translator(text)).trim();
-    if (!english || english === text) return '';
-    // Keep model output from creating extra previews or notifying people.
-    const safe = escapeMarkdown(english.replace(/https?:\/\/\S+/gi, '').replace(/@/g, '@\u200b').trim(),
-        { maskedLink: true, heading: true });
-    return safe ? `**Translated from ${language}**\n> ${safe.replace(/\r?\n/g, '\n> ')}` : '';
+    const post: Post = payload?.status;
+    if (payload?.code !== 200 || post?.type !== 'status' || post.id !== id) return null;
+    const posts = [post];
+    if (post.quote?.type === 'status' && /^\d{1,20}$/.test(post.quote.id)) posts.push(post.quote);
+    const captions = await Promise.all(posts.map(item => caption(item, translator)));
+    // If either translation fails, keep the complete native preview.
+    if (captions.some(value => !value) || !captions.some(value => value?.language)) return null;
+    const cards = posts.map((item, i) => postCard(item, captions[i]!.text, captions[i]!.language, i > 0));
+    if (post.quote && posts.length === 1) {
+        cards[0].embeds[0].description = [cards[0].embeds[0].description, '*Quoted post unavailable*'].filter(Boolean).join('\n\n');
+    }
+    return {
+        embeds: cards.flatMap(card => card.embeds),
+        galleries: cards.flatMap(card => card.galleries),
+        hasMainGallery: cards[0].galleries.length > 0,
+    };
 }
 
-export async function translatedPreview(links: TweetLink[], request = fetch, translator = translate): Promise<string | null> {
-    // Bound external work per message. Keep every original link even if a lookup fails.
-    const lines = links.map(link => link.url);
-    const remaining = MESSAGE_LIMIT - lines.join('\n').length;
-    if (remaining < 80) return null;
-    const translations = await Promise.all(links.slice(0, MAX_LOOKUPS).map(link =>
-        translationFor(link.id, request, translator).catch(error => {
+export async function translatedPreview(links: TweetLink[], request = fetch, translator = translate) {
+    const previews = await Promise.all(links.slice(0, MAX_LOOKUPS).map(link =>
+        previewFor(link.id, request, translator).catch(error => {
             console.warn('[Twitter] Translation skipped', error?.name);
-            return '';
+            return null;
         })));
-    const count = translations.filter(Boolean).length;
-    if (!count) return null;
-    const budget = Math.floor(remaining / count) - 1;
-    if (budget < 80) return null;
-    translations.forEach((translation, index) => {
-        if (!translation) return;
-        const excerpt = translation.length <= budget ? translation
-            : translation.slice(0, budget - 1).replace(/[\uD800-\uDBFF]$/, '') + '…';
-        lines[index] += `\n${excerpt}`;
-    });
-    return lines.join('\n');
+    const lines = links.map(link => link.url);
+    const embeds: APIEmbed[] = [];
+    let slots = 10 - links.length;
+    for (const [index, preview] of previews.entries()) {
+        if (!preview) continue;
+        const extra = preview.embeds.length + preview.galleries.length - 1;
+        // Angle brackets disable the native unfurl for this URL only.
+        const sources = preview.hasMainGallery ? [] : [`<${links[index].url}>`];
+        const line = [...sources, ...preview.galleries].join('\n');
+        if (extra > slots || lines.join('\n').length + line.length - lines[index].length > 2000) continue;
+        lines[index] = line;
+        slots -= extra;
+        embeds.push(...preview.embeds);
+    }
+    if (!embeds.length) return null;
+    // Discord shares 6,000 characters across all custom embeds in a message.
+    const overhead = embeds.reduce((sum, e) => sum + (e.author?.name.length ?? 0) + (e.footer?.text.length ?? 0), 0);
+    const bodies = embeds.filter(e => e.description);
+    const budget = Math.min(4096, Math.floor((6000 - overhead) / bodies.length));
+    for (const embed of bodies) embed.description = truncate(embed.description!, budget);
+    return { content: lines.join('\n'), embeds };
 }
