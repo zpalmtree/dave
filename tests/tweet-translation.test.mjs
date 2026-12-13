@@ -139,7 +139,32 @@ test('rich cards retain author, time, counts and multiple photos without the ori
     assert.equal(card.timestamp, new Date(1700000000000).toISOString());
     assert.match(card.footer.text, /3\.4K.*9\.3K.*133\.8K.*4\.71M.*Translated from Chinese/);
     assert.deepEqual(embeds.map(e => e.image.url), [photo.url, second.url]);
+    assert.equal(card.url, url);
+    assert.deepEqual(embeds[1], {url, image: {url: second.url}});
     assert.doesNotMatch(JSON.stringify(embeds), /早安/);
+});
+
+test('groups two to four photos in order and keeps the quoted gallery separate', async () => {
+    const photos = Array.from({length: 4}, (_, index) => ({
+        type: 'photo', url: `https://pbs.twimg.com/media/photo${index}.jpg`,
+    }));
+    for (const count of [2, 3, 4]) {
+        const main = photos.slice(0, count);
+        const quoted = photos.slice().reverse();
+        const { content, embeds } = await preview({ author, media: { all: main },
+            quote: { ...quote, media: { all: quoted } } });
+        assert.equal(content, `<${fixed}>`);
+        const serialized = embeds.map(embed => EmbedBuilder.from(embed).toJSON());
+        for (const [group, expected, source] of [
+            [serialized.slice(0, count), main, url],
+            [serialized.slice(count), quoted, 'https://x.com/bird/status/123'],
+        ]) {
+            assert.deepEqual(group.map(e => e.image.url), expected.map(photo => photo.url));
+            assert.ok(group.every(e => e.url === source));
+            assert.ok(group[0].description && group[0].author && group[0].footer);
+            assert.ok(group.slice(1).every(e => !e.description && !e.author && !e.footer));
+        }
+    }
 });
 
 test('translates quotes independently with their attribution, original links, counts and photos', async () => {

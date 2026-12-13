@@ -101,6 +101,7 @@ async function caption(post: Post, translator: typeof translate) {
 function postCard(post: Post, text: string, language: string | undefined, quoted: boolean) {
     const handle = post.author?.screen_name;
     const user = handle && /^\w{1,30}$/.test(handle) ? handle : 'i';
+    const postUrl = `https://x.com/${user}/status/${post.id}`;
     const name = typeof post.author?.name === 'string' ? post.author.name.trim() : '';
     const byline = user === 'i' ? name || 'X post' : `${name} (@${user})`.trim();
     const avatar = post.author?.avatar_url;
@@ -113,7 +114,7 @@ function postCard(post: Post, text: string, language: string | undefined, quoted
         color: quoted ? 0x80858f : 0x6363ff,
         author: {
             name: truncate((quoted ? '↳ Quoted · ' : '') + byline, 256),
-            url: `https://x.com/${user}/status/${post.id}`,
+            url: postUrl,
             icon_url: avatar && /^https:\/\/pbs\.twimg\.com\/profile_images\/[\w./-]+$/.test(avatar) ? avatar : undefined,
         },
         description: text || undefined,
@@ -127,8 +128,13 @@ function postCard(post: Post, text: string, language: string | undefined, quoted
     for (const [index, item] of media.slice(0, 4).entries()) {
         if (item.type === 'photo' && !post.possibly_sensitive && item.url && isTwitterImageUrl(item.url)) {
             const image = { url: item.url };
-            if (card.image) embeds.push({ image });
-            else card.image = image;
+            if (card.image) {
+                // Discord groups consecutive images by top-level URL. Only the first carries the caption.
+                card.url = postUrl;
+                embeds.push({ url: postUrl, image });
+            } else {
+                card.image = image;
+            }
         } else if (['video', 'gif', 'photo'].includes(item.type)) {
             // Discord custom embeds cannot supply a video player. Gallery previews omit the caption.
             const kind = item.type === 'photo' ? 'photo' : 'video';
