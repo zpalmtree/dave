@@ -1,13 +1,16 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
-import { type APIEmbed, escapeMarkdown } from 'discord.js';
+import {
+    type APIEmbed, ContainerBuilder, escapeMarkdown, MediaGalleryBuilder, MediaGalleryItemBuilder,
+    MessageFlags, SeparatorBuilder, TextDisplayBuilder,
+} from 'discord.js';
 import fetch from 'node-fetch';
 
 import { AI_MODELS } from './AIModels.js';
 import { config } from './Config.js';
 import { recordTokenSpend } from './TokenSpend.js';
-import { isTwitterImageUrl } from './TwitterVideo.js';
+import { isTwitterImageUrl, isTwitterVideoUrl } from './TwitterVideo.js';
 
-interface TweetLink {
+export interface TweetLink {
     id: string;
     url: string;
 }
@@ -73,7 +76,12 @@ interface Post {
     possibly_sensitive?: boolean;
     media?: { all?: Media[]; photos?: Media[]; videos?: Media[] };
 }
-interface Media { type: string; url?: string }
+interface Media {
+    type: string;
+    url?: string;
+    alt_text?: string;
+    formats?: { url?: string; bitrate?: number }[];
+}
 
 const languages = new Intl.DisplayNames(['en'], { type: 'language', fallback: 'none' });
 const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 2 });
@@ -98,7 +106,7 @@ async function caption(post: Post, translator: typeof translate) {
     return english && english !== plainText(text) ? { text: english, language } : null;
 }
 
-function postCard(post: Post, text: string, language: string | undefined, quoted: boolean) {
+function postDetails(post: Post) {
     const handle = post.author?.screen_name;
     const user = handle && /^\w{1,30}$/.test(handle) ? handle : 'i';
     const postUrl = `https://x.com/${user}/status/${post.id}`;
@@ -109,6 +117,13 @@ function postCard(post: Post, text: string, language: string | undefined, quoted
     for (const [emoji, value] of [['💬', post.replies], ['🔁', post.reposts], ['❤️', post.likes], ['👁️', post.views]] as const) {
         if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) footer.push(`${emoji} ${compact.format(value)}`);
     }
+    const media = post.media?.all ?? [...(post.media?.photos ?? []), ...(post.media?.videos ?? [])];
+    return { user, postUrl, byline, avatar, footer, media: media.slice(0, 4) };
+}
+
+// Uproar supports legacy embeds, but does not accept Discord components.
+function postCard({ post, text, language, quoted }: PostPart) {
+    const { user, postUrl, byline, avatar, footer, media } = postDetails(post);
     if (language) footer.push(`Translated from ${language}`);
     const card: APIEmbed = {
         color: quoted ? 0x80858f : 0x6363ff,
@@ -124,19 +139,16 @@ function postCard(post: Post, text: string, language: string | undefined, quoted
     };
     const embeds = [card];
     const galleries: string[] = [];
-    const media = post.media?.all ?? [...(post.media?.photos ?? []), ...(post.media?.videos ?? [])];
-    for (const [index, item] of media.slice(0, 4).entries()) {
+    for (const [index, item] of media.entries()) {
         if (item.type === 'photo' && !post.possibly_sensitive && item.url && isTwitterImageUrl(item.url)) {
             const image = { url: item.url };
             if (card.image) {
-                // Discord groups consecutive images by top-level URL. Only the first carries the caption.
                 card.url = postUrl;
                 embeds.push({ url: postUrl, image });
             } else {
                 card.image = image;
             }
         } else if (['video', 'gif', 'photo'].includes(item.type)) {
-            // Discord custom embeds cannot supply a video player. Gallery previews omit the caption.
             const kind = item.type === 'photo' ? 'photo' : 'video';
             const selector = media.length === 1 && !quoted ? '' : `/${kind}/${index + 1}`;
             galleries.push(`https://g.fxtwitter.com/${user}/status/${post.id}${selector}`);
@@ -145,7 +157,14 @@ function postCard(post: Post, text: string, language: string | undefined, quoted
     return { embeds, galleries };
 }
 
-async function previewFor(id: string, request: typeof fetch, translator: typeof translate) {
+interface PostPart {
+    post: Post;
+    text: string;
+    language?: string;
+    quoted: boolean;
+}
+
+async function previewFor(id: string, request: typeof fetch, translator: typeof translate): Promise<PostPart[] | null> {
     const response = await request(`https://api.fxtwitter.com/2/status/${id}`, {
         redirect: 'error', size: 1024 * 1024, signal: AbortSignal.timeout(5_000),
     });
@@ -156,11 +175,20 @@ async function previewFor(id: string, request: typeof fetch, translator: typeof 
     const posts = [post];
     if (post.quote?.type === 'status' && /^\d{1,20}$/.test(post.quote.id)) posts.push(post.quote);
     const captions = await Promise.all(posts.map(item => caption(item, translator)));
-    // If either translation fails, keep the complete native preview.
-    if (captions.some(value => !value) || !captions.some(value => value?.language)) return null;
-    const cards = posts.map((item, i) => postCard(item, captions[i]!.text, captions[i]!.language, i > 0));
-    if (post.quote && posts.length === 1) {
-        cards[0].embeds[0].description = [cards[0].embeds[0].description, '*Quoted post unavailable*'].filter(Boolean).join('\n\n');
+    if (captions.some(value => !value)) return null;
+    return posts.map((item, i) => ({
+        post: item,
+        text: captions[i]!.text,
+        language: captions[i]!.language,
+        quoted: i > 0,
+    }));
+}
+
+function legacyCards(parts: PostPart[] | null) {
+    if (!parts?.some(part => part.language)) return null;
+    const cards = parts.map(postCard);
+    if (parts[0].post.quote && parts.length === 1) {
+        cards[0].embeds[0].description = [parts[0].text, '*Quoted post unavailable*'].filter(Boolean).join('\n\n');
     }
     return {
         embeds: cards.flatMap(card => card.embeds),
@@ -169,12 +197,16 @@ async function previewFor(id: string, request: typeof fetch, translator: typeof 
     };
 }
 
-export async function translatedPreview(links: TweetLink[], request = fetch, translator = translate) {
-    const previews = await Promise.all(links.slice(0, MAX_LOOKUPS).map(link =>
+async function loadPosts(links: TweetLink[], request: typeof fetch, translator: typeof translate) {
+    return Promise.all(links.slice(0, MAX_LOOKUPS).map(link =>
         previewFor(link.id, request, translator).catch(error => {
             console.warn('[Twitter] Translation skipped', error?.name);
             return null;
         })));
+}
+
+export async function uproarTweetPreview(links: TweetLink[], request = fetch, translator = translate) {
+    const previews = (await loadPosts(links, request, translator)).map(legacyCards);
     const lines = links.map(link => link.url);
     const embeds: APIEmbed[] = [];
     let slots = 10 - links.length;
@@ -190,10 +222,89 @@ export async function translatedPreview(links: TweetLink[], request = fetch, tra
         embeds.push(...preview.embeds);
     }
     if (!embeds.length) return null;
-    // Discord shares 6,000 characters across all custom embeds in a message.
+    // Keep legacy embeds within the original shared text budget.
     const overhead = embeds.reduce((sum, e) => sum + (e.author?.name.length ?? 0) + (e.footer?.text.length ?? 0), 0);
     const bodies = embeds.filter(e => e.description);
     const budget = Math.min(4096, Math.floor((6000 - overhead) / bodies.length));
     for (const embed of bodies) embed.description = truncate(embed.description!, budget);
     return { content: lines.join('\n'), embeds };
+}
+
+function galleryItem(item: Media, spoiler: boolean) {
+    let url = item.url;
+    if (item.type === 'photo') {
+        if (!url || !isTwitterImageUrl(url)) throw new Error('Invalid photo URL');
+    } else if (item.type === 'video' || item.type === 'gif') {
+        // Use a direct MP4, never an HTML gallery page or an HLS playlist.
+        if (!url || !isTwitterVideoUrl(url)) {
+            url = item.formats?.filter(f => f.url && isTwitterVideoUrl(f.url))
+                .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0]?.url;
+        }
+        if (!url) throw new Error('Missing MP4');
+    } else throw new Error('Unsupported post media');
+    const entry = new MediaGalleryItemBuilder().setURL(url).setSpoiler(spoiler);
+    if (typeof item.alt_text === 'string' && item.alt_text.trim()) entry.setDescription(truncate(item.alt_text, 1000));
+    return entry;
+}
+
+function discordPart({ post, text, language, quoted }: PostPart) {
+    const { postUrl, byline, footer, media } = postDetails(post);
+    const items = media.map(item => galleryItem(item, !!post.possibly_sensitive));
+    const label = truncate(plainText(byline.replace(/[\[\]\\]/g, '').replace(/\s+/g, ' ')), 100) || 'X post';
+    const heading = `${quoted ? '↳ ' : ''}**[${label}](${postUrl})**`;
+    const stats = footer.length ? ['-# ' + footer.join('   ')] : [];
+    if (language) stats.push(`-# Translated from ${language}`);
+    const gallery = items.length ? new MediaGalleryBuilder().addItems(items) : null;
+    return { heading, text, gallery, footer: stats.join('\n') };
+}
+
+export async function discordTweetPreview(links: TweetLink[], request = fetch, translator = translate) {
+    const results = await loadPosts(links, request, translator);
+    const cards = links.map((_, index) => {
+        const posts = results[index];
+        if (!posts) return null;
+        try {
+            const parts = posts.map(discordPart);
+            if (posts[0].post.quote && parts.length === 1) {
+                parts[0].footer += '\n-# Quoted post unavailable';
+            }
+            return parts;
+        } catch {
+            return null;
+        }
+    });
+    if (!cards.some(Boolean)) return null;
+
+    // A message has one shared text budget. Reserve headings, counts and any failed links first.
+    const fallback = links.map(link => `[View post on X](${link.url.replace('fxtwitter.com', 'x.com')})`);
+    let remaining = 4000;
+    let bodies = 0;
+    for (const [index, parts] of cards.entries()) {
+        if (!parts) remaining -= fallback[index].length + 1;
+        else for (const part of parts) {
+            remaining -= part.heading.length + part.footer.length + 1;
+            if (part.text) bodies++;
+        }
+    }
+    const budget = Math.floor(remaining / Math.max(bodies, 1));
+    if (budget < 40) return null;
+    const components = [];
+    const missing = [];
+    for (const [index, parts] of cards.entries()) {
+        if (!parts) {
+            missing.push(fallback[index]);
+            continue;
+        }
+        const card = new ContainerBuilder().setAccentColor(0x858bff);
+        for (const [i, part] of parts.entries()) {
+            if (i) card.addSeparatorComponents(new SeparatorBuilder().setDivider(true));
+            const body = part.text ? '\n' + truncate(part.text, budget) : '';
+            card.addTextDisplayComponents(new TextDisplayBuilder().setContent(part.heading + body));
+            if (part.gallery) card.addMediaGalleryComponents(part.gallery);
+            if (part.footer) card.addTextDisplayComponents(new TextDisplayBuilder().setContent(part.footer));
+        }
+        components.push(card.toJSON());
+    }
+    if (missing.length) components.push(new TextDisplayBuilder().setContent(missing.join('\n')).toJSON());
+    return { flags: MessageFlags.IsComponentsV2 as const, components, allowedMentions: { parse: [] as never[] } };
 }

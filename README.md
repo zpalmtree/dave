@@ -33,19 +33,20 @@ the bot after restoring the intent to enable full functionality again.
 
 ## Tweet previews
 
-Share an X or Twitter post link in an ordinary message. The bot posts the
-FxTwitter preview immediately. If the post or its quoted post is in another
-language, the bot sends the non-English public text to Gemini. It then edits
-the same message so the translation replaces the original caption. Click the
-author to open the original post. Each card shows the available counts for
-replies, reposts, likes and views. Up to four photos share one gallery per
-post, with a separate gallery for quoted photos. Videos and GIFs use
-FxTwitter gallery links. English-only posts and failed lookups
-or translations keep the regular preview. The sender can remove the bot
-message with ❌ for one minute.
+Share an X or Twitter post link in an ordinary Discord message. The bot uses
+FxTwitter for post data and sends one card per post. The original appears
+first, followed by the quoted post below a divider. Each author’s name links
+to the source. Photos, videos and GIFs appear under their own caption, followed
+by the available reply, repost, like and view counts.
 
-The bot checks up to four distinct posts per message, skips captions longer
-than 4,000 characters and shortens translations to fit Discord's message limit.
+The bot sends only non-English public post text to Gemini. The English
+translation replaces that caption and includes a language label. The bot
+checks up to four distinct links, skips translation for captions longer than
+4,000 characters, and shortens long captions to fit Discord. If no card can
+be built, the regular FxTwitter preview remains available. In a mixed batch
+unavailable or extra posts have links to X. The sender can remove the preview
+with ❌ for one minute. Uproar keeps its legacy embeds.
+
 To preview sample messages locally, run `yarn build && node scripts/serve-tweet-translation-showcase.mjs`
 and open <http://localhost:4197/>.
 

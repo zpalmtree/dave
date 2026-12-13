@@ -1,4 +1,5 @@
 import fetch from 'node-fetch';
+import { ComponentType, type Message } from 'discord.js';
 import type { SubmittedVideoSourceClip } from './VideoSourceClip.js';
 import type { SubmittedVideoAttachmentSourceImage } from './VideoGeneration.js';
 
@@ -40,7 +41,32 @@ export function isTwitterVideoUrl(value: string): boolean {
     } catch { return false; }
 }
 
-type MessageWithLinks = { content?: string; embeds?: ReadonlyArray<{ url?: string | null }> };
+type MessageWithLinks = {
+    content?: string;
+    embeds?: ReadonlyArray<{ url?: string | null }>;
+    components?: Message['components'];
+    author?: { id: string };
+    client?: { user?: { id: string } | null };
+};
+
+// Components V2 messages have no content or legacy embeds. Read only our own
+// bylines, preferring the quoted post when it owns the only gallery.
+function previewLinks(message: MessageWithLinks): TwitterPostLink[] {
+    if (!message.author?.id || message.author.id !== message.client?.user?.id) return [];
+    const links: TwitterPostLink[] = [];
+    for (const card of message.components ?? []) {
+        if (card.type !== ComponentType.Container) continue;
+        let heading = card.components[0];
+        const gallery = card.components.findIndex(c => c.type === ComponentType.MediaGallery);
+        const divider = card.components.findIndex(c => c.type === ComponentType.Separator);
+        if (divider >= 0 && gallery > divider) heading = card.components[divider + 1];
+        if (heading?.type !== ComponentType.TextDisplay) continue;
+        const match = /^(?:↳ )?\*\*\[[^\]\n]+\]\((https:\/\/x\.com\/\w+\/status\/\d+)\)\*\*/.exec(heading.content);
+        const link = match && twitterPostLink(match[1]);
+        if (link) links.push(link);
+    }
+    return links;
+}
 
 /** Resolve public post links without relying on Discord's embed preview. */
 export async function twitterPostFromMessage(
@@ -55,6 +81,7 @@ export async function twitterPostFromMessage(
         candidates = (message.embeds || []).map(embed => twitterPostLink(embed.url || ''))
             .filter((link): link is TwitterPostLink => Boolean(link));
     }
+    if (!candidates.length) candidates = previewLinks(message);
     for (const link of candidates) links.set(`${link.id}:${link.mediaIndex || ''}`, link);
     if (!links.size) return null;
     if (links.size > 1) throw new Error('Use exactly one Twitter/X post link for the source.');
