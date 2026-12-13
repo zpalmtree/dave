@@ -85,7 +85,7 @@ async function example(title, description, ids, mode) {
 const [sample, ...cases] = await Promise.all([
     example('Quoted photo', 'Sample post with a photo from Unsplash.', [122]),
     example('Already in English', 'The card shows the author and caption.', [102]),
-    example('English translation', 'A small note identifies the source language.', [101]),
+    example('English translation', 'The English caption replaces the original text.', [101]),
     example('Quoted post', 'A divider separates the two captions.', [121]),
     example('Long name', 'The author’s full name and handle can wrap on narrow screens.', [119]),
     example('Quoted video', 'The video follows the translated quote.', [113]),
@@ -174,7 +174,7 @@ section+section,.link{margin-top:8px}code,strong{color:#bfcfff}.link{display:blo
 figure{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;margin:10px 0 0;overflow:hidden;border-radius:6px}
 figure[data-count="1"]{grid-template-columns:1fr}figure img{background:#40434b;object-fit:none;width:100%;height:100%;min-height:84px;max-height:128px}
 figure[data-count="3"] img:first-child{grid-row:span 2;max-height:none}video{background:#111;aspect-ratio:16/9;width:100%;align-self:center}
-.spoiler{filter:blur(12px)}footer{font-size:12px;color:#c6c9d2;white-space:pre-wrap;margin-top:7px}footer+footer{margin-top:2px}
+.spoiler{filter:blur(12px)}footer{font-size:12px;color:#c6c9d2;white-space:pre-wrap;margin-top:7px}
 nav{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 a{color:#285951;text-underline-offset:4px;font-size:14px}
 .single{max-width:459px;padding:24px min(5%,24px)}.single main{display:block;margin-top:18px}
