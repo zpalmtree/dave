@@ -31,6 +31,20 @@ that intent so mention-based privacy controls remain available. Ordinary prefix
 commands and automatic features are limited until access is restored. Restart
 the bot after restoring the intent to enable full functionality again.
 
+## Tweet previews
+
+Share an X or Twitter post link in an ordinary message. The bot posts the
+FxTwitter preview immediately. When FxTwitter identifies non-English text,
+the bot sends just the public post text to Gemini and edits the same message
+to include an English translation. English posts, media without captions and
+failed lookups keep the regular preview. The sender can remove the bot message
+with ❌ for one minute.
+
+The bot checks up to four distinct posts per message, skips captions longer
+than 4,000 characters and shortens translations to fit Discord's message limit.
+To preview sample messages locally, run `yarn build && node scripts/serve-tweet-translation-showcase.mjs`
+and open <http://localhost:4197/>.
+
 ## Prerequisites
 
 * yarn
