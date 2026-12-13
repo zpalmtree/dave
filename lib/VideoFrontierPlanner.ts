@@ -2019,6 +2019,8 @@ function sourceImagePlanningGuidance(sourceImages: VideoPlanSourceImage[]): stri
         : 'No user-supplied starting image is present.';
 }
 
+export class VideoPlannerTimeoutError extends Error {}
+
 export class FrontierPlannerRejectedError extends Error {
     readonly reasonCode: string;
     /**
@@ -2931,8 +2933,14 @@ export async function createFrontierVideoPlan(
     const durationContract = options.requestedDurationSeconds !== undefined
         ? `Finished-duration contract: exactly ${options.requestedDurationSeconds} seconds. The sum of output_seconds must equal ${options.requestedDurationSeconds} seconds exactly; use target_seconds only for generation headroom that will be trimmed from the final output.`
         : `Keep both total generated footage and finished duration no longer than ${AUTO_TOTAL_LIMIT_SECONDS} seconds.`;
+    // Long streamed Fable turns can exceed five minutes. Only recovery has a
+    // longer worker deadline; keep the legacy five-minute worker request safe.
+    const budgetMs = options.plannerDeadlineMs === undefined ? 4 * 60_000 : options.plannerDeadlineMs - Date.now();
+    const remainingMs = plannerModel === 'claude-fable-5-2' ? budgetMs : Math.min(4 * 60_000, budgetMs);
+    if (remainingMs <= 0) throw new VideoPlannerTimeoutError(`No planning time left for ${plannerModel}.`);
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 4 * 60 * 1000);
+    const timedOut = new VideoPlannerTimeoutError(`${plannerModel} screenplay planning timed out after ${Math.ceil(remainingMs / 1000)} seconds.`);
+    const timeout = setTimeout(() => controller.abort(timedOut), remainingMs);
     let singlePassFallbackSeconds = 0;
     let singlePassAnalysis: Record<string, any> | null = null;
     let singlePassCandidate: Record<string, any> | null = null;
@@ -3141,7 +3149,7 @@ export async function createFrontierVideoPlan(
                 if (error instanceof FrontierPlannerRejectedError
                     || error instanceof VideoUsagePersistenceError
                     || error instanceof VideoPlannerRequestLimitError) throw error;
-                if (hybrid && !candidateReceived) throw error;
+                if (controller.signal.aborted || (hybrid && !candidateReceived)) throw error;
                 singlePassFallbackSeconds = Math.max(0.001, (Date.now() - singlePassStarted) / 1000);
                 const detail = error instanceof Error ? error.message : String(error);
                 if (singlePassAnalysis && singlePassCandidate && /^Video planner omitted explicit numbers:/.test(detail)) {
@@ -3396,6 +3404,10 @@ export async function createFrontierVideoPlan(
             }
         }
         throw new Error(repairFailure || 'Video planner could not produce a valid screenplay.');
+    } catch (error) {
+        // Some stream readers discard the signal reason and throw a generic AbortError.
+        if (controller.signal.aborted && error instanceof Error && error.name === 'AbortError') throw timedOut;
+        throw error;
     } finally {
         clearTimeout(timeout);
     }

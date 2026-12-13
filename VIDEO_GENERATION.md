@@ -109,8 +109,12 @@ loss, sends a heartbeat every 15 seconds, and retries transient render failures
 at most twice. MiniMax H3 requires `comfy-aimdo` 0.4.14 or newer for the expanded
 Windows NVML headroom that prevents WDDM system-memory fallback deadlocks. The
 local startup path pins and verifies that runtime before starting ComfyUI. The
-server asks `gpt-6-sol` at low reasoning effort for one strict combined
-prompt analysis and structured screenplay. The analysis separates dialogue,
+server asks `claude-fable-5-2` at high reasoning effort for a combined
+prompt analysis and structured screenplay. During recovery, Fable shares a
+seven-minute deadline across attempts. A timeout goes straight to the fallback
+planner. Cloud planning including Muse has 495 seconds in total, leaving room
+for classification review and response transfer within the worker's ten-minute
+request. The analysis separates dialogue,
 requested visible wording, and conditional motion design. Exact on-screen text
 is normalized and validated in render-facing shot directions; motion graphics,
 loops, transformations, and brand films can declare one recurring visual spine,
@@ -269,11 +273,11 @@ judge rated renderability about one point lower, and total planned runtime rose
 12%. This is a plan-level result from one sample per arm, not a render review.
 
 - `VIDEO_EXPERIMENT_ID` and `VIDEO_PIPELINE_VARIANT` label a cohort.
-- `VIDEO_PLANNER_MODEL` overrides the Opus production default. Use
+- `VIDEO_PLANNER_MODEL` overrides the Fable production default. Use
   `gpt-6-sol` for the Sol baseline or `gemini-3.8-flash` for the Flash adapter.
   `muse-wonder-1.0` selects Meta's Model API through the same Responses request
-  path (key in `metaApiKey` or `MODEL_API_KEY`). It is now the default fallback
-  before local Qwen; the primary planner remains Opus unless overridden. On
+  path (key in `metaApiKey` or `MODEL_API_KEY`). It is the default fallback
+  before local Qwen. On
   six `$oalgo` prompts on October 12 it staged the request literally with little
   added writing, at both medium and high effort, so it is not the default primary.
   Muse planning is limited to two API requests across recovery retries. A failed

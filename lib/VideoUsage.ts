@@ -77,6 +77,8 @@ export interface VideoProviderHooks {
 }
 
 export interface VideoFrontierCallOptions extends VideoProviderHooks {
+    /** Absolute deadline shared by recovery screenplay attempts, in Unix milliseconds. */
+    plannerDeadlineMs?: number;
     maxRequestAttempts?: 1 | 2;
     serviceTier?: VideoServiceTier;
     plannerModel?: string;

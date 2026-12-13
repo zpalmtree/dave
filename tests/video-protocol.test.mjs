@@ -1569,6 +1569,70 @@ test('Anthropic refusal and provider failures never trigger two-pass hybrid fall
     }
 });
 
+test('recovery accepts a streamed Fable screenplay after the old four-minute cutoff', async t => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_000 });
+    t.mock.method(globalThis, 'fetch', async (_url, { signal }) => {
+        const text = JSON.stringify({ prompt_analysis_json: JSON.stringify(frontierAnalysis()), plan: frontierPlan() });
+        return { ok: true, headers: new Headers({ 'content-type': 'text/event-stream' }),
+            body: (async function* () {
+                const record = value => Buffer.from(`data: ${JSON.stringify(value)}\n\n`);
+                yield record({ type: 'message_start', message: { usage: { input_tokens: 100 } } });
+                t.mock.timers.tick(330_000);
+                signal.throwIfAborted();
+                yield record({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } });
+                yield record({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 50 } });
+            })() };
+    });
+    const result = await prepareRecoveryPlan({
+        prompt: 'A dog runs through a park.', model: 'minimaxfast', requester: 'test', sources: [],
+        options: { plannerModel: 'claude-fable-5-2', plannerStrategy: 'hybrid-single-pass' },
+    });
+    assert.equal(result.plan._planner_model, 'claude-fable-5-2');
+    assert.equal(globalThis.fetch.mock.callCount(), 1);
+});
+
+test('an aborted Fable stream at the deadline goes straight to fallback', async t => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_000 });
+    t.mock.method(globalThis, 'fetch', async (_url, { signal }) => {
+        t.mock.timers.tick(420_000);
+        assert.ok(signal.aborted);
+        throw new DOMException('This operation was aborted', 'AbortError');
+    });
+    await assert.rejects(prepareRecoveryPlan({
+        prompt: 'A dog runs through a park.', model: 'minimaxfast', requester: 'test', sources: [],
+        options: { plannerModel: 'claude-fable-5-2', plannerStrategy: 'hybrid-single-pass' },
+    }), error => error.reasonCode === 'planner_timeout' && /420 seconds/.test(error.message));
+    assert.equal(globalThis.fetch.mock.callCount(), 1);
+});
+
+test('Fable retries share seven minutes and a timeout hands the remaining budget to Muse', async t => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_000 });
+    const models = [];
+    t.mock.method(globalThis, 'fetch', async (_url, { signal, body }) => {
+        models.push(JSON.parse(body).model);
+        if (models.length === 1) {
+            t.mock.timers.tick(60_000);
+            return { ok: false, status: 400, json: async () => ({ error: { message: 'Invalid response' } }) };
+        }
+        t.mock.timers.tick(360_000);
+        signal.throwIfAborted();
+        throw new Error('The second attempt outlived its deadline.');
+    });
+    const result = await prepareRecoveryPlanWithMuseFallback({
+        prompt: 'A dog runs through a park.', model: 'minimaxfast', requester: 'test', sources: [],
+        options: { plannerModel: 'claude-fable-5-2', plannerStrategy: 'hybrid-single-pass' },
+        planner: async (prompt, model, requester, sources, options) => {
+            if (options.plannerModel !== 'muse-wonder-1.0') {
+                return createFrontierVideoPlan(prompt, model, requester, sources, options);
+            }
+            assert.equal(options.plannerDeadlineMs - Date.now(), 75_000);
+            return { ...frontierPlan(), prompt_analysis: frontierAnalysis() };
+        },
+    });
+    assert.deepEqual(models, ['claude-fable-5-2', 'claude-fable-5-2']);
+    assert.equal(result.plan._planner_model, 'muse-wonder-1.0');
+});
+
 test('Anthropic refusal recovers through the real Muse adapter with an approved plan', async t => {
     const originalKey = config.metaApiKey;
     const originalFallback = process.env.VIDEO_MUSE_FALLBACK;
