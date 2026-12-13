@@ -57,11 +57,9 @@ Share an X or Twitter post link in an ordinary Discord message. The bot uses
 FxTwitter for post data and sends one card per post. The original appears
 first, followed by the quoted post below a divider. Each author’s name links
 to the source. The name and caption use the full width without an avatar.
-Photos, videos and GIFs appear under their own caption, followed by bold
-reply, repost, like and view counts. When the date is available, each
-post’s footer shows how long ago it was published. The source language
-appears on the same line for translations, as in “8 hours ago · Translated
-from French.”
+Photos, videos and GIFs appear under their own caption. Discord cards omit
+engagement counts and timestamps. Translated posts include a small note
+identifying the original language.
 
 The bot sends only non-English public post text to Gemini. The English
 translation replaces that caption. The bot checks up to four distinct links,
@@ -73,7 +71,6 @@ Uproar keeps its legacy embeds.
 
 Run `yarn build && node scripts/serve-tweet-translation-showcase.mjs` to
 [preview sample messages](http://localhost:4197/) or [view a quoted photo](http://localhost:4197/avatars).
-The preview uses a fixed clock. Discord updates relative times automatically.
 
 ## Prerequisites
 

@@ -4,7 +4,6 @@ import { createHash } from 'node:crypto';
 import { readFileSync, existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { ComponentType } from 'discord.js';
-import moment from 'moment';
 import { Response } from 'node-fetch';
 import { convertTwitterLinks } from '../dist/ConvertTwitterLinks.js';
 import { discordTweetPreview } from '../dist/TweetTranslation.js';
@@ -13,9 +12,8 @@ const photos = ['rainy-1', 'day', 'thunder', 'night'].map(name => ({
     type: 'photo', url: `https://pbs.twimg.com/media/${name}.png`,
 }));
 const author = { screen_name:'park', name:'Park news', avatar_url:'https://pbs.twimg.com/profile_images/101/day.png' };
-// Freeze the demo clock so sample posts always show the same relative times.
-const now = moment.parseZone('2026-04-18T17:35:00-04:00');
-const posted = now.unix() - 8 * 3600;
+// Keep timestamps and engagement in the API fixtures to exercise their omission.
+const posted = 1700000000;
 const quote = { type:'status', id:'120', text:'雨が降りそうです。', lang:'ja', likes:350,
     created_timestamp:posted - 7200, author:{screen_name:'weather',name:'Park forecast',
         avatar_url:'https://pbs.twimg.com/profile_images/120/cloudy-day-3.png'}, media:{all:photos.slice(0, 2)} };
@@ -29,8 +27,8 @@ const morning = {type:'status', id:'125', text:'Première lumière sur la vallé
     created_timestamp:posted - 7200, author:notes, replies:87, reposts:1560, likes:6540, views:490000, media:{all:[sunrise]}};
 const posts = {
     101: ['zh', '雨终于停了。一起去公园走走吧！', "The rain finally stopped. Let's go for a walk in the park together!"],
-    102: ['en', 'The trail opens today.', '', {created_timestamp:now.unix() - 12 * 60}],
-    103: ['ja', '桜が咲きました 🌸', 'The cherry blossoms are in bloom 🌸', {created_timestamp:now.unix() - 3 * 86400}],
+    102: ['en', 'The trail opens today.'],
+    103: ['ja', '桜が咲きました 🌸', 'The cherry blossoms are in bloom 🌸'],
     104: ['und', '📷', '', {media:{all:[photos[0]]}}],
     105: ['es', '¡Hola a todos!', 'Hello @everyone! https://example.org'],
     107: ['en', 'Bring a jacket today.', '', { quote }],
@@ -39,14 +37,10 @@ const posts = {
     114: ['en', 'The first blooms on the north trail.', '', {media:{all:[flower]}, quote:{...quote,media:{}}}],
     115: ['en', 'Today’s trail report', '', {media:{all:[photos[1],flower]}}],
     116: ['en', 'Trail camera', '', {possibly_sensitive:true,media:{all:[photos[3]]}}],
-    117: ['en', 'The north gate closes at sunset.', '', {author:{screen_name:'park',name:'Park news'}, created_timestamp:null}],
-    118: ['en', 'Thanks for joining us!', '', {replies:null, reposts:null, likes:null, views:null}],
     119: ['en', 'The overlook is open again.', '', {author:{...author, name:'North Ridge Park and Nature Reserve'},
         replies:430900, reposts:1175000, likes:28400000, views:121000000}],
-    121: ['en', 'Bring a jacket today.', '', {quote:{...quote,media:{}}}],
+    121: ['en', 'Bring a jacket today.', '', {quote:{...quote, lang:'en', text:'Rain is coming this afternoon.', media:{}}}],
     122: ['en', 'This is why we got up at five.', '', {author:ridge, quote:morning}],
-    123: ['fr', 'La vue ce matin.', 'The view this morning.', {created_timestamp:null}],
-    124: ['en', 'Meet us at the south gate.', '', {created_timestamp:null, replies:null, reposts:null, likes:null, views:null}],
     109: ['fr', 'Quel temps !', 'What weather!', {quote: {type:'tombstone'}}],
     110: ['fr', 'Voici les icônes du jour.', 'Here are today’s icons.', {media:{all:photos}}],
     111: ['es', 'El tiempo por la tarde.', 'The afternoon forecast.', {media:{all:photos.slice(2)}, quote}],
@@ -89,27 +83,23 @@ async function example(title, description, ids, mode) {
 }
 
 const [sample, ...cases] = await Promise.all([
-    example('Quoted photo', 'Sample post with a fixed demo clock. Photo from Unsplash.', [122]),
-    example('English translation', 'The post time and language share one line below the counts.', [101]),
-    example('Quoted post', 'The original and quote each have their own footer.', [121]),
-    example('No timestamp', 'The author link stays visible when the date is missing.', [117]),
-    example('Long name and large counts', 'Each emoji stays with its count on narrow screens.', [119]),
+    example('Quoted photo', 'Sample post with a photo from Unsplash.', [122]),
+    example('Already in English', 'The card shows the author and caption.', [102]),
+    example('English translation', 'A small note identifies the source language.', [101]),
+    example('Quoted post', 'A divider separates the two captions.', [121]),
+    example('Long name', 'The author’s full name and handle can wrap on narrow screens.', [119]),
     example('Quoted video', 'The video follows the translated quote.', [113]),
     example('Original video', 'The quoted post contains only text.', [114]),
-    example('Both videos', 'Each author has a separate player and counts.', [108]),
+    example('Both videos', 'Each video follows its own caption.', [108]),
     example('Post and quote', 'Each author keeps a separate pair of photos.', [111]),
     example('Mixed media', 'A photo and video share one gallery.', [115]),
     example('Quoted photos', 'The forecast includes two images.', [107]),
-    example('Four photos', 'The caption and engagement counts appear once.', [110]),
+    example('Four photos', 'One caption covers the whole gallery.', [110]),
     example('Three photos', 'The original photo order is preserved.', [112]),
     example('Sensitive media', 'Discord marks this image as a spoiler.', [116]),
     example('Media only', 'A photo without a translatable caption.', [104]),
     example('Multiple links', 'One message contains a card for each post.', [102, 103]),
     example('Partial lookup', 'The unavailable post keeps its link.', [102, 106]),
-    example('No counts', 'The time appears directly below the caption.', [118]),
-    example('Translation without a date', 'Only the source language appears below the counts.', [123]),
-    example('No date or counts', 'The post ends after the caption.', [124]),
-    example('Already in English', 'There is no translation label.', [102]),
     example('Missing quote', 'The translated post stays readable.', [109]),
     example('Mentions disabled', 'The bot disables pings and strips extra URLs.', [105]),
     example('Lookup failed', 'FxTwitter returned a 404. The link stays in place.', [106]),
@@ -131,8 +121,6 @@ const photoId = '1470252649378-9c29740c9fa8';
 const localPhoto = new URL(`../artifacts/tweet-options/${photoId}.jpg`, import.meta.url);
 icons.set(sunrise.url, existsSync(localPhoto) ? 'data:image/jpeg;base64,' + readFileSync(localPhoto).toString('base64')
     : `https://images.unsplash.com/photo-${photoId}?auto=format&amp;fit=crop&amp;w=640&amp;q=80`);
-const dateFormat = new Intl.DateTimeFormat('en-US', {month:'long', day:'numeric', year:'numeric',
-    hour:'numeric', minute:'2-digit', timeZone:'America/New_York', timeZoneName:'short'});
 const videos = new Map([
     [rabbit.url, ['rabbit.mp4','https://mdn.github.io/learning-area/html/multimedia-and-embedding/video-and-audio-content/rabbit320.mp4']],
     [flower.url, ['flower.mp4','https://developer.mozilla.org/shared-assets/videos/flower.mp4']],
@@ -149,15 +137,9 @@ function render(c) {
         case ComponentType.Separator: return '<hr>';
         case ComponentType.TextDisplay:
             return c.content.split('\n').map(line => {
-                const timestamp = /^-# <t:(\d+):R>(.*)$/.exec(line);
-                if (timestamp) {
-                    const date = moment.unix(Number(timestamp[1]));
-                    return `<footer><time datetime="${date.toISOString()}" title="${dateFormat.format(date.toDate())}">${date.from(now)}</time>${escape(timestamp[2])}</footer>`;
-                }
                 if (line.startsWith('-# ')) return `<footer>${escape(line.slice(3))}</footer>`;
                 const heading = /^(↳ )?\*\*\[([^\]]+)\]\(https:\/\/x\.com\/\w+\/status\/\d+\)\*\*$/.exec(line);
                 if (heading) return `<div>${heading[1] || ''}<strong>${escape(heading[2])}</strong></div>`;
-                if (line.startsWith('**') && line.endsWith('**')) return `<strong class="counts">${escape(line.slice(2,-2))}</strong>`;
                 return '<div>' + escape(line).replace(/^\[View post on X\]\(https:\/\/x\.com\/\w+\/status\/\d+\)$/, '<span class="link">View post on X</span>') + '</div>';
             }).join('');
         case ComponentType.MediaGallery:
@@ -189,8 +171,7 @@ p{margin:0 0 16px;color:#4d605d}main{display:grid;grid-template-columns:repeat(2
 article{border-top:1px solid #b6c7be;padding-top:14px}h2{margin:0 0 6px;font-size:19px}
 section{background:#2d2f36;color:#f3f3f5;border-radius:6px;border-left:4px solid #858bff;padding:14px;overflow-wrap:anywhere;font-size:15px}
 section+section,.link{margin-top:8px}code,strong{color:#bfcfff}.link{display:block;color:#285951}section div+div{margin-top:4px}hr{border:0;border-top:1px solid #50535a;margin:12px 0}
-time{white-space:nowrap;padding:0 3px;background:#45474e;border-radius:3px;color:#d6d8de}.counts{display:block;color:inherit;white-space:pre-wrap;margin-top:8px}
-figure{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;margin:10px 0;overflow:hidden;border-radius:6px}
+figure{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;margin:10px 0 0;overflow:hidden;border-radius:6px}
 figure[data-count="1"]{grid-template-columns:1fr}figure img{background:#40434b;object-fit:none;width:100%;height:100%;min-height:84px;max-height:128px}
 figure[data-count="3"] img:first-child{grid-row:span 2;max-height:none}video{background:#111;aspect-ratio:16/9;width:100%;align-self:center}
 .spoiler{filter:blur(12px)}footer{font-size:12px;color:#c6c9d2;white-space:pre-wrap;margin-top:7px}footer+footer{margin-top:2px}
@@ -209,7 +190,7 @@ ${single ? '<a href="/">All previews →</a>' : '<a href="/avatars">Quoted photo
 <script>const videos=document.querySelectorAll('video');for(const v of videos)v.onplay=()=>{for(const other of videos)if(v!==other)other.pause()}</script></body></html>`;
 }
 const pages = new Map([
-    ['/', page('Tweet previews', `<p>Sample posts use the bot’s Discord components and a fixed demo clock. Videos from MDN start muted.</p>
+    ['/', page('Tweet previews', `<p>Sample posts use the bot’s Discord components. Videos from MDN start muted.</p>
         <main>${cases.map(({title,description,output}) => `<article><h2>${title}</h2>
         <p>${escape(description)}</p>${format(output)}</article>`).join('')}</main>`)],
     ['/avatars', page(sample.title, `<main>${format(sample.output)}</main><aside>${escape(sample.description)}</aside>`, true)],
