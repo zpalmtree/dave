@@ -1,58 +1,44 @@
 import { Message, PermissionsBitField, TextChannel, MessageReaction, User } from 'discord.js';
 
-import {
-    sleep,
-    tryReactMessage,
-} from './Utilities.js';
+import { canProcessMessage } from './Privacy.js';
+import { runWithTokenSpendContext } from './TokenSpend.js';
+import { translatedPreview, tweetLinks } from './TweetTranslation.js';
+import { sleep, tryDeleteMessage, tryReactMessage } from './Utilities.js';
 
-export async function convertTwitterLinks(msg: Message): Promise<void> {
-    if (!msg.guild!.members.me!.permissionsIn(msg.channel as TextChannel).has(PermissionsBitField.Flags.SendMessages)) {
+export async function convertTwitterLinks(msg: Message, preview = translatedPreview): Promise<void> {
+    const links = tweetLinks(msg.content);
+    if (!links.length || !msg.guild?.members.me?.permissionsIn(msg.channel as TextChannel).has(PermissionsBitField.Flags.SendMessages)) {
         return;
     }
 
     try {
-        const content = msg.content.trim();
-        const twitterRegex = /https:\/\/(twitter\.com|x\.com)\/(.+)\/status\/(\d+)/gi;
-
-        let match;
-
-        const fixedURLs = [];
-
-        while ((match = twitterRegex.exec(content)) !== null) {
-            const user = match[2];
-            const statusId = match[3];
-            const fixedURL = `https://fxtwitter.com/${user}/status/${statusId}`;
-            fixedURLs.push(fixedURL);
-        }
-
-        if (fixedURLs.length > 0) {
-            const content = `${fixedURLs.join('\n')}`;
-
-            const suppressPromise = msg.suppressEmbeds(true);
-            const sendPromise = (msg.channel as TextChannel).send(content);
-
-            const [, sentMsg] = await Promise.all([
-                suppressPromise,
-                sendPromise,
-            ]);
-
-            await tryReactMessage(sentMsg, '❌');
-
-            // Create a reaction collector
-            const filter = (reaction: MessageReaction, user: User) => reaction.emoji.name === '❌' && user.id === msg.author.id;
-
-            const collector = sentMsg.createReactionCollector({ filter, time: 60000, max: 1 });
-
-            collector.on('collect', async () => {
-                await sentMsg.delete();
-            });
-
+        const content = links.map(link => link.url).join('\n');
+        if (content.length > 2000) return;
+        const sentMsg = await (msg.channel as TextChannel).send(content);
+        const suppress = async () => {
+            await msg.suppressEmbeds(true).catch(() => {});
             await sleep(2000);
+            // Discord can load the original embed after the first suppression.
+            await msg.suppressEmbeds(true).catch(() => {});
+        };
 
-            /* Sometimes takes time for embed to load */
-            await msg.suppressEmbeds(true);
-        }
+        let removed = false;
+        const filter = (reaction: MessageReaction, user: User) => reaction.emoji.name === '❌' && user.id === msg.author.id;
+        const collector = sentMsg.createReactionCollector({ filter, time: 60000, max: 1 });
+        collector.on('collect', async () => {
+            removed = true;
+            await tryDeleteMessage(sentMsg);
+        });
+
+        const addTranslation = async () => {
+            if (msg.author.bot || !canProcessMessage(msg)) return;
+            const translated = await runWithTokenSpendContext(msg, 'tweet-translation', () => preview(links));
+            if (translated && !removed && canProcessMessage(msg)) {
+                await sentMsg.edit({ content: translated, allowedMentions: { parse: [] } });
+            }
+        };
+        await Promise.all([suppress(), tryReactMessage(sentMsg, '❌'), addTranslation()]);
     } catch (err) {
-        console.log(err);
+        console.warn('[Twitter] Could not update link preview', err instanceof Error ? err.name : 'unknown error');
     }
 }
