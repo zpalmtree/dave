@@ -1,0 +1,318 @@
+--- a/test_video_gen.py
++++ b/test_video_gen.py
+@@ -3853,9 +3853,11 @@
+         segment["shots"].append(second)
+         prompt = video_gen.compile_h3_prompt(segment, False)
+         self.assertIn("Arcade racer 2 (S1), with calmly, says: <d>[English] Not today!</d>", prompt)
+-        self.assertIn("Arcade racer 1 (S2), with breathless, says: <d>[English] Catch me!</d>", prompt)
+-        self.assertIn("arcade RACER 2 (S1), with defiant, says: <d>[Spanish] Ya veremos.</d>", prompt)
+-        self.assertEqual(prompt.count("(S1)"), 2)
++        self.assertIn("Arcade racer 1 (S2) says: <d>[English] Catch me!</d>", prompt)
++        self.assertIn("arcade RACER 2 (S1) says: <d>[Spanish] Ya veremos.</d>", prompt)
++        self.assertIn("Line 1 (S2): breathless.", prompt)
++        self.assertIn("Line 2 (S1): defiant.", prompt)
++        self.assertEqual(prompt.count("RACER 2 (S1) says:"), 1)
+         self.assertNotIn("(S3)", prompt)
+         self.assertEqual(prompt.count("<d>"), 3)
+ 
+@@ -3867,14 +3869,20 @@
+             {"speaker_id": "runner", "delivery": "winded", "language": "English", "text": "Barely.",
+              "beat_before": "The runner glances back at the finish line and lifts one finger."},
+         ]
++        shot["audio"] = "The engine still howling."
++        for line in shot["dialogue"]:
++            line["voice_description"] = "A raspy baritone."
+         prompt = video_gen.compile_h3_prompt(segment, False)
+         first = prompt.index("<d>[English] I made it.</d>")
+-        beat = prompt.index("The runner glances back at the finish line and lifts one finger; "
+-                            "this beat is silent apart from its own body or prop sound.")
+         second = prompt.index("<d>[English] Barely.</d>")
+-        self.assertLess(first, beat)
+-        self.assertLess(beat, second)
+-        self.assertNotIn("glances back", prompt[second:])
++        self.assertLess(first, second)
++        for cue in ("Silent action before line 2: The runner glances back",
++                    "The engine still howling", "A raspy baritone"):
++            self.assertEqual(prompt.count(cue), 1)
++            self.assertLess(prompt.index(cue), first)
++        self.assertNotIn("this beat is silent", prompt)
++        self.assertEqual(prompt[first:second].split("</d>")[1].strip(), "runner (S1) says:")
++        self.assertNotIn("winded", prompt[first:])
+ 
+     def test_dialogue_beat_is_ignored_before_a_shots_first_line_or_when_it_quotes_words(self):
+         line = {"text": "Hi.", "beat_before": "He shrugs."}
+--- a/test_video_recovery.py
++++ b/test_video_recovery.py
+@@ -540,7 +540,33 @@
+             self.assertEqual(busy.send.await_args.args[0]['event'], 'failed')
+             self.assertIsNone(busy.image_job)
+ 
+-    def exercise(self, original=False, render_failures=0, image_outage=False,
++    def test_extra_dialogue_retries_once_and_chooses_better_take(self):
++        bad = {'issues': ['extra'], 'penalty': 6}
++        for second, chosen in [({'issues': [], 'penalty': 0}, 2),
++                               ({'issues': ['extra'], 'penalty': 9}, 1), ({}, 1)]:
++            with self.subTest(second=second), mock.patch.object(recovery, 'check_dialogue', side_effect=[bad, second]):
++                self.exercise(chosen=chosen)
++
++    def test_review_outage_on_retry_resumes_without_a_third_render(self):
++        checks = [{'issues': ['extra'], 'penalty': 4}, {'issues': [], 'penalty': 0}]
++        with mock.patch.object(recovery, 'check_dialogue', side_effect=checks):
++            self.exercise(chosen=2, review_outage=True)
++
++    def test_failed_dialogue_retry_retains_first_take(self):
++        with mock.patch.object(recovery, 'check_dialogue', return_value={'issues': ['extra'], 'penalty': 6}):
++            self.exercise(chosen=1, failed_retry=True)
++
++    def test_changed_fallback_is_never_accepted(self):
++        with tempfile.TemporaryDirectory() as temp:
++            root = Path(temp)
++            path = root / 'attempt-1.mp4'
++            path.write_bytes(b'original')
++            scene = {'video_attempts': 1}
++            recovery.choose_take(scene, root, path, 'minimax', {'issues': ['extra'], 'penalty': 6})
++            path.write_bytes(b'changed')
++            self.assertFalse(recovery.dialogue_fallback(scene, root))
++
++    def exercise(self, chosen=None, failed_retry=False, original=False, render_failures=0, image_outage=False,
+                  review_outage=False, upload_outage=False, admission_outage=False, invalid_response=False,
+                  continuation=False, authored_cut=False, restart_exhausted=False, telemetry_outage=False, reanchor=False, continuity_outage=False,
+                  slow_render=False, prefetch_cut=False, restored=False, stalled_preparation=False, canvas=(256, 144), aspect='16:9'):
+@@ -600,7 +626,8 @@
+                         result.status = 503 if image_outage else 200
+                         result.value = (None if invalid_response else {'error': 'provider offline'}) if image_outage else {'image': encoded}
+                     elif operation == 'review':
+-                        if json['kind'] == 'video' and outages['review']:
++                        if (json['kind'] == 'video' and outages['review']
++                                and (not chosen or state['scenes']['0']['video_attempts'] == 2)):
+                             outages['review'] = False
+                             result.status = 503
+                             result.value = {'error': 'review offline'}
+@@ -608,7 +635,7 @@
+                     else: result.value = {'ok': True}
+                     return result
+ 
+-            outcomes = iter([1] * render_failures + [0] * 4)
++            outcomes = iter([0, 1] if failed_retry else [1] * render_failures + [0] * 4)
+             async def render(_command):
+                 self.assertEqual(_command[_command.index('--aspect') + 1], aspect)
+                 if slow_render: await asyncio.sleep(0.05)
+@@ -727,6 +754,12 @@
+                                for command in (call.args[0] for call in worker.run_reserved_command.await_args_list)]
+                     self.assertEqual(offsets, ['0', '1'])
+                 if render_failures == 1: self.assertEqual(renderers, ['minimax', 'minimax'])
++                if chosen:
++                    self.assertEqual(worker.run_reserved_command.await_count, 2)
++                    scene = state['scenes']['0']
++                    self.assertEqual(Path(scene['video_path']).name, f'attempt-{chosen}.mp4')
++                    self.assertEqual(scene['video_attempts'], 2)
++                    self.assertEqual(scene['video_accepted'], recovery.digest(Path(scene['video_path'])))
+                 self.assertGreater(recovery.duration(root / 'worker_recovery/test-job/final.mp4'), 0)
+                 return worker
+ 
+--- a/video_gen.py
++++ b/video_gen.py
+@@ -5576,8 +5576,12 @@
+ 
+ 
+ def shot_dialogue_h3(shot: dict[str, Any], speaker_map: dict[str, str]) -> str:
+-    lines = []
+-    for index, line in enumerate(shot.get("dialogue", [])):
++    # H3 can voice prose between <d> tags. Keep performance notes ahead of
++    # the first line and only speaker bindings and speech in the turn list.
++    notes, lines = [], []
++    voices = set()
++    turns = shot.get("dialogue", [])
++    for index, line in enumerate(turns):
+         original = str(line["speaker_id"]).strip().lstrip("(").rstrip(")") or "speaker"
+         speaker = line.get("speaker_tag") or speaker_map.setdefault(original.casefold(), f"S{len(speaker_map) + 1}")
+         delivery = re.sub(
+@@ -5589,14 +5593,18 @@
+         ).strip() or "natural delivery"
+         voice = str(line.get("voice_description", "")).strip()
+         identity = f"stable voice identity: {voice}; this turn's performance: " if voice else ""
+-        beat = dialogue_beat(line, index)
+-        if beat:
+-            lines.append(f"{beat}; this beat is silent apart from its own body or prop sound.")
++        binding = f"{original} ({speaker})"
++        if len(turns) == 1:
++            binding += f", with {identity}{delivery},"
++        else:
++            if voice and speaker not in voices:
++                notes.append(f"{speaker} voice: {voice.rstrip('.')}.")
++                voices.add(speaker)
++            notes.append(f"Line {index + 1} ({speaker}): {delivery.rstrip('.')}.")
+         lines.append(
+-            f"{original} ({speaker}), with {identity}{delivery}, says: "
+-            f"<d>[{normalized_language(line['language'])}] {rendered_dialogue_text(line)}</d>"
++            f"{binding} says: <d>[{normalized_language(line['language'])}] {rendered_dialogue_text(line)}</d>"
+         )
+-    return " ".join(lines)
++    return " ".join(notes + lines)
+ 
+ 
+ VISUAL_CUE_WORD_PATTERN = re.compile(r"[^\W_]+(?:['\u2019][^\W_]+)*")
+@@ -6085,9 +6093,15 @@
+             else:
+                 image_anchor = ""
+             visual = f"{image_anchor} {visual}".strip()
++        for turn, line in enumerate(shot.get("dialogue", [])):
++            beat = dialogue_beat(line, turn)
++            if beat:
++                visual += f" Silent action before line {turn + 1}: {beat}."
+         body = f"{opening} {visual.rstrip('.')} . {shot['camera'].rstrip('.')} ."
+         dialogue = shot_dialogue_h3(shot, speaker_map)
+         if dialogue:
++            # A sound cue immediately after </d> can become a spoken coda.
++            body += f" Non-speech sound effects: {shot['audio'].rstrip('.')}."
+             if continuous:
+                 # This is a later beat in the same shot, not a new shot at t=0.
+                 # Keep any speech lead-in relative to this beat's timestamp.
+@@ -6106,17 +6120,13 @@
+             body += song_shot_performance(shot, elapsed)
+         else:
+             body += " No speech occurs during this beat; character names and scene directions are not spoken."
+-        body += f" {shot['audio'].rstrip('.')} ."
++        if not dialogue:
++            body += f" {shot['audio'].rstrip('.')} ."
+         description.append(re.sub(r"\s+([.])", r"\1", body))
+         elapsed += float(shot["duration_seconds"])
+     if has_dialogue:
+-        description.append(
+-            "Only the dialogue words inside the dialogue tags are voiced; speaker names, speaker tags, "
+-            "language labels, and performance instructions are not spoken. "
+-            "Before the first quoted line and after the final quoted line, no human speech, mumbling, "
+-            "or invented words are audible. Outside dialogue, mouth movement follows only the "
+-            "scripted physical actions and expressions, with no invented speech articulation."
+-        )
++        description.insert(0, "Voice only the words inside dialogue tags. Before the first quoted line, "
++                           "between lines and after the last line, keep voices silent.")
+     if mouthless:
+         description = [value.replace("every speaker keeps their mouth closed", "every speaker remains vocally silent")
+                        .replace("speakers keep their mouths closed outside the dialogue", "the electronic voice is silent outside the dialogue")
+--- a/video_recovery.py
++++ b/video_recovery.py
+@@ -16,6 +16,7 @@
+ import aiohttp
+ 
+ from video_planning import planning_exhausted
++from video_dialogue_check import check_dialogue
+ 
+ MAX_RENDER_ATTEMPTS = 2
+ 
+@@ -35,6 +36,32 @@
+         for block in iter(lambda: stream.read(1024 * 1024), b''):
+             value.update(block)
+     return value.hexdigest()
++
++
++def dialogue_fallback(scene: dict, root: Path) -> dict:
++    """Only reuse a previously reviewed, unchanged take from this scene."""
++    prior = scene.get('dialogue_fallback')
++    if prior:
++        path = root / 'attempt-1.mp4'
++        if str(path) == prior['video_path'] and path.is_file() and digest(path) == prior['video_accepted']:
++            return prior
++    return {}
++
++
++def choose_take(scene: dict, root: Path, path: Path, renderer: str, check: dict) -> None:
++    take = {'video_accepted': digest(path), 'video_path': str(path), 'renderer': renderer,
++            'dialogue_check': check}
++    if check.get('issues') and not render_budget_used(scene):
++        scene['dialogue_fallback'] = take
++        print(f"H3 dialogue {root.name}: {check['issues']}; retrying with a fresh seed.", flush=True)
++        return
++    prior = dialogue_fallback(scene, root)
++    if prior and (not check or prior['dialogue_check']['penalty'] <= check['penalty']):
++        take = prior
++    scene.update(take)
++    scene.pop('dialogue_fallback', None)
++    if prior:
++        print(f"H3 dialogue {root.name}: selected {Path(take['video_path']).name}.", flush=True)
+ 
+ 
+ def ffmpeg() -> str:
+@@ -528,11 +555,13 @@
+                                 if index > 0 and not source_paths else {})
+             if (not scene.get('video_accepted') and render_budget_used(scene)
+                     and not scene.get('pending_video') and not scene.get('render_interrupted')):
+-                raise RecoveryLimitError(f'Scene {index + 1} exhausted {MAX_RENDER_ATTEMPTS} render attempts. '
+-                                         + '; '.join(scene.get('video_issues', [])))
++                scene.update(dialogue_fallback(scene, scene_root))
++                if not scene.get('video_accepted'):
++                    raise RecoveryLimitError(f'Scene {index + 1} exhausted {MAX_RENDER_ATTEMPTS} render attempts. '
++                                             + '; '.join(scene.get('video_issues', [])))
+             async def review(path: Path, kind: str):
+                 # Only unreviewed local openings get the bounded identity check.
+-                # Cloud-reviewed frames, continuations and video do not add a model call.
++                # The separate local speech check runs after the broker records a valid take.
+                 try:
+                     await asyncio.to_thread(duration, path) if kind == 'video' else data_image(path)
+                 except Exception:
+@@ -690,16 +719,20 @@
+                 while scene.get('pending_video') or scene.get('render_interrupted') or not render_budget_used(scene):
+                     pending = scene.get('pending_video')
+                     if pending and Path(pending).is_file():
+-                        verdict = await review(Path(pending), 'video')
++                        candidate = Path(pending)
++                        verdict = await review(candidate, 'video')
++                        if verdict['acceptable']:
++                            renderer = scene.get('pending_renderer', job['model'])
++                            check = await asyncio.to_thread(check_dialogue, candidate, segment, renderer, bool(song))
++                            if worker.cancel_reason:
++                                raise asyncio.CancelledError()
++                            choose_take(scene, scene_root, candidate, renderer, check)
++                        else:
++                            scene['video_issues'] = verdict.get('issues', [])
+                         scene.pop('pending_video', None)
+-                        if verdict['acceptable']:
+-                            scene['video_accepted'] = digest(Path(pending))
+-                            scene['video_path'] = pending
+-                            scene['renderer'] = scene.get('pending_renderer', job['model'])
+-                            await save()
++                        await save()
++                        if scene.get('video_accepted'):
+                             break
+-                        scene['video_issues'] = verdict.get('issues', [])
+-                        await save()
+                     if scene.pop('render_interrupted', False):
+                         scene['video_attempts'] = max(0, scene.get('video_attempts', 0) - 1)
+                     await save()
+@@ -783,27 +816,19 @@
+                         else:
+                             await scene_gpu.release()
+                     scene.pop('render_interrupted', None)
+-                    await save()
+                     if worker.cancel_reason:
+                         raise asyncio.CancelledError()
+-                    if not output:
++                    if output:
++                        candidate = scene_root / f"attempt-{scene['video_attempts']}.mp4"
++                        shutil.copy2(output, candidate)
++                        scene['pending_video'] = str(candidate)
++                        scene['pending_renderer'] = renderer
++                    else:
+                         scene['video_issues'] = ['Render did not produce a valid output.']
+-                        await save()
+-                        continue
+-                    candidate = scene_root / f"attempt-{scene['video_attempts']}.mp4"
+-                    shutil.copy2(output, candidate)
+-                    scene['pending_video'] = str(candidate)
+-                    scene['pending_renderer'] = renderer
++                    # The pending path above is shared by fresh and resumed reviews.
+                     await save()
+-                    verdict = await review(candidate, 'video')
+-                    scene.pop('pending_video', None)
+-                    if verdict['acceptable']:
+-                        scene['video_accepted'] = digest(candidate)
+-                        scene['video_path'] = str(candidate)
+-                        scene['renderer'] = renderer
+-                        break
+-                    scene['video_issues'] = verdict.get('issues', [])
+-                    await save()
++                if not scene.get('video_accepted'):
++                    scene.update(dialogue_fallback(scene, scene_root))
+                 if not scene.get('video_accepted'):
+                     await save()
+                     raise RecoveryLimitError(f'Scene {index + 1} exhausted {MAX_RENDER_ATTEMPTS} render attempts. '
