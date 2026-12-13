@@ -228,12 +228,17 @@ const clip = { type: 'video', url: 'https://video.twimg.com/amplify_video/456/vi
 const discord = (fields, translator = async () => 'Hello!') =>
     discordTweetPreview(links, async () => status({author, replies:4, likes:453, ...fields}), translator);
 
-test('Discord A places each gallery between its own caption and counts, with one divider', async () => {
+const bird = { ...quote.author, avatar_url: 'https://pbs.twimg.com/profile_images/555/bird_200x200.jpg' };
+const allComponents = components => components.flatMap(c =>
+    [c, ...allComponents(c.components ?? []), ...(c.accessory ? [c.accessory] : [])]);
+
+test('Discord places each avatar, local timestamp, gallery and bold counts on its own side of the divider', async () => {
     for (const [own, attached] of [[[],[clip]], [[mp4],[]], [[mp4],[clip]], [[],[]],
         [[photo,mp4],[clip,photo]], [Array(4).fill(photo),Array(4).fill(photo)]]) {
         const called = [];
-        const payload = await discord({lang:'en', text:'This worked last time', media:{all:own},
-            quote:{...quote,lang:'es',text:'Buenos días',media:{all:attached}}}, async value => {
+        const payload = await discord({lang:'en', text:'This worked last time', created_timestamp:1700000000,
+            reposts:42, views:4710000, media:{all:own},
+            quote:{...quote,author:bird,created_timestamp:1699990000,lang:'es',text:'Buenos días',media:{all:attached}}}, async value => {
             called.push(value);
             return 'Good morning';
         });
@@ -248,12 +253,19 @@ test('Discord A places each gallery between its own caption and counts, with one
         const parts = payload.components[0].components;
         const divider = parts.findIndex(c => c.type === ComponentType.Separator);
         assert.equal(divider, own.length ? 3 : 2);
-        for (const [group, media, heading, stats] of [
-            [parts.slice(0,divider), own, 'This worked last time', /💬 4.*❤️ 453/],
-            [parts.slice(divider+1), attached, 'Good morning', /❤️ 0.*\n-# Translated from Spanish/],
+        assert.equal(parts[divider].divider, true);
+        for (const [group, media, user, caption, stats] of [
+            [parts.slice(0,divider), own, author, '\n-# <t:1700000000:f>\nThis worked last time',
+                '**💬\u00a04   🔁\u00a042   ❤️\u00a0453   👁️\u00a04.71M**'],
+            [parts.slice(divider+1), attached, bird, '\n-# <t:1699990000:f>\nGood morning',
+                '**❤️\u00a00**\n-# Translated from Spanish'],
         ]) {
-            assert.ok(group[0].content.endsWith(heading));
-            assert.match(group.at(-1).content, stats);
+            assert.equal(group[0].type, ComponentType.Section);
+            assert.equal(group[0].accessory.type, ComponentType.Thumbnail);
+            assert.equal(group[0].accessory.media.url, user.avatar_url);
+            assert.ok(group[0].accessory.description.includes(user.name));
+            assert.ok(group[0].components[0].content.endsWith(caption));
+            assert.equal(group.at(-1).content, stats);
             assert.equal(group.length, media.length ? 3 : 2);
             if (media.length) {
                 assert.equal(group[1].type, ComponentType.MediaGallery);
@@ -261,6 +273,26 @@ test('Discord A places each gallery between its own caption and counts, with one
             }
         }
     }
+});
+
+test('Discord independently omits missing or invalid avatars, dates and counts', async () => {
+    for (const [avatar_url, created_timestamp] of [
+        [undefined, undefined], ['https://pbs.twimg.com.evil.test/profile_images/1/a.jpg', -1],
+        ['https://pbs.twimg.com/profile_images/../media/a.jpg', 1700000000000],
+        ['https://pbs.twimg.com/media/a.jpg', 1.5], ['http://pbs.twimg.com/profile_images/1/a.jpg', '1700000000'],
+    ]) {
+        const payload = await discord({ author: { ...author, avatar_url }, created_timestamp, likes:null, replies:null });
+        const [caption, note] = payload.components[0].components;
+        assert.equal(caption.type, ComponentType.TextDisplay);
+        assert.doesNotMatch(caption.content, /<t:/);
+        assert.equal(note.content, '-# Translated from Chinese');
+    }
+    const dated = await discord({author:quote.author, created_timestamp:1700000000});
+    assert.match(dated.components[0].components[0].content, /<t:1700000000:f>/);
+    const avatarOnly = await discord({text:'', lang:'en', likes:null, replies:null, media:{all:[photo]}});
+    const parts = avatarOnly.components[0].components;
+    assert.deepEqual(parts.map(p => p.type), [ComponentType.Section, ComponentType.MediaGallery]);
+    assert.doesNotMatch(parts[0].components[0].content, /<t:/);
 });
 
 test('Discord keeps English-only and media-only previews, flags spoilers and selects safe MP4 variants', async () => {
@@ -288,7 +320,7 @@ test('Discord shares the text budget, limits lookups, and keeps failed and exces
         return status({id, author, quote,media:{all:[mp4]}});
     },async () => '@everyone **hey** https://bad.test ' + '🍎'.repeat(3000));
     assert.equal(calls,4);
-    const pieces = payload.components.flatMap(c => [c, ...c.components ?? []]);
+    const pieces = allComponents(payload.components);
     const text = pieces.map(c => c.content || '').join('');
     assert.ok(pieces.length<=40 && text.length<=4000 && text.isWellFormed());
     assert.doesNotMatch(text, /@everyone|\*\*hey\*\*|bad\.test/);
@@ -296,9 +328,31 @@ test('Discord shares the text budget, limits lookups, and keeps failed and exces
     assert.match(text,/status\/14\)/);
 });
 
+test('four full cards retain all media, dates and dividers within Discord limits, even with an extra link', async () => {
+    for (const count of [4, 5]) {
+        const many = tweetLinks(Array.from({length:count}, (_, i) => 'https://x.com/example/status/1' + i).join(' '));
+        const result = await discordTweetPreview(many, async endpoint =>
+            status({ id:endpoint.split('/').at(-1), author, likes:3, media:{all:[mp4]}, created_timestamp:1700000000,
+                quote:{...quote,author:bird,created_timestamp:1699990000} }), async () => '🍎'.repeat(1900));
+        const pieces = allComponents(result.components);
+        const total = type => pieces.filter(c => c.type === type).length;
+        assert.ok(pieces.length <= 40);
+        assert.equal(total(ComponentType.Container), 4);
+        assert.equal(total(ComponentType.Separator), 4);
+        assert.equal(total(ComponentType.MediaGallery), 8);
+        assert.equal(total(ComponentType.Thumbnail), count === 4 ? 4 : 3);
+        assert.ok(pieces.filter(c => c.type === ComponentType.Thumbnail).every(c => c.media.url === author.avatar_url));
+        const text = pieces.map(c => c.content || '').join('');
+        assert.equal(text.match(/<t:\d+:f>/g).length, 8);
+        assert.ok(text.length <= 4000 && text.isWellFormed());
+        if (count === 5) assert.match(text, /status\/14\)/);
+    }
+});
+
 test('replies resolve the media owner from the bot’s own Components V2 cards', async () => {
-    for (const own of [true,false]) {
-        const payload = await discord({media:{all:own?[mp4]:[]},quote:{...quote,media:{all:[clip]}}});
+    for (const own of [true,false]) for (const withAvatar of [true,false]) {
+        const payload = await discord({author:withAvatar ? author : {...author,avatar_url:undefined},
+            media:{all:own?[mp4]:[]},quote:{...quote,author:withAvatar ? bird : quote.author,media:{all:[clip]}}});
         const message = {author:{id:'bot'}, client:{user:{id:'bot'}},
             components:payload.components.map(c=>new ContainerComponent(c))};
         const expected = own ? id : quote.id;

@@ -36,8 +36,11 @@ the bot after restoring the intent to enable full functionality again.
 Share an X or Twitter post link in an ordinary Discord message. The bot uses
 FxTwitter for post data and sends one card per post. The original appears
 first, followed by the quoted post below a divider. Each author’s name links
-to the source. Photos, videos and GIFs appear under their own caption, followed
-by the available reply, repost, like and view counts.
+to the source. When available, the card shows the author’s avatar and the
+original post time in your local time zone. Photos, videos and GIFs appear
+under their own caption, followed by bold reply, repost, like and view counts.
+If a batch reaches Discord’s component limit, the bot omits some avatars
+to keep the posts and their media together.
 
 The bot sends only non-English public post text to Gemini. The English
 translation replaces that caption and includes a language label. The bot
