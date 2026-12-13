@@ -254,13 +254,13 @@ function galleryItem(item: Media, spoiler: boolean) {
     return entry;
 }
 
-function discordPart({ post, text, language, quoted }: PostPart) {
+function discordPart({ post, text, quoted }: PostPart, missingQuote: boolean) {
     const { postUrl, byline, media } = postDetails(post);
     const items = media.map(item => galleryItem(item, !!post.possibly_sensitive));
     const label = truncate(plainText(byline.replace(/[\[\]\\]/g, '').replace(/\s+/g, ' ')), 100) || 'X post';
     const heading = `${quoted ? '↳ ' : ''}**[${label}](${postUrl})**`;
     const gallery = items.length ? new MediaGalleryBuilder().addItems(items) : null;
-    const footer = language ? `-# Translated from ${language}` : '';
+    const footer = missingQuote ? '-# Quoted post unavailable' : '';
     return { heading, text, gallery, footer };
 }
 
@@ -270,11 +270,8 @@ export async function discordTweetPreview(links: TweetLink[], request = fetch, t
         const posts = results[index];
         if (!posts) return null;
         try {
-            const parts = posts.map(discordPart);
-            if (posts[0].post.quote && parts.length === 1) {
-                parts[0].footer = [parts[0].footer, '-# Quoted post unavailable'].filter(Boolean).join('\n');
-            }
-            return parts;
+            const missingQuote = posts.length === 1 && !!posts[0].post.quote;
+            return posts.map(part => discordPart(part, missingQuote));
         } catch {
             return null;
         }
@@ -294,7 +291,7 @@ export async function discordTweetPreview(links: TweetLink[], request = fetch, t
     }
     const budget = Math.floor(remaining / Math.max(bodies, 1));
     if (budget < 40) return null;
-    // At most four cards with eight components each, plus one display for missing links.
+    // At most four cards with six components each, plus one display for missing links.
     const components = [];
     const missing = [];
     for (const [index, parts] of cards.entries()) {

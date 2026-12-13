@@ -265,17 +265,13 @@ test('Discord hides engagement and timestamps on both sides of the divider while
         const divider = parts.findIndex(c => c.type === ComponentType.Separator);
         assert.equal(divider, own.length ? 2 : 1);
         assert.equal(parts[divider].divider, true);
-        for (const [group, media, caption, footer] of [
-            [parts.slice(0,divider), own, byline + '\nThis worked last time', null],
-            [parts.slice(divider+1), attached, quoteByline + '\nGood morning', '-# Translated from Spanish'],
+        for (const [group, media, caption] of [
+            [parts.slice(0,divider), own, byline + '\nThis worked last time'],
+            [parts.slice(divider+1), attached, quoteByline + '\nGood morning'],
         ]) {
             assert.equal(group[0].type, ComponentType.TextDisplay);
             assert.equal(group[0].content, caption);
-            assert.equal(group.length, 1 + Number(!!media.length) + Number(!!footer));
-            if (footer) {
-                assert.equal(group.at(-1).type, ComponentType.TextDisplay);
-                assert.equal(group.at(-1).content, footer);
-            }
+            assert.equal(group.length, media.length ? 2 : 1);
             if (media.length) {
                 assert.equal(group[1].type, ComponentType.MediaGallery);
                 assert.deepEqual(group[1].items.map(i => i.media.url), media.map(i => i.url));
@@ -303,14 +299,22 @@ test('Discord renders the same card with or without engagement data and publicat
     const english = await discord({...metadata, lang:'en', text:'See you in 8 hours ❤️'});
     assert.deepEqual(english.components[0].components.map(c => c.content), [byline + '\nSee you in 8 hours ❤️']);
     const translated = await discord(metadata);
-    assert.deepEqual(translated.components[0].components.map(c => c.content), [byline + '\nHello!', '-# Translated from Chinese']);
+    assert.deepEqual(translated.components[0].components.map(c => c.content), [byline + '\nHello!']);
+});
+
+test('Discord translates both captions and renders them exactly like English posts without language labels', async () => {
+    const translated = await discord({quote}, async text => text === quote.text ? 'There is a bird.' : 'Good morning!');
+    const english = await discord({lang:'en', text:'Good morning!', quote:{...quote, lang:'en', text:'There is a bird.'}});
+    assert.deepEqual(translated, english);
+    assert.deepEqual(translated.components[0].components.filter(c => c.type === ComponentType.TextDisplay).map(c => c.content),
+        [byline + '\nGood morning!', quoteByline + '\nThere is a bird.']);
 });
 
 test('Discord keeps unavailable quote notices and omits empty footers', async () => {
     const missing = await discord({lang:'en', text:'Hello!', likes:null, replies:null, quote:{type:'tombstone'}});
     assert.equal(missing.components[0].components.at(-1).content, '-# Quoted post unavailable');
     const translated = await discord({created_timestamp:1700000000, quote:{type:'tombstone'}});
-    assert.equal(translated.components[0].components.at(-1).content, '-# Translated from Chinese\n-# Quoted post unavailable');
+    assert.deepEqual(translated.components[0].components.map(c => c.content), [byline + '\nHello!', '-# Quoted post unavailable']);
     const mediaOnly = await discord({text:'', lang:'en', created_timestamp:1700000000, media:{all:[photo]}});
     const parts = mediaOnly.components[0].components;
     assert.deepEqual(parts.map(p => p.type), [ComponentType.TextDisplay, ComponentType.MediaGallery]);
@@ -350,7 +354,7 @@ test('Discord shares the text budget, limits lookups, and keeps failed and exces
     assert.match(text,/status\/14\)/);
 });
 
-test('four full cards retain all media, translation labels and dividers within Discord limits, even with an extra link', async () => {
+test('four full cards retain translated captions, media and dividers within Discord limits, even with an extra link', async () => {
     for (const count of [4, 5]) {
         const many = tweetLinks(Array.from({length:count}, (_, i) => 'https://x.com/example/status/1' + i).join(' '));
         const result = await discordTweetPreview(many, async endpoint =>
@@ -365,8 +369,8 @@ test('four full cards retain all media, translation labels and dividers within D
         assert.equal(total(ComponentType.Thumbnail), 0);
         assert.equal(total(ComponentType.Section), 0);
         const text = pieces.map(c => c.content || '').join('');
-        assert.doesNotMatch(text, /<t:|💬|🔁|❤️|👁/);
-        assert.equal(text.match(/-# Translated from /g).length, 8);
+        assert.doesNotMatch(text, /Translated from|<t:|💬|🔁|❤️|👁/);
+        assert.equal(pieces.filter(c => c.content?.includes('🍎')).length, 8);
         assert.ok(text.length <= 4000 && text.isWellFormed());
         if (count === 5) assert.match(text, /status\/14\)/);
     }

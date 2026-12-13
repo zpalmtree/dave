@@ -58,8 +58,7 @@ FxTwitter for post data and sends one card per post. The original appears
 first, followed by the quoted post below a divider. Each author’s name links
 to the source. The name and caption use the full width without an avatar.
 Photos, videos and GIFs appear under their own caption. Discord cards omit
-engagement counts and timestamps. Translated posts include a small note
-identifying the original language.
+engagement counts, timestamps and translation labels.
 
 The bot sends only non-English public post text to Gemini. The English
 translation replaces that caption. The bot checks up to four distinct links,
