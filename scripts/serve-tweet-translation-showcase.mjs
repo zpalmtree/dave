@@ -12,8 +12,10 @@ const photos = ['rainy-1', 'day', 'thunder', 'night'].map(name => ({
     type: 'photo', url: `https://pbs.twimg.com/media/${name}.png`,
 }));
 const author = { screen_name:'park', name:'Park news', avatar_url:'https://pbs.twimg.com/profile_images/101/day.png' };
+const posted = Date.parse('2026-04-18T09:35:00-04:00') / 1000;
 const quote = { type:'status', id:'120', text:'雨が降りそうです。', lang:'ja', likes:350,
-    author:{screen_name:'weather',name:'Park forecast'}, media:{all:photos.slice(0, 2)} };
+    created_timestamp:posted - 5400, author:{screen_name:'weather',name:'Park forecast',
+        avatar_url:'https://pbs.twimg.com/profile_images/120/cloudy-day-3.png'}, media:{all:photos.slice(0, 2)} };
 const rabbit = {type:'video', url:'https://video.twimg.com/demo/rabbit.mp4'};
 const flower = {type:'video', url:'https://video.twimg.com/demo/flower.mp4'};
 const videoQuote = {...quote, text:'今朝、花が咲きました。', media:{all:[flower]}};
@@ -29,6 +31,11 @@ const posts = {
     114: ['en', 'The first blooms on the north trail.', '', {media:{all:[flower]}, quote:{...quote,media:{}}}],
     115: ['en', 'Today’s trail report', '', {media:{all:[photos[1],flower]}}],
     116: ['en', 'Trail camera', '', {possibly_sensitive:true,media:{all:[photos[3]]}}],
+    117: ['en', 'The north gate closes at sunset.', '', {author:{screen_name:'park',name:'Park news'}, created_timestamp:null}],
+    118: ['en', 'Thanks for joining us!', '', {replies:null, reposts:null, likes:null, views:null}],
+    119: ['en', 'The overlook is open again.', '', {author:{...author, name:'North Ridge Park and Nature Reserve'},
+        replies:430900, reposts:1175000, likes:28400000, views:121000000}],
+    121: ['en', 'Bring a jacket today.', '', {quote:{...quote,media:{}}}],
     109: ['fr', 'Quel temps !', 'What weather!', {quote: {type:'tombstone'}}],
     110: ['fr', 'Voici les icônes du jour.', 'Here are today’s icons.', {media:{all:photos}}],
     111: ['es', 'El tiempo por la tarde.', 'The afternoon forecast.', {media:{all:photos.slice(2)}, quote}],
@@ -54,7 +61,8 @@ async function example(title, description, ids, mode) {
             const id = url.split('/').at(-1);
             if (!posts[id]) return new Response('', {status:404});
             const [lang, text, , details] = posts[id];
-            return new Response(JSON.stringify({ code: 200, status: { type: 'status', id, lang, text, author, replies:3400, reposts:9300, likes:133800, views:4710000, ...details } }));
+            return new Response(JSON.stringify({ code: 200, status: { type: 'status', id, lang, text, author,
+                created_timestamp:posted, replies:3400, reposts:9300, likes:133800, views:4710000, ...details } }));
         }, async text => {
             if (mode === 'empty') return '';
             if (text === videoQuote.text) return 'The first flowers opened this morning.';
@@ -68,35 +76,43 @@ async function example(title, description, ids, mode) {
 }
 
 const cases = await Promise.all([
+    example('English translation', 'The caption keeps the original post time.', [101]),
+    example('Quoted post', 'Each author has a timestamp and counts.', [121]),
+    example('No avatar or date', 'The author link stays visible when details are missing.', [117]),
+    example('Long name and large counts', 'Each emoji stays with its count on narrow screens.', [119]),
     example('Quoted video', 'The video follows the translated quote.', [113]),
-    example('Both videos', 'Each author has a separate player and counts.', [108]),
     example('Original video', 'The quoted post contains only text.', [114]),
-    example('Mixed media', 'A photo and video share one gallery.', [115]),
-    example('Four photos', 'The caption and engagement counts appear once.', [110]),
+    example('Both videos', 'Each author has a separate player and counts.', [108]),
     example('Post and quote', 'Each author keeps a separate pair of photos.', [111]),
+    example('Mixed media', 'A photo and video share one gallery.', [115]),
+    example('Quoted photos', 'The forecast includes two images.', [107]),
+    example('Four photos', 'The caption and engagement counts appear once.', [110]),
     example('Three photos', 'The original photo order is preserved.', [112]),
-    example('English translation', 'The English caption replaces the Chinese text.', [101]),
-    example('Quoted post', 'An English update quotes a Japanese forecast.', [107]),
     example('Sensitive media', 'Discord marks this image as a spoiler.', [116]),
-    example('Missing quote', 'The translated post stays readable.', [109]),
-    example('Multiple links', 'One message contains a card for each post.', [102, 103]),
-    example('Waiting for translation', 'The bot waits before sending a single card.', [101], 'loading'),
-    example('Already in English', posts[102][1], [102]),
     example('Media only', 'A photo without a translatable caption.', [104]),
+    example('Multiple links', 'One message contains a card for each post.', [102, 103]),
+    example('Partial lookup', 'The unavailable post keeps its link.', [102, 106]),
+    example('No counts', 'The post ends after the caption.', [118]),
+    example('Already in English', 'There is no translation label.', [102]),
+    example('Missing quote', 'The translated post stays readable.', [109]),
+    example('Mentions disabled', 'The bot disables pings and strips extra URLs.', [105]),
     example('Lookup failed', 'FxTwitter returned a 404. The link stays in place.', [106]),
     example('Empty translation', 'The translator returned no text.', [103], 'empty'),
-    example('Mentions disabled', 'The bot disables pings and strips extra URLs.', [105]),
+    example('Waiting for translation', 'The bot waits before sending a single card.', [101], 'loading'),
     example('Removed by author', 'The author used ❌ within one minute.', [101], 'remove'),
     example('Sending disabled', 'The bot lacks permission to send messages.', [101], 'disabled'),
     example('No tweet link', 'Ordinary conversation requires no preview.', []),
+    example('Four posts with quotes', 'The bot prioritizes original authors’ avatars when Discord limits the number of components.', [107, 111, 113, 114]),
 ]);
 const revision = execFileSync('git', ['rev-parse', '--short', 'HEAD'], {encoding:'utf8'}).trim();
 const hash = createHash('sha256');
 for (const file of ['ConvertTwitterLinks', 'TweetTranslation']) hash.update(readFileSync(new URL(`../dist/${file}.js`, import.meta.url)));
 const escape = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 // Map fixture CDN URLs to local sample assets and MDN's demonstration videos.
-const icons = new Map(photos.map(({url}) => [url, 'data:image/png;base64,' +
-    readFileSync(new URL(`../images/${url.split('/').at(-1)}`, import.meta.url)).toString('base64')]));
+const icons = new Map([...photos.map(p => p.url), author.avatar_url, quote.author.avatar_url].map(url =>
+    [url, 'data:image/png;base64,' + readFileSync(new URL(`../images/${url.split('/').at(-1)}`, import.meta.url)).toString('base64')]));
+const dateFormat = new Intl.DateTimeFormat('en-US', {month:'long', day:'numeric', year:'numeric',
+    hour:'numeric', minute:'2-digit', timeZone:'America/New_York', timeZoneName:'short'});
 const videos = new Map([
     [rabbit.url, ['rabbit.mp4','https://mdn.github.io/learning-area/html/multimedia-and-embedding/video-and-audio-content/rabbit320.mp4']],
     [flower.url, ['flower.mp4','https://developer.mozilla.org/shared-assets/videos/flower.mp4']],
@@ -111,10 +127,22 @@ function render(c) {
         case ComponentType.Container:
             return `<section style="border-color:#${c.accent_color.toString(16)}">${c.components.map(render).join('')}</section>`;
         case ComponentType.Separator: return '<hr>';
+        case ComponentType.Section:
+            return `<div class="profile"><div>${c.components.map(render).join('')}</div>${render(c.accessory)}</div>`;
+        case ComponentType.Thumbnail:
+            return `<img class="avatar" src="${icons.get(c.media.url)}" alt="${escape(c.description).replaceAll('"','&quot;')}">`;
         case ComponentType.TextDisplay:
             return c.content.split('\n').map(line => {
+                const timestamp = /^-# <t:(\d+):f>$/.exec(line);
+                if (timestamp) {
+                    const date = new Date(Number(timestamp[1]) * 1000);
+                    return `<time datetime="${date.toISOString()}">${dateFormat.format(date)}</time>`;
+                }
                 if (line.startsWith('-# ')) return `<footer>${escape(line.slice(3))}</footer>`;
-                return '<div>' + escape(line).replace(/\*\*\[([^\]]+)\]\(https:\/\/x\.com\/\w+\/status\/\d+\)\*\*/g, '<strong>$1</strong>') + '</div>';
+                const heading = /^(↳ )?\*\*\[([^\]]+)\]\(https:\/\/x\.com\/\w+\/status\/\d+\)\*\*$/.exec(line);
+                if (heading) return `<div>${heading[1] || ''}<strong>${escape(heading[2])}</strong></div>`;
+                if (line.startsWith('**') && line.endsWith('**')) return `<strong class="counts">${escape(line.slice(2,-2))}</strong>`;
+                return '<div>' + escape(line).replace(/^\[View post on X\]\(https:\/\/x\.com\/\w+\/status\/\d+\)$/, '<span class="link">View post on X</span>') + '</div>';
             }).join('');
         case ComponentType.MediaGallery:
             return `<figure data-count="${c.items.length}">` + c.items.map(({media,spoiler}) => {
@@ -135,21 +163,26 @@ function format(output) {
 }
 const html = `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="icon" href="data:,"><title>Tweet translations · Dave</title><style>
+<link rel="icon" href="data:,"><title>Tweet previews · Dave</title><style>
 *{box-sizing:border-box}body{margin:auto;max-width:1060px;padding:40px 5%;color:#153f39;background:#f6f6ef;font:16px/1.45 system-ui,sans-serif}
 small,code{font:13px/1.45 ui-monospace,Consolas,monospace}small{color:#45685e;letter-spacing:.06em}
 h1{font:normal clamp(36px,5vw,60px)/1.1 Georgia,serif;letter-spacing:-.04em;margin:14px 0}
 p{margin:0 0 16px;color:#4d605d}main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px 36px;margin-top:32px}
 article{border-top:1px solid #b6c7be;padding-top:14px}h2{margin:0 0 6px;font-size:19px}
 section{background:#2d2f36;color:#f3f3f5;border-radius:6px;border-left:4px solid #858bff;padding:14px;overflow-wrap:anywhere;font-size:15px}
-section+section{margin-top:8px}code,strong{color:#bfcfff}section div+div{margin-top:4px}hr{border:0;border-top:1px solid #50535a;margin:12px 0}
+section+section,.link{margin-top:8px}code,strong{color:#bfcfff}.link{display:block;color:#285951}section div+div{margin-top:4px}hr{border:0;border-top:1px solid #50535a;margin:12px 0}
+.profile{display:grid;grid-template-columns:minmax(0,1fr) 80px;gap:12px}.avatar{width:80px;height:80px;border-radius:8px;background:#40434b}
+time{display:block;color:#c6c9d2;font-size:12px;margin:2px 0 5px}.counts{display:block;color:inherit;white-space:pre-wrap;margin-top:8px}
 figure{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;margin:10px 0;overflow:hidden;border-radius:6px}
-figure[data-count="1"]{grid-template-columns:1fr}figure img{background:#40434b;object-fit:none;width:100%;height:100%;min-height:84px}
-figure[data-count="3"] img:first-child{grid-row:span 2}video{background:#111;aspect-ratio:16/9;width:100%;align-self:center}
+figure[data-count="1"]{grid-template-columns:1fr}figure img{background:#40434b;object-fit:none;width:100%;height:100%;min-height:84px;max-height:128px}
+figure[data-count="3"] img:first-child{grid-row:span 2;max-height:none}video{background:#111;aspect-ratio:16/9;width:100%;align-self:center}
 .spoiler{filter:blur(12px)}footer{font-size:12px;color:#c6c9d2;white-space:pre-wrap;margin-top:7px}footer+footer{margin-top:2px}
+@media(min-width:761px){article:has(>section:nth-of-type(4)){grid-column:1/-1;display:grid;grid-template-columns:inherit;column-gap:36px;align-items:start}
+article:has(>section:nth-of-type(4))>:is(h2,p){grid-column:1/-1}
+article:has(>section:nth-of-type(4))>section{margin:0 0 16px}}
 @media(max-width:760px){main{grid-template-columns:minmax(0,1fr)}body{padding:24px 5%}}
 </style><body><small>DAVE &amp; SLUGLICIOUS / ${revision} · ${hash.digest('hex').slice(0,8)}</small>
-<h1>Tweet translations</h1><p>Layout A from the bot’s Discord components with fixture posts and translations. Sample videos from MDN start muted.</p>
+<h1>Tweet previews</h1><p>Sample posts rendered from the bot’s Discord components. Times here are Eastern. Discord shows each reader’s local time. Videos from MDN start muted.</p>
 <main>${cases.map(({title,description,output}) => `<article><h2>${title}</h2><p>${escape(description)}</p>${format(output)}</article>`).join('')}</main><script>const videos=document.querySelectorAll('video');for(const v of videos)v.onplay=()=>{for(const other of videos)if(v!==other)other.pause()}</script></body></html>`;
 createServer((req, res) => {
     if (files.has(req.url)) return res.writeHead(200, {'Content-Type':'video/mp4'}).end(files.get(req.url));

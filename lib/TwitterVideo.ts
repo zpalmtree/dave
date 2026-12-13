@@ -60,6 +60,8 @@ function previewLinks(message: MessageWithLinks): TwitterPostLink[] {
         const gallery = card.components.findIndex(c => c.type === ComponentType.MediaGallery);
         const divider = card.components.findIndex(c => c.type === ComponentType.Separator);
         if (divider >= 0 && gallery > divider) heading = card.components[divider + 1];
+        // Cards with an avatar wrap the same byline in a section.
+        if (heading?.type === ComponentType.Section) heading = heading.components[0];
         if (heading?.type !== ComponentType.TextDisplay) continue;
         const match = /^(?:↳ )?\*\*\[[^\]\n]+\]\((https:\/\/x\.com\/\w+\/status\/\d+)\)\*\*/.exec(heading.content);
         const link = match && twitterPostLink(match[1]);
