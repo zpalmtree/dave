@@ -185,7 +185,19 @@ article:has(>section:nth-of-type(4))>section{margin:0 0 16px}}
 <h1>Tweet previews</h1><p>Sample posts rendered from the bot’s Discord components. Times here are Eastern. Discord shows each reader’s local time. Videos from MDN start muted.</p>
 <main>${cases.map(({title,description,output}) => `<article><h2>${title}</h2><p>${escape(description)}</p>${format(output)}</article>`).join('')}</main><script>const videos=document.querySelectorAll('video');for(const v of videos)v.onplay=()=>{for(const other of videos)if(v!==other)other.pause()}</script></body></html>`;
 createServer((req, res) => {
-    if (files.has(req.url)) return res.writeHead(200, {'Content-Type':'video/mp4'}).end(files.get(req.url));
+    const video = files.get(req.url);
+    if (video) {
+        // Chrome requests metadata and seek positions separately, even for short clips.
+        const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '');
+        const start = range ? Number(range[1]) : 0;
+        const end = range?.[2] ? Math.min(Number(range[2]), video.length - 1) : video.length - 1;
+        if (start > end) return res.writeHead(416, {'Content-Range':`bytes */${video.length}`}).end();
+        return res.writeHead(range ? 206 : 200, {
+            'Content-Type':'video/mp4', 'Accept-Ranges':'bytes', 'Content-Length':end - start + 1,
+            'Cache-Control':'no-store',
+            ...(range ? {'Content-Range':`bytes ${start}-${end}/${video.length}`} : {}),
+        }).end(video.subarray(start, end + 1));
+    }
     if (req.url !== '/') return res.writeHead(404).end();
     res.writeHead(200, {'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'}).end(html);
 }).listen(4197, '127.0.0.1', () => console.log('http://localhost:4197/'));
