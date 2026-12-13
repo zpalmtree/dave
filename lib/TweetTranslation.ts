@@ -1,7 +1,7 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import {
     type APIEmbed, ContainerBuilder, escapeMarkdown, MediaGalleryBuilder, MediaGalleryItemBuilder,
-    MessageFlags, SeparatorBuilder, TextDisplayBuilder, time,
+    MessageFlags, SeparatorBuilder, TextDisplayBuilder,
 } from 'discord.js';
 import fetch from 'node-fetch';
 
@@ -113,6 +113,13 @@ function postDetails(post: Post) {
     const postUrl = `https://x.com/${user}/status/${post.id}`;
     const name = typeof post.author?.name === 'string' ? post.author.name.trim() : '';
     const byline = user === 'i' ? name || 'X post' : `${name} (@${user})`.trim();
+    const media = post.media?.all ?? [...(post.media?.photos ?? []), ...(post.media?.videos ?? [])];
+    return { user, postUrl, byline, media: media.slice(0, 4) };
+}
+
+// Uproar supports legacy embeds, but does not accept Discord components.
+function postCard({ post, text, language, quoted }: PostPart) {
+    const { user, postUrl, byline, media } = postDetails(post);
     const created = post.created_timestamp;
     // FxTwitter returns Unix seconds. Ignore invalid dates and millisecond values.
     const timestamp = typeof created === 'number' && Number.isSafeInteger(created) && created > 0 && created < 1e10
@@ -121,13 +128,6 @@ function postDetails(post: Post) {
     for (const [emoji, value] of [['💬', post.replies], ['🔁', post.reposts], ['❤️', post.likes], ['👁️', post.views]] as const) {
         if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) footer.push(`${emoji} ${compact.format(value)}`);
     }
-    const media = post.media?.all ?? [...(post.media?.photos ?? []), ...(post.media?.videos ?? [])];
-    return { user, postUrl, byline, timestamp, footer, media: media.slice(0, 4) };
-}
-
-// Uproar supports legacy embeds, but does not accept Discord components.
-function postCard({ post, text, language, quoted }: PostPart) {
-    const { user, postUrl, byline, timestamp, footer, media } = postDetails(post);
     const avatarUrl = post.author?.avatar_url;
     const avatar = typeof avatarUrl === 'string' && avatarUrl.length <= 2048
         && /^https:\/\/pbs\.twimg\.com\/profile_images\/(?:[\w-]+\/)*[\w-][\w.-]*$/.test(avatarUrl)
@@ -255,18 +255,13 @@ function galleryItem(item: Media, spoiler: boolean) {
 }
 
 function discordPart({ post, text, language, quoted }: PostPart) {
-    const { postUrl, byline, timestamp, footer, media } = postDetails(post);
+    const { postUrl, byline, media } = postDetails(post);
     const items = media.map(item => galleryItem(item, !!post.possibly_sensitive));
     const label = truncate(plainText(byline.replace(/[\[\]\\]/g, '').replace(/\s+/g, ' ')), 100) || 'X post';
     const heading = `${quoted ? '↳ ' : ''}**[${label}](${postUrl})**`;
-    // Wrap between metrics on narrow screens, keeping each emoji with its count.
-    const counts = footer.map(metric => metric.replace(' ', '\u00a0')).join('   ');
-    const stats = counts ? [`**${counts}**`] : [];
-    const note = [timestamp && time(timestamp, 'R'), language && `Translated from ${language}`]
-        .filter(Boolean).join(' · ');
-    if (note) stats.push(`-# ${note}`);
     const gallery = items.length ? new MediaGalleryBuilder().addItems(items) : null;
-    return { heading, text, gallery, footer: stats.join('\n') };
+    const footer = language ? `-# Translated from ${language}` : '';
+    return { heading, text, gallery, footer };
 }
 
 export async function discordTweetPreview(links: TweetLink[], request = fetch, translator = translate) {
@@ -286,7 +281,7 @@ export async function discordTweetPreview(links: TweetLink[], request = fetch, t
     });
     if (!cards.some(Boolean)) return null;
 
-    // A message has one shared text budget. Reserve headings, counts and any failed links first.
+    // A message has one shared text budget. Reserve headings, notes and any failed links first.
     const fallback = links.map(link => `[View post on X](${link.url.replace('fxtwitter.com', 'x.com')})`);
     let remaining = 4000;
     let bodies = 0;
