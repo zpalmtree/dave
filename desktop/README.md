@@ -1,5 +1,44 @@
 # Desktop video optimization changes
 
+## H3 dialogue checks
+
+The H3 compiler puts gestures and effects before the first spoken line of
+each shot. Multi-line shots carry voice and performance directions up front.
+The speaker bindings and dialogue tags retain the planned order and language.
+
+The recovery worker checks English speech in H3 and fast H3 scenes using
+local CPU transcription and voice activity detection. It skips source audio,
+silent shots without scripted dialogue, mixed-language scenes and LTX.
+An unexpected phrase, missing phrase, silence or speech at a vulnerable clip
+edge can trigger one fresh seed within the existing two-render limit. A
+second attempt can add a full scene's render time. The worker keeps the
+first reviewed take if the retry fails, scores worse or is inconclusive.
+Only issue codes and a penalty are saved with the take. Recognition is
+approximate and can miss individual words. If the checker is unavailable
+the worker logs a warning and continues. Set `VIDEO_H3_DIALOGUE_CHECK=0`
+to disable the check.
+
+Install in Ubuntu WSL with Python 3.10. The checker uses local files only.
+
+```bash
+env_dir="$HOME/.venvs/video-dialogue"
+python3 -m venv "$env_dir"
+"$env_dir/bin/python" -m pip install faster-whisper==1.2.1
+mkdir -p "$env_dir/model"
+revision=d1d751a5f8271d482d14ca55d9e2deeebbae577f
+for file in config.json tokenizer.json vocabulary.txt model.bin; do
+    curl -fsSL --retry 2 "https://huggingface.co/Systran/faster-whisper-small.en/resolve/$revision/$file" -o "$env_dir/model/$file"
+done
+python3 scripts/apply-video-dialogue-check-desktop.py --check
+python3 scripts/apply-video-dialogue-check-desktop.py
+```
+
+The Windows worker invokes `/home/zp/.venvs/video-dialogue/bin/python`
+through WSL. Set `VIDEO_DIALOGUE_PYTHON` to override that path. Run
+`test_video_dialogue_check` and `test_video_recovery` with the embedded
+Windows Python. Reload the supervised worker child during an idle dispatch
+hold and deploy both branches with `scripts/deploy-bots.sh --with-broker`.
+
 ## Silent mouth-motion refinement
 
 `video-mouth-motion.patch` adds a CPU post-pass to short, silent, isolated source
