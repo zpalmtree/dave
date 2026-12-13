@@ -258,11 +258,13 @@ function discordPart({ post, text, language, quoted }: PostPart) {
     const { postUrl, byline, timestamp, footer, media } = postDetails(post);
     const items = media.map(item => galleryItem(item, !!post.possibly_sensitive));
     const label = truncate(plainText(byline.replace(/[\[\]\\]/g, '').replace(/\s+/g, ' ')), 100) || 'X post';
-    const heading = `${quoted ? '↳ ' : ''}**[${label}](${postUrl})**` + (timestamp ? `\n-# ${time(timestamp, 'R')}` : '');
+    const heading = `${quoted ? '↳ ' : ''}**[${label}](${postUrl})**`;
     // Wrap between metrics on narrow screens, keeping each emoji with its count.
     const counts = footer.map(metric => metric.replace(' ', '\u00a0')).join('   ');
     const stats = counts ? [`**${counts}**`] : [];
-    if (language) stats.push(`-# Translated from ${language}`);
+    const note = [timestamp && time(timestamp, 'R'), language && `Translated from ${language}`]
+        .filter(Boolean).join(' · ');
+    if (note) stats.push(`-# ${note}`);
     const gallery = items.length ? new MediaGalleryBuilder().addItems(items) : null;
     return { heading, text, gallery, footer: stats.join('\n') };
 }
@@ -275,7 +277,7 @@ export async function discordTweetPreview(links: TweetLink[], request = fetch, t
         try {
             const parts = posts.map(discordPart);
             if (posts[0].post.quote && parts.length === 1) {
-                parts[0].footer += '\n-# Quoted post unavailable';
+                parts[0].footer = [parts[0].footer, '-# Quoted post unavailable'].filter(Boolean).join('\n');
             }
             return parts;
         } catch {
