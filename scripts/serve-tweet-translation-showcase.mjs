@@ -45,6 +45,8 @@ const posts = {
         replies:430900, reposts:1175000, likes:28400000, views:121000000}],
     121: ['en', 'Bring a jacket today.', '', {quote:{...quote,media:{}}}],
     122: ['en', 'This is why we got up at five.', '', {author:ridge, quote:morning}],
+    123: ['fr', 'La vue ce matin.', 'The view this morning.', {created_timestamp:null}],
+    124: ['en', 'Meet us at the south gate.', '', {created_timestamp:null, replies:null, reposts:null, likes:null, views:null}],
     109: ['fr', 'Quel temps !', 'What weather!', {quote: {type:'tombstone'}}],
     110: ['fr', 'Voici les icônes du jour.', 'Here are today’s icons.', {media:{all:photos}}],
     111: ['es', 'El tiempo por la tarde.', 'The afternoon forecast.', {media:{all:photos.slice(2)}, quote}],
@@ -88,8 +90,8 @@ async function example(title, description, ids, mode) {
 
 const [sample, ...cases] = await Promise.all([
     example('Quoted photo', 'Sample post with a fixed demo clock. Photo from Unsplash.', [122]),
-    example('English translation', 'The time refers to the original post.', [101]),
-    example('Quoted post', 'Each author has a timestamp and counts.', [121]),
+    example('English translation', 'The post time and language share one line below the counts.', [101]),
+    example('Quoted post', 'The original and quote each have their own footer.', [121]),
     example('No timestamp', 'The author link stays visible when the date is missing.', [117]),
     example('Long name and large counts', 'Each emoji stays with its count on narrow screens.', [119]),
     example('Quoted video', 'The video follows the translated quote.', [113]),
@@ -104,7 +106,9 @@ const [sample, ...cases] = await Promise.all([
     example('Media only', 'A photo without a translatable caption.', [104]),
     example('Multiple links', 'One message contains a card for each post.', [102, 103]),
     example('Partial lookup', 'The unavailable post keeps its link.', [102, 106]),
-    example('No counts', 'The post ends after the caption.', [118]),
+    example('No counts', 'The time appears directly below the caption.', [118]),
+    example('Translation without a date', 'Only the source language appears below the counts.', [123]),
+    example('No date or counts', 'The post ends after the caption.', [124]),
     example('Already in English', 'There is no translation label.', [102]),
     example('Missing quote', 'The translated post stays readable.', [109]),
     example('Mentions disabled', 'The bot disables pings and strips extra URLs.', [105]),
@@ -145,10 +149,10 @@ function render(c) {
         case ComponentType.Separator: return '<hr>';
         case ComponentType.TextDisplay:
             return c.content.split('\n').map(line => {
-                const timestamp = /^-# <t:(\d+):R>$/.exec(line);
+                const timestamp = /^-# <t:(\d+):R>(.*)$/.exec(line);
                 if (timestamp) {
                     const date = moment.unix(Number(timestamp[1]));
-                    return `<time datetime="${date.toISOString()}" title="${dateFormat.format(date.toDate())}">${date.from(now)}</time>`;
+                    return `<footer><time datetime="${date.toISOString()}" title="${dateFormat.format(date.toDate())}">${date.from(now)}</time>${escape(timestamp[2])}</footer>`;
                 }
                 if (line.startsWith('-# ')) return `<footer>${escape(line.slice(3))}</footer>`;
                 const heading = /^(↳ )?\*\*\[([^\]]+)\]\(https:\/\/x\.com\/\w+\/status\/\d+\)\*\*$/.exec(line);
@@ -185,7 +189,7 @@ p{margin:0 0 16px;color:#4d605d}main{display:grid;grid-template-columns:repeat(2
 article{border-top:1px solid #b6c7be;padding-top:14px}h2{margin:0 0 6px;font-size:19px}
 section{background:#2d2f36;color:#f3f3f5;border-radius:6px;border-left:4px solid #858bff;padding:14px;overflow-wrap:anywhere;font-size:15px}
 section+section,.link{margin-top:8px}code,strong{color:#bfcfff}.link{display:block;color:#285951}section div+div{margin-top:4px}hr{border:0;border-top:1px solid #50535a;margin:12px 0}
-time{display:block;width:fit-content;padding:0 3px;background:#45474e;border-radius:3px;color:#d6d8de;font-size:12px;margin:2px 0 5px}.counts{display:block;color:inherit;white-space:pre-wrap;margin-top:8px}
+time{white-space:nowrap;padding:0 3px;background:#45474e;border-radius:3px;color:#d6d8de}.counts{display:block;color:inherit;white-space:pre-wrap;margin-top:8px}
 figure{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;margin:10px 0;overflow:hidden;border-radius:6px}
 figure[data-count="1"]{grid-template-columns:1fr}figure img{background:#40434b;object-fit:none;width:100%;height:100%;min-height:84px;max-height:128px}
 figure[data-count="3"] img:first-child{grid-row:span 2;max-height:none}video{background:#111;aspect-ratio:16/9;width:100%;align-self:center}

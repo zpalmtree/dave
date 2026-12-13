@@ -37,17 +37,19 @@ Share an X or Twitter post link in an ordinary Discord message. The bot uses
 FxTwitter for post data and sends one card per post. The original appears
 first, followed by the quoted post below a divider. Each author’s name links
 to the source. The name and caption use the full width without an avatar.
-When the post date is available, the card shows how long ago the author
-posted, such as “8 hours ago.” Photos, videos and GIFs appear under their
-own caption, followed by bold reply, repost, like and view counts.
+Photos, videos and GIFs appear under their own caption, followed by bold
+reply, repost, like and view counts. When the date is available, each
+post’s footer shows how long ago it was published. The source language
+appears on the same line for translations, as in “8 hours ago · Translated
+from French.”
 
 The bot sends only non-English public post text to Gemini. The English
-translation replaces that caption and includes a language label. The bot
-checks up to four distinct links, skips translation for captions longer than
-4,000 characters, and shortens long captions to fit Discord. If no card can
-be built, the regular FxTwitter preview remains available. In a mixed batch
-unavailable or extra posts have links to X. The sender can remove the preview
-with ❌ for one minute. Uproar keeps its legacy embeds.
+translation replaces that caption. The bot checks up to four distinct links,
+skips translation for captions longer than 4,000 characters, and shortens
+long captions to fit Discord. If no card can be built, the regular FxTwitter
+preview remains available. In a mixed batch, unavailable or extra posts have
+links to X. The sender can remove the preview with ❌ for one minute.
+Uproar keeps its legacy embeds.
 
 Run `yarn build && node scripts/serve-tweet-translation-showcase.mjs` to
 [preview sample messages](http://localhost:4197/) or [view a quoted photo](http://localhost:4197/avatars).

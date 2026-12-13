@@ -243,7 +243,7 @@ const quoteByline = '↳ **[Birds (@\u2060bird)](https://x.com/bird/status/123)*
 const allComponents = components => components.flatMap(c =>
     [c, ...allComponents(c.components ?? []), ...(c.accessory ? [c.accessory] : [])]);
 
-test('Discord keeps linked names, relative times, galleries and bold counts on each side of the divider without avatars', async () => {
+test('Discord puts each post’s relative time below its bold counts on its own side of the divider', async () => {
     for (const [own, attached] of [[[],[clip]], [[mp4],[]], [[mp4],[clip]], [[],[]],
         [[photo,mp4],[clip,photo]], [Array(4).fill(photo),Array(4).fill(photo)]]) {
         const called = [];
@@ -265,15 +265,16 @@ test('Discord keeps linked names, relative times, galleries and bold counts on e
         const divider = parts.findIndex(c => c.type === ComponentType.Separator);
         assert.equal(divider, own.length ? 3 : 2);
         assert.equal(parts[divider].divider, true);
-        for (const [group, media, caption, stats] of [
-            [parts.slice(0,divider), own, byline + '\n-# <t:1700000000:R>\nThis worked last time',
-                '**💬\u00a04   🔁\u00a042   ❤️\u00a0453   👁️\u00a04.71M**'],
-            [parts.slice(divider+1), attached, quoteByline + '\n-# <t:1699990000:R>\nGood morning',
-                '**❤️\u00a00**\n-# Translated from Spanish'],
+        for (const [group, media, caption, footer] of [
+            [parts.slice(0,divider), own, byline + '\nThis worked last time',
+                '**💬\u00a04   🔁\u00a042   ❤️\u00a0453   👁️\u00a04.71M**\n-# <t:1700000000:R>'],
+            [parts.slice(divider+1), attached, quoteByline + '\nGood morning',
+                '**❤️\u00a00**\n-# <t:1699990000:R> · Translated from Spanish'],
         ]) {
             assert.equal(group[0].type, ComponentType.TextDisplay);
             assert.equal(group[0].content, caption);
-            assert.equal(group.at(-1).content, stats);
+            assert.equal(group.at(-1).type, ComponentType.TextDisplay);
+            assert.equal(group.at(-1).content, footer);
             assert.equal(group.length, media.length ? 3 : 2);
             if (media.length) {
                 assert.equal(group[1].type, ComponentType.MediaGallery);
@@ -293,7 +294,19 @@ test('Discord ignores profile pictures on text and media posts even when the aut
     }
 });
 
-test('Discord omits missing or invalid dates and counts', async () => {
+test('Discord shows the time in the footer even without counts or a caption', async () => {
+    const fields = {created_timestamp:1700000000, likes:null, replies:null};
+    const translated = await discord(fields);
+    assert.deepEqual(translated.components[0].components.map(c => c.content),
+        [byline + '\nHello!', '-# <t:1700000000:R> · Translated from Chinese']);
+    const mediaOnly = await discord({...fields, lang:'en', text:'', media:{all:[photo]}});
+    const parts = mediaOnly.components[0].components;
+    assert.deepEqual(parts.map(p => p.type), [ComponentType.TextDisplay, ComponentType.MediaGallery, ComponentType.TextDisplay]);
+    assert.equal(parts[0].content, byline);
+    assert.equal(parts[2].content, '-# <t:1700000000:R>');
+});
+
+test('Discord omits missing or invalid dates without leaving a separator or empty footer', async () => {
     for (const created_timestamp of [undefined, -1, 1700000000000, 1.5, '1700000000']) {
         const payload = await discord({ created_timestamp, likes:null, replies:null });
         const [caption, note] = payload.components[0].components;
@@ -301,8 +314,8 @@ test('Discord omits missing or invalid dates and counts', async () => {
         assert.doesNotMatch(caption.content, /<t:/);
         assert.equal(note.content, '-# Translated from Chinese');
     }
-    const dated = await discord({author:quote.author, created_timestamp:1700000000});
-    assert.match(dated.components[0].components[0].content, /<t:1700000000:R>/);
+    const missing = await discord({lang:'en', text:'Hello!', likes:null, replies:null, quote:{type:'tombstone'}});
+    assert.equal(missing.components[0].components.at(-1).content, '-# Quoted post unavailable');
     const mediaOnly = await discord({text:'', lang:'en', likes:null, replies:null, media:{all:[photo]}});
     const parts = mediaOnly.components[0].components;
     assert.deepEqual(parts.map(p => p.type), [ComponentType.TextDisplay, ComponentType.MediaGallery]);
