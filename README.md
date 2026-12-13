@@ -38,8 +38,9 @@ FxTwitter preview immediately. If the post or its quoted post is in another
 language, the bot sends the non-English public text to Gemini. It then edits
 the same message so the translation replaces the original caption. Click the
 author to open the original post. Each card shows the available counts for
-replies, reposts, likes and views. Photos appear on the cards, and videos
-and GIFs use FxTwitter gallery links. English-only posts and failed lookups
+replies, reposts, likes and views. Up to four photos share one gallery per
+post, with a separate gallery for quoted photos. Videos and GIFs use
+FxTwitter gallery links. English-only posts and failed lookups
 or translations keep the regular preview. The sender can remove the bot
 message with ❌ for one minute.
 
