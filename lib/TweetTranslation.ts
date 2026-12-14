@@ -7,6 +7,7 @@ import fetch from 'node-fetch';
 
 import { AI_MODELS } from './AIModels.js';
 import { config } from './Config.js';
+import { isTwitterGifVideoUrl } from './GifVideo.js';
 import { recordTokenSpend } from './TokenSpend.js';
 import { isTwitterImageUrl, isTwitterVideoUrl } from './TwitterVideo.js';
 
@@ -243,19 +244,26 @@ function limitEmbedText(embeds: APIEmbed[]) {
 
 function galleryItem(item: Media, spoiler: boolean) {
     let url = item.url;
-    if (item.type === 'photo') {
+    let isImage = item.type === 'photo';
+    if (isImage) {
         if (!url || !isTwitterImageUrl(url)) throw new Error('Invalid photo URL');
     } else if (item.type === 'video' || item.type === 'gif') {
-        // Use a direct MP4, never an HTML gallery page or an HLS playlist.
+        // Resolve the Twitter MP4 first, including GIFs supplied only as format variants.
         if (!url || !isTwitterVideoUrl(url)) {
             url = item.formats?.filter(f => f.url && isTwitterVideoUrl(f.url))
                 .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0]?.url;
         }
         if (!url) throw new Error('Missing MP4');
+        // Discord plays MP4s once. FxTwitter serves the same GIF as a looping animated WebP.
+        if (isTwitterGifVideoUrl(url)) {
+            url = 'https://gif.fxtwitter.com' + new URL(url).pathname.replace(/\.mp4$/i, '.webp');
+            isImage = true;
+        }
     } else throw new Error('Unsupported post media');
     const entry = new MediaGalleryItemBuilder().setURL(url).setSpoiler(spoiler);
-    if (typeof item.alt_text === 'string' && item.alt_text.trim()) entry.setDescription(truncate(item.alt_text, 1000));
-    return entry;
+    const description = typeof item.alt_text === 'string' && item.alt_text.trim() ? truncate(item.alt_text, 1000) : undefined;
+    if (description) entry.setDescription(description);
+    return { entry, image: isImage && !spoiler ? { url, description } : undefined };
 }
 
 function discordPart({ post, text, quoted }: PostPart, missingQuote: boolean) {
@@ -271,18 +279,17 @@ function discordPart({ post, text, quoted }: PostPart, missingQuote: boolean) {
         const attribution = [display, handle].filter(Boolean).join(' ') || 'X post';
         heading = `>>> **[Quoting](${postUrl}) ${attribution}**`;
     }
-    const singlePhoto = items.length === 1 && media[0].type === 'photo' && !post.possibly_sensitive;
-    const photo = singlePhoto ? items[0].toJSON() : null;
-    const gallery = items.length ? new MediaGalleryBuilder().addItems(items) : null;
+    const image = items.length === 1 ? items[0].image : undefined;
+    const gallery = items.length ? new MediaGalleryBuilder().addItems(items.map(item => item.entry)) : null;
     const footer = missingQuote ? '>>> *Quoted post unavailable*' : '';
-    return { author, heading, text, gallery, footer, photo };
+    return { author, heading, text, gallery, footer, image };
 }
 
-// One native embed can carry both captions and one non-spoiler photo.
+// A native embed keeps the author's small icon with one non-spoiler photo or looping GIF.
 function discordEmbed([main, quote]: ReturnType<typeof discordPart>[], limit: number): APIEmbed | null {
     if (main.gallery && quote?.gallery) return null;
     const owner = quote?.gallery ? quote : main;
-    if (owner.gallery && !owner.photo) return null;
+    if (owner.gallery && !owner.image) return null;
 
     // Reserve the full attribution before shortening either caption. A short
     // caption leaves the unused space available to the other one.
@@ -291,12 +298,11 @@ function discordEmbed([main, quote]: ReturnType<typeof discordPart>[], limit: nu
     const available = Math.min(4096, limit - main.author.name.length) - middle.length;
     const quoteText = truncate(quote?.text ?? '', Math.max(Math.floor(available / 2), available - main.text.length));
     const description = truncate(main.text, available - quoteText.length) + middle + quoteText;
-    const photo = owner.photo;
     return {
         color: DISCORD_ACCENT, author: main.author, description: description || undefined,
-        // Replies use the embed URL to find the post that owns the photo.
+        // Replies use the embed URL to find the post that owns the media.
         url: owner.author.url,
-        image: photo ? { url: photo.media.url, description: photo.description ?? undefined } : undefined,
+        image: owner.image,
     };
 }
 

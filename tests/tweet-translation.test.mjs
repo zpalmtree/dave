@@ -390,7 +390,7 @@ test('Discord keeps the linked name when an icon is absent or untrusted', async 
     }
 });
 
-test('Discord keeps the inline gallery for videos, GIFs, spoilers and multiple photos', async () => {
+test('Discord keeps the inline gallery for videos, unrecognized GIF paths, spoilers and multiple photos', async () => {
     for (const media of [[mp4], [{...mp4,type:'gif'}], [photo,photo], [photo]]) {
         const spoiler = media.length === 1 && media[0] === photo;
         const result = await discord({media:{all:media}, possibly_sensitive:spoiler});
@@ -403,6 +403,66 @@ test('Discord keeps the inline gallery for videos, GIFs, spoilers and multiple p
         assert.ok(gallery.items.every(item => item.spoiler === spoiler));
         assert.doesNotMatch(JSON.stringify(result), /profile_images/);
     }
+});
+
+const gif = {type:'gif', url:'https://video.twimg.com/tweet_video/HZd-HA7XYAANOUT.mp4?tag=1',
+    duration:0, alt_text:'A reaction'};
+const loopUrl = 'https://gif.fxtwitter.com/tweet_video/HZd-HA7XYAANOUT.webp';
+
+test('Discord keeps the small avatar and loops a single GIF from the post or its quote', async () => {
+    const media = {all:[gif]};
+    for (const [fields, expected] of [
+        [{media}, id],
+        [{media, text:'', quote:{...quote, media:{}}}, id],
+        [{quote:{...quote, media}}, quote.id],
+    ]) {
+        const result = await discord(fields);
+        const card = EmbedBuilder.from(result.embeds[0]).toJSON();
+        assert.deepEqual(card.author, {name:'Park Watch (@example)', url, icon_url:author.avatar_url});
+        assert.deepEqual(card.image, {url:loopUrl, description:gif.alt_text});
+        assert.equal(card.url, expected === id ? url : quoteUrl);
+        if (fields.quote) assert.ok(card.description.includes(quoteByline));
+        const source = await twitterPostFromMessage({embeds:[card]}, async endpoint => {
+            assert.equal(endpoint, 'https://api.fxtwitter.com/2/status/' + expected);
+            return status({id:expected, media:{videos:[gif]}});
+        });
+        assert.equal(source.clip.clip_url, gif.url);
+    }
+    const hidden = await discord({media, possibly_sensitive:true});
+    const item = hidden.components[0].components[1].items[0];
+    assert.equal(item.media.url, loopUrl);
+    assert.equal(item.spoiler, true);
+});
+
+test('Discord loops GIFs above quoted photos and keeps the original MP4 available to replies', async () => {
+    const result = await discord({lang:'und', text:'', media:{all:[gif]}, quote});
+    const [heading, gallery, quoted] = result.components[0].components;
+    assert.equal(heading.content, byline);
+    assert.equal(gallery.type, ComponentType.MediaGallery);
+    assert.equal(gallery.items[0].media.url, loopUrl);
+    assert.equal(gallery.items[0].description, gif.alt_text);
+    assert.equal(gallery.items[0].spoiler, false);
+    assert.ok(quoted.content.startsWith(quoteByline));
+    const message = {author:{id:'bot'}, client:{user:{id:'bot'}},
+        components:result.components.map(c => new ContainerComponent(c))};
+    const source = await twitterPostFromMessage(message, async endpoint => {
+        assert.equal(endpoint, 'https://api.fxtwitter.com/2/status/' + id);
+        return status({media:{videos:[gif]}});
+    });
+    assert.equal(source.clip.clip_url, gif.url);
+});
+
+test('Discord loops quoted GIF variants in place and leaves ordinary videos playable', async () => {
+    const gif = {type:'gif', formats:[
+        {url:'https://video.twimg.com.evil.test/tweet_video/wrong.mp4', bitrate:9000},
+        {url:'https://video.twimg.com/tweet_video/a_b-1.mp4?tag=2#fragment', bitrate:0},
+    ]};
+    const result = await discord({quote:{...quote, possibly_sensitive:true, media:{all:[mp4, gif, photo, clip]}}});
+    const items = result.components[0].components[2].items;
+    assert.deepEqual(items.map(i => i.media.url),
+        [mp4.url, 'https://gif.fxtwitter.com/tweet_video/a_b-1.webp', photo.url, clip.url]);
+    assert.ok(items.every(i => i.spoiler));
+    assert.equal(await discord({media:{all:[{type:'gif', url:gif.formats[0].url}]}}), null);
 });
 
 test('Discord selects one layout for the batch, keeps all links, and respects the shared embed text budget', async () => {

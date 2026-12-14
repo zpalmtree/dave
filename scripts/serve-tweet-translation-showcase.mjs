@@ -19,6 +19,8 @@ const quote = { type:'status', id:'120', text:'雨が降りそうです。', lan
         avatar_url:'https://pbs.twimg.com/profile_images/120/cloudy-day-3.png'}, media:{all:photos.slice(0, 2)} };
 const rabbit = {type:'video', url:'https://video.twimg.com/demo/rabbit.mp4'};
 const flower = {type:'video', url:'https://video.twimg.com/demo/flower.mp4'};
+const marmot = {type:'gif', url:'https://video.twimg.com/tweet_video/marmot.mp4?tag=1',
+    duration:0, alt_text:'A marmot stands up and calls out.'};
 const videoQuote = {...quote, text:'今朝、花が咲きました。', media:{all:[flower]}};
 const ridge = {screen_name:'ridge', name:'Ridge Journal', avatar_url:'https://pbs.twimg.com/profile_images/122/00507.png'};
 const notes = {screen_name:'fieldnotes', name:'Field Notes', avatar_url:'https://pbs.twimg.com/profile_images/125/01496.png'};
@@ -47,6 +49,11 @@ const posts = {
     124: ['en', 'Plan for rain.', '', {quote:{...quote, lang:'en', text:'Light showers this morning.\nHeavy rain after lunch.', media:{}}}],
     126: ['en', 'The view at six.', '', {author:ridge, media:{all:[sunrise]}, quote:{...quote,media:{}}}],
     127: ['en', 'Two views of the park.', '', {author:ridge, media:{all:[sunrise]}, quote:{...quote,media:{all:[photos[1]]}}}],
+    128: ['und', '', '', {media:{all:[marmot]}, quote:{...quote, lang:'en', text:'More rain this weekend.', media:{}}}],
+    129: ['en', 'Found my new alarm clock.', '', {quote:{...quote, lang:'en',
+        text:'Good morning from the lookout.', media:{all:[marmot]}}}],
+    130: ['en', 'The lookout has a new ranger.', '', {author:ridge, media:{all:[marmot]}}],
+    131: ['en', 'From the trail camera.', '', {possibly_sensitive:true, media:{all:[marmot]}}],
     109: ['fr', 'Quel temps !', 'What weather!', {quote: {type:'tombstone'}}],
     110: ['fr', 'Voici les icônes du jour.', 'Here are today’s icons.', {media:{all:photos}}],
     111: ['es', 'El tiempo por la tarde.', 'The afternoon forecast.', {media:{all:photos.slice(2)}, quote}],
@@ -90,8 +97,12 @@ async function example(title, description, ids, mode) {
     return {title, description, output};
 }
 
-const [sample, ...cases] = await Promise.all([
+const [sample, loop, ...cases] = await Promise.all([
     example('Quoted photo', 'Sample post with a photo from Unsplash.', [122]),
+    example('Looping GIF', 'A single GIF keeps the author’s avatar and repeats when GIF autoplay is enabled.', [130]),
+    example('GIF reaction', 'The original author’s reaction appears below the quoted text.', [128]),
+    example('Quoted GIF', 'An animation in a quote follows the quoted caption.', [129]),
+    example('Sensitive GIF', 'Discord hides the animation behind a spoiler.', [131]),
     example('Already in English', 'The card shows the author and caption.', [102]),
     example('English translation', 'The English caption replaces the original text.', [101]),
     example('Single photo', 'A small avatar appears beside the author’s name.', [118]),
@@ -129,7 +140,7 @@ const [sample, ...cases] = await Promise.all([
 ]);
 const revision = execFileSync('git', ['rev-parse', '--short', 'HEAD'], {encoding:'utf8'}).trim();
 const hash = createHash('sha256');
-for (const file of ['ConvertTwitterLinks', 'TweetTranslation']) hash.update(readFileSync(new URL(`../dist/${file}.js`, import.meta.url)));
+for (const file of ['ConvertTwitterLinks', 'TweetTranslation', 'GifVideo']) hash.update(readFileSync(new URL(`../dist/${file}.js`, import.meta.url)));
 const escape = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 // Map fixture CDN URLs to local sample assets and MDN's demonstration videos.
 const icons = new Map([...photos.map(p => p.url), author.avatar_url].map(url =>
@@ -140,6 +151,11 @@ const photoId = '1470252649378-9c29740c9fa8';
 const localPhoto = new URL(`../artifacts/tweet-options/${photoId}.jpg`, import.meta.url);
 icons.set(sunrise.url, existsSync(localPhoto) ? 'data:image/jpeg;base64,' + readFileSync(localPhoto).toString('base64')
     : `https://images.unsplash.com/photo-${photoId}?auto=format&amp;fit=crop&amp;w=640&amp;q=80`);
+// Stand in for FxTwitter's animated WebP with a local looping fixture.
+const loopUrl = 'https://gif.fxtwitter.com/tweet_video/marmot.webp';
+const animation = execFileSync('ffmpeg', ['-v','error','-nostdin','-ignore_loop','1','-i','images/hog.gif',
+    '-c:v','libwebp_anim','-threads','1','-loop','0','-f','webp','pipe:1'], {timeout:10_000});
+icons.set(loopUrl, '/marmot.webp');
 const videos = new Map([
     [rabbit.url, ['rabbit.mp4','https://mdn.github.io/learning-area/html/multimedia-and-embedding/video-and-audio-content/rabbit320.mp4']],
     [flower.url, ['flower.mp4','https://developer.mozilla.org/shared-assets/videos/flower.mp4']],
@@ -175,7 +191,7 @@ function render(c) {
                     const [name, remote] = video;
                     return `<video controls muted playsinline preload="metadata" src="${files.has('/'+name)?'/'+name:remote}"></video>`;
                 }
-                const classes = [spoiler && 'spoiler', media.url === sunrise.url && 'photo'].filter(Boolean).join(' ');
+                const classes = [spoiler && 'spoiler', [sunrise.url, loopUrl].includes(media.url) && 'photo'].filter(Boolean).join(' ');
                 return `<img class="${classes}" src="${icons.get(media.url)}" alt="${escape(description || 'Weather icon').replaceAll('"','&quot;')}">`;
             }).join('') + '</figure>';
         default: throw new Error('Unexpected preview component');
@@ -204,9 +220,9 @@ small,code{font:13px/1.45 ui-monospace,Consolas,monospace}small{color:#45685e;le
 h1{font:normal clamp(36px,5vw,60px)/1.1 Georgia,serif;letter-spacing:-.04em;margin:14px 0}
 p{margin:0 0 16px;color:#4d605d}main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px 36px;margin-top:32px}
 article{border-top:1px solid #b6c7be;padding-top:14px}h2{margin:0 0 6px;font-size:19px}
-section{background:#2d2f36;color:#f3f3f5;border-radius:6px;border-left:4px solid #858bff;padding:14px;overflow-wrap:anywhere;font-size:15px}
-section+section,.link{margin-top:8px}code,strong,blockquote span{color:#bfcfff}.link{display:block;color:#285951}section div+div{margin-top:4px}
-blockquote{margin:12px 0 0;padding-left:12px;border-left:4px solid #555963;white-space:pre-wrap}
+section{background:#393a41;color:#f3f3f5;border-radius:6px;border-left:4px solid #858bff;padding:14px;overflow-wrap:anywhere;font-size:15px}
+section+section,.link{margin-top:8px}code,strong,blockquote span{color:#76aff6}.link{display:block;color:#285951}section div+div{margin-top:4px}
+blockquote{margin:12px 0 0;padding-left:12px;border-left:4px solid #5b5c65;color:#c7c8ce;white-space:pre-wrap}
 .caption blockquote:first-child{margin-top:0}
 .embed header{display:flex;align-items:center;gap:8px}.embed strong{font-size:14px;color:#fff}
 .avatar{width:24px;height:24px;flex:none;object-fit:cover;border-radius:50%;background:#40434b}
@@ -225,17 +241,19 @@ article:has(>section:nth-of-type(4))>:is(h2,p){grid-column:1/-1}
 article:has(>section:nth-of-type(4))>section{margin:0 0 16px}}
 @media(max-width:760px){main{grid-template-columns:minmax(0,1fr)}body{padding:24px 5%}}
 </style><body class="${single ? 'single' : ''}"><nav><small>DAVE &amp; SLUGLICIOUS / ${build}</small>
-${single ? '<a href="/">All previews →</a>' : '<a href="/avatars">Quoted photo →</a>'}</nav>
+${single ? '<a href="/">All previews →</a>' : '<a href="/avatars">Quoted photo →</a><a href="/gifs">Looping GIF →</a>'}</nav>
 <h1>${title}</h1>${content}
 <script>const videos=document.querySelectorAll('video');for(const v of videos)v.onplay=()=>{for(const other of videos)if(v!==other)other.pause()}</script></body></html>`;
 }
 const pages = new Map([
     ['/', page('Tweet previews', `<p>Sample posts use the bot’s Discord embeds and components. Videos from MDN start muted.</p>
-        <main>${cases.map(({title,description,output}) => `<article><h2>${title}</h2>
+        <main>${[loop, ...cases].map(({title,description,output}) => `<article><h2>${title}</h2>
         <p>${escape(description)}</p>${format(output)}</article>`).join('')}</main>`)],
     ['/avatars', page(sample.title, `<main>${format(sample.output)}</main><aside>${escape(sample.description)}</aside>`, true)],
+    ['/gifs', page(loop.title, `<main>${format(loop.output)}</main><aside>${escape(loop.description)}</aside>`, true)],
 ]);
 createServer((req, res) => {
+    if (req.url === '/marmot.webp') return res.writeHead(200, {'Content-Type':'image/webp'}).end(animation);
     const video = files.get(req.url);
     if (video) {
         // Chrome requests metadata and seek positions separately, even for short clips.
