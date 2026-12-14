@@ -54,6 +54,8 @@ const posts = {
         text:'Good morning from the lookout.', media:{all:[marmot]}}}],
     130: ['en', 'The lookout has a new ranger.', '', {author:ridge, media:{all:[marmot]}}],
     131: ['en', 'From the trail camera.', '', {possibly_sensitive:true, media:{all:[marmot]}}],
+    132: ['und', '', '', {author:{...author, name:'Park Watch 🏳️‍⚧️'}, media:{all:[flower]}}],
+    133: ['en', 'Two views from the trail.', '', {author:{name:'Park Watch 🌲'}, media:{all:photos.slice(0,2)}}],
     109: ['fr', 'Quel temps !', 'What weather!', {quote: {type:'tombstone'}}],
     110: ['fr', 'Voici les icônes du jour.', 'Here are today’s icons.', {media:{all:photos}}],
     111: ['es', 'El tiempo por la tarde.', 'The afternoon forecast.', {media:{all:photos.slice(2)}, quote}],
@@ -97,8 +99,10 @@ async function example(title, description, ids, mode) {
     return {title, description, output};
 }
 
-const [sample, loop, ...cases] = await Promise.all([
+const [sample, emoji, missingHandle, loop, ...cases] = await Promise.all([
     example('Quoted photo', 'Sample post with a photo from Unsplash.', [122]),
+    example('Emoji in the name', 'The name keeps its emoji. The handle links to the original post.', [132]),
+    example('Missing handle', 'The link still opens the post when the author has no handle.', [133]),
     example('Looping GIF', 'A single GIF keeps the author’s avatar and repeats when GIF autoplay is enabled.', [130]),
     example('GIF reaction', 'The original author’s reaction appears below the quoted text.', [128]),
     example('Quoted GIF', 'An animation in a quote follows the quoted caption.', [129]),
@@ -168,8 +172,8 @@ for (const [name] of videos.values()) {
 function renderText(content) {
     const [body, quote] = content.split(/(?:^|\n\n)>>> /);
     const text = body ? body.split('\n').map(line => {
-        const heading = /^\*\*\[([^\]]+)\]\(https:\/\/x\.com\/\w+\/status\/\d+\)\*\*$/.exec(line);
-        if (heading) return `<div><strong>${escape(heading[1])}</strong></div>`;
+        const heading = /^\*\*(?:([^\[\]]+) )?\[([^\]]+)\]\(https:\/\/x\.com\/\w+\/status\/\d+\)\*\*$/.exec(line);
+        if (heading) return `<div><b>${heading[1] ? escape(heading[1]) + ' ' : ''}<strong>${escape(heading[2])}</strong></b></div>`;
         return '<div>' + escape(line).replace(/^\[View post on X\]\(https:\/\/x\.com\/\w+\/status\/\d+\)$/, '<span class="link">View post on X</span>') + '</div>';
     }).join('') : '';
     if (!quote) return text;
@@ -241,16 +245,17 @@ article:has(>section:nth-of-type(4))>:is(h2,p){grid-column:1/-1}
 article:has(>section:nth-of-type(4))>section{margin:0 0 16px}}
 @media(max-width:760px){main{grid-template-columns:minmax(0,1fr)}body{padding:24px 5%}}
 </style><body class="${single ? 'single' : ''}"><nav><small>DAVE &amp; SLUGLICIOUS / ${build}</small>
-${single ? '<a href="/">All previews →</a>' : '<a href="/avatars">Quoted photo →</a><a href="/gifs">Looping GIF →</a>'}</nav>
+${single ? '<a href="/">All previews →</a>' : '<a href="/avatars">Quoted photo →</a><a href="/gifs">Looping GIF →</a><a href="/emoji">Emoji in names →</a>'}</nav>
 <h1>${title}</h1>${content}
 <script>const videos=document.querySelectorAll('video');for(const v of videos)v.onplay=()=>{for(const other of videos)if(v!==other)other.pause()}</script></body></html>`;
 }
 const pages = new Map([
     ['/', page('Tweet previews', `<p>Sample posts use the bot’s Discord embeds and components. Videos from MDN start muted.</p>
-        <main>${[loop, ...cases].map(({title,description,output}) => `<article><h2>${title}</h2>
+        <main>${[emoji, missingHandle, loop, ...cases].map(({title,description,output}) => `<article><h2>${title}</h2>
         <p>${escape(description)}</p>${format(output)}</article>`).join('')}</main>`)],
     ['/avatars', page(sample.title, `<main>${format(sample.output)}</main><aside>${escape(sample.description)}</aside>`, true)],
     ['/gifs', page(loop.title, `<main>${format(loop.output)}</main><aside>${escape(loop.description)}</aside>`, true)],
+    ['/emoji', page(emoji.title, `<main>${format(emoji.output)}</main><aside>${escape(emoji.description)}</aside>`, true)],
 ]);
 createServer((req, res) => {
     if (req.url === '/marmot.webp') return res.writeHead(200, {'Content-Type':'image/webp'}).end(animation);

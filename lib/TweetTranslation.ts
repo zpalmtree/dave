@@ -266,18 +266,28 @@ function galleryItem(item: Media, spoiler: boolean) {
     return { entry, image: isImage && !spoiler ? { url, description } : undefined };
 }
 
+function bylineText(value: string) {
+    return truncate(plainText(value.replace(/[\[\]\\]/g, '').replace(/\s+/g, ' ')), 100);
+}
+
 function discordPart({ post, text, quoted }: PostPart, missingQuote: boolean) {
     const { user, name, postUrl, byline, avatar, media } = postDetails(post);
     const items = media.map(item => galleryItem(item, !!post.possibly_sensitive));
     const authorName = byline.replace(/https?:\/\/\S+/gi, '').replace(/\s+/g, ' ').trim() || 'X post';
     const author = { name: truncate(authorName, 256), url: postUrl, icon_url: avatar };
-    const label = truncate(plainText(authorName.replace(/[\[\]\\]/g, '')), 100) || 'X post';
-    let heading = `**[${label}](${postUrl})**`;
+    const label = bylineText(authorName) || 'X post';
+    let heading: string;
     if (quoted) {
         const display = truncate(plainText(name.replace(/\s+/g, ' ')), 100);
         const handle = user === 'i' ? '' : `([@\u2060${user}](https://x.com/${user}))`;
         const attribution = [display, handle].filter(Boolean).join(' ') || 'X post';
         heading = `>>> **[Quoting](${postUrl}) ${attribution}**`;
+    } else if (/[\p{Extended_Pictographic}\p{Emoji_Presentation}\u20e3]/u.test(label)) {
+        // Discord prints the raw Markdown if an emoji is inside a masked link.
+        const handle = user === 'i' ? 'X post' : `(@\u2060${user})`;
+        heading = `**${bylineText(name)} [${handle}](${postUrl})**`;
+    } else {
+        heading = `**[${label}](${postUrl})**`;
     }
     const image = items.length === 1 ? items[0].image : undefined;
     const gallery = items.length ? new MediaGalleryBuilder().addItems(items.map(item => item.entry)) : null;

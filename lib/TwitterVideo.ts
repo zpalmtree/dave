@@ -63,7 +63,8 @@ function previewLinks(message: MessageWithLinks): TwitterPostLink[] {
         // Cards with an avatar wrap the same byline in a section.
         if (heading?.type === ComponentType.Section) heading = heading.components[0];
         if (heading?.type !== ComponentType.TextDisplay) continue;
-        const match = /^(?:>>> |↳ )?\*\*\[[^\]\n]+\]\((https:\/\/x\.com\/\w+\/status\/\d+)\)/.exec(heading.content);
+        // A name containing emoji sits before the linked handle on the same line.
+        const match = /^(?:>>> |↳ )?\*\*(?:[^\[\]\n]+ )?\[[^\]\n]+\]\((https:\/\/x\.com\/\w+\/status\/\d+)\)/.exec(heading.content);
         const link = match && twitterPostLink(match[1]);
         if (link) links.push(link);
     }
