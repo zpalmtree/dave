@@ -107,9 +107,21 @@ export async function twitterPostFromMessage(
     }
     const text = typeof payload.status?.text === 'string' ? payload.status.text.slice(0, 8000) : '';
     const media = payload.status?.media;
-    const photos = Array.isArray(media?.photos) ? media.photos : [];
-    const videos = Array.isArray(media?.videos) ? media.videos : [];
-    const all = Array.isArray(media?.all) ? media.all : [...photos, ...videos];
+    const photos = [...(Array.isArray(media?.photos) ? media.photos : [])];
+    const videos = [...(Array.isArray(media?.videos) ? media.videos : [])];
+    if (!photos.length && !videos.length) {
+        const cover = payload.status?.article?.cover_media?.media_info;
+        const cardUrl = payload.status?.card?.image?.url;
+        if (typeof cover?.original_img_url === 'string' && isTwitterImageUrl(cover.original_img_url)) {
+            photos.push({ type: 'photo', url: cover.original_img_url });
+        } else if (Array.isArray(cover?.video_info?.variants)) {
+            const formats = cover.video_info.variants.filter((v: any) => typeof v?.url === 'string' && isTwitterVideoUrl(v.url));
+            if (formats.length) videos.push({ type: cover.type === 'animated_gif' ? 'gif' : 'video', formats });
+        } else if (typeof cardUrl === 'string' && isTwitterImageUrl(cardUrl)) {
+            photos.push({ type: 'photo', url: cardUrl });
+        }
+    }
+    const all = Array.isArray(media?.all) && media.all.length ? media.all : [...photos, ...videos];
     const selected = link.mediaIndex ? all[link.mediaIndex - 1] : null;
     if (link.mediaIndex && !selected) throw new Error('No video or photo was found at that media index.');
     if (selected?.type === 'photo' || (!link.mediaIndex && photos.length && !videos.length)) {
@@ -148,14 +160,15 @@ export interface TwitterPostSource {
     clip: SubmittedVideoSourceClip | null;
 }
 
-/** Only actual post photos, never arbitrary hosts or profile images. */
+/** Only actual post or link-card images on Twitter's CDN, never arbitrary hosts or profile images. */
 export function isTwitterImageUrl(value: string): boolean {
     try {
+        if (/\/\.\.?(?:\/|$)/.test(value)) return false;
         const url = new URL(value);
         const format = url.searchParams.get('format') || url.pathname.split('.').pop();
         return url.protocol === 'https:' && url.hostname === 'pbs.twimg.com'
             && !url.port && !url.username && !url.password
-            && /^\/media\/[a-zA-Z0-9_-]+(?:\.(?:jpg|jpeg|png|webp))?$/.test(url.pathname)
+            && /^\/(?:media\/[a-zA-Z0-9_-]+|card_img\/\d+\/[a-zA-Z0-9_-]+)(?:\.(?:jpg|jpeg|png|webp))?$/.test(url.pathname)
             && ['jpg', 'jpeg', 'png', 'webp'].includes(format || '');
     } catch { return false; }
 }

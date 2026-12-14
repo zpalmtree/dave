@@ -18,7 +18,19 @@ export interface TweetLink {
 
 const MAX_LOOKUPS = 4;
 const DISCORD_ACCENT = 0x858bff;
-const ARTICLE_EXCERPT_LIMIT = 600;
+const LINE_WIDTH = 52;
+const MAX_CAPTION_CHARS = 500;
+const PRE_TRANSLATE_ROWS = 14;
+const PRE_TRANSLATE_CHARS = 650;
+interface GraphemeSegmenter {
+    segment(input: string): Iterable<{ segment: string }>;
+}
+const Segmenter = (Intl as unknown as {
+    Segmenter: new (locale: string, options: { granularity: 'grapheme' }) => GraphemeSegmenter;
+}).Segmenter;
+const graphemes = new Segmenter('en', { granularity: 'grapheme' });
+const WIDE_GRAPHEME = /[\p{Extended_Pictographic}\p{Emoji_Presentation}\u20E3\u1100-\u115F\u2E80-\u303E\u3040-\u33BF\u3400-\u4DBF\u4E00-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE6F\uFF01-\uFF60\uFFE0-\uFFE6\u{1F000}-\u{1FAFF}\u{20000}-\u{3FFFD}]/u;
+const ZERO_WIDTH = /^[\u200B-\u200D\u2060\uFEFF\uFE0E\uFE0F]$/;
 
 export function tweetLinks(content: string): TweetLink[] {
     const links = new Map<string, TweetLink>();
@@ -81,6 +93,11 @@ interface Article {
     cover_media?: ArticleMedia;
     content?: { blocks?: { type?: string; text?: string }[] };
 }
+interface LinkCard {
+    url?: string;
+    title?: string;
+    image?: { url?: string; alt?: string };
+}
 interface Post {
     type: string;
     id: string;
@@ -96,6 +113,7 @@ interface Post {
     possibly_sensitive?: boolean;
     media?: { all?: Media[]; photos?: Media[]; videos?: Media[] };
     article?: Article;
+    card?: LinkCard;
 }
 interface Media {
     type: string;
@@ -111,47 +129,226 @@ function truncate(text: string, limit: number): string {
     return text.length <= limit ? text : text.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, '') + '…';
 }
 
+function cleanText(text: string): string {
+    return text
+        .replace(/https?:\/\/\S+/gi, '')
+        .replace(/\r\n?/g, '\n')
+        .replace(/[ \t]+$/gm, '')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+}
+
 function plainText(text: string): string {
     // A word joiner neutralizes mentions without letting a narrow caption split @ from the handle.
-    return escapeMarkdown(text.replace(/https?:\/\/\S+/gi, '').replace(/@/g, '@\u2060').trim(),
+    return escapeMarkdown(cleanText(text).replace(/@/g, '@\u2060'),
         { maskedLink: true, heading: true });
 }
 
-function trimExcerpt(text: string, limit: number): string {
-    if (text.length <= limit) return text;
-    const cut = text.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, '');
-    const para = cut.lastIndexOf('\n\n');
-    if (para >= Math.floor(limit * 0.5) && cut.length - para < 120) {
-        return cut.slice(0, para).trimEnd() + '\n\n…';
+interface VisualToken {
+    text: string;
+    cols: number;
+    space: boolean;
+}
+
+function tokenizeLine(line: string, escaped = true): VisualToken[] {
+    const tokens: VisualToken[] = [];
+    let i = 0;
+    while (i < line.length) {
+        if (escaped && line[i] === '\\' && i + 1 < line.length && /[\\*_~`|>[\]()#+\-.!]/.test(line[i + 1])) {
+            tokens.push({ text: line.slice(i, i + 2), cols: 1, space: false });
+            i += 2;
+            continue;
+        }
+        const nextSlash = escaped ? line.indexOf('\\', i) : -1;
+        const chunk = line.slice(i, nextSlash === -1 ? line.length : nextSlash);
+        if (chunk) {
+            for (const { segment } of graphemes.segment(chunk)) {
+                const cols = ZERO_WIDTH.test(segment) ? 0 : WIDE_GRAPHEME.test(segment) ? 2 : 1;
+                tokens.push({ text: segment, cols, space: /^\s+$/.test(segment) });
+            }
+            i += chunk.length;
+        } else {
+            tokens.push({ text: '\\', cols: 1, space: false });
+            i += 1;
+        }
     }
-    const word = cut.search(/\s+\S*$/);
-    return (word >= Math.floor(limit * 0.5) ? cut.slice(0, word) : cut).trimEnd() + '…';
+    return tokens;
+}
+
+function lineRows(line: string, escaped = true): number {
+    if (!line) return 1;
+    let cols = 0;
+    for (const token of tokenizeLine(line, escaped)) cols += token.cols;
+    return Math.max(1, Math.ceil(cols / LINE_WIDTH));
+}
+
+export function visualRows(text: string, escaped = true): number {
+    if (!text) return 0;
+    return text.split('\n').reduce((sum, line) => sum + lineRows(line, escaped), 0);
+}
+
+function sliceLine(line: string, maxRows: number, maxChars: number, escaped = true): string {
+    if (maxChars <= 1 || maxRows <= 0) return maxChars === 1 ? '…' : '';
+    const maxCols = maxRows * LINE_WIDTH - 1;
+    const charBudget = maxChars - 1;
+    const tokens = tokenizeLine(line, escaped);
+    const picked: VisualToken[] = [];
+    let cols = 0;
+    let chars = 0;
+    for (const token of tokens) {
+        if (cols + token.cols > maxCols || chars + token.text.length > charBudget) break;
+        picked.push(token);
+        cols += token.cols;
+        chars += token.text.length;
+    }
+    if (!picked.length) return '…';
+    if (picked.length < tokens.length && !tokens[picked.length].space) {
+        let droppedCols = 0;
+        for (let idx = picked.length - 1; idx > 0; idx--) {
+            if (picked[idx].space) {
+                const keptCols = cols - droppedCols - picked[idx].cols;
+                if (droppedCols <= 20 && keptCols >= Math.min(12, Math.floor(cols * 0.5)) && picked.slice(0, idx).some(t => !t.space)) {
+                    picked.length = idx;
+                }
+                break;
+            }
+            droppedCols += picked[idx].cols;
+            if (droppedCols > 20) break;
+        }
+    }
+    while (picked.length > 1) {
+        const last = picked[picked.length - 1];
+        if (last.space || (last.text.length === 1 && /[,;:.…]/.test(last.text))) picked.pop();
+        else break;
+    }
+    return picked.map(t => t.text).join('') + '…';
+}
+
+export function trimVisual(text: string, maxRows: number, maxChars = MAX_CAPTION_CHARS, escaped = true): string {
+    if (!text || maxRows <= 0 || maxChars <= 0) return '';
+    if (visualRows(text, escaped) <= maxRows && text.length <= maxChars) return text;
+
+    const lines = text.split('\n');
+    const kept: string[] = [];
+    let rowsUsed = 0;
+    let charsUsed = 0;
+
+    const appendEllipsisLine = () => {
+        while (kept.length && kept[kept.length - 1] === '') {
+            kept.pop();
+            rowsUsed -= 1;
+            charsUsed = Math.max(0, charsUsed - 1);
+        }
+        if (!kept.length) return '…';
+        if (rowsUsed < maxRows && charsUsed + 2 <= maxChars) {
+            kept.push('…');
+            return kept.join('\n');
+        }
+        const last = kept.pop()!;
+        const prevChars = kept.length ? kept.join('\n').length + 1 : 0;
+        const lastRows = Math.max(1, maxRows - (rowsUsed - lineRows(last, escaped)));
+        kept.push(sliceLine(last, lastRows, maxChars - prevChars, escaped));
+        return kept.join('\n');
+    };
+
+    for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        const hasMore = i < lines.length - 1;
+        const rowsLeft = maxRows - rowsUsed;
+        const sep = kept.length ? 1 : 0;
+        const charsLeft = maxChars - charsUsed - sep;
+
+        if (rowsLeft <= 0 || charsLeft <= 1) return appendEllipsisLine();
+
+        if (line === '') {
+            const next = lines[i + 1] ?? '';
+            const nextMore = i + 1 < lines.length - 1;
+            const canCross = next !== '' && charsLeft >= 8 && (
+                rowsLeft >= 3
+                || (rowsLeft === 2 && (lineRows(next, escaped) >= 2 || !nextMore))
+            );
+            if (!canCross) return appendEllipsisLine();
+            kept.push('');
+            rowsUsed += 1;
+            charsUsed += sep;
+            continue;
+        }
+
+        const r = lineRows(line, escaped);
+        const fitsWhole = hasMore
+            ? (r < rowsLeft && line.length + 2 <= charsLeft)
+            : (r <= rowsLeft && line.length <= charsLeft);
+
+        if (fitsWhole) {
+            kept.push(line);
+            rowsUsed += r;
+            charsUsed += sep + line.length;
+            continue;
+        }
+
+        if (kept.length > 0 && kept[kept.length - 1] !== '' && rowsLeft === 1 && r === 1 && hasMore && charsLeft >= 2) {
+            kept.push('…');
+            return kept.join('\n');
+        }
+
+        kept.push(sliceLine(line, rowsLeft, charsLeft, escaped));
+        return kept.join('\n');
+    }
+
+    return kept.join('\n');
 }
 
 function articleText(post: Post): { title?: string; text: string } {
-    const raw = typeof post.text === 'string' ? post.text.replace(/https?:\/\/\S+/gi, '').trim() : '';
+    const raw = typeof post.text === 'string' ? cleanText(post.text) : '';
     const article = post.article;
-    if (!article) return { text: raw };
+    if (!article) {
+        const cardTitle = !raw && typeof post.card?.title === 'string' ? cleanText(post.card.title) : '';
+        return { text: raw || cardTitle };
+    }
     const title = typeof article.title === 'string'
         ? article.title.replace(/https?:\/\/\S+/gi, '').replace(/\s+/g, ' ').trim()
         : '';
     const rawBlocks = article.content?.blocks;
-    const blocks = Array.isArray(rawBlocks)
-        ? rawBlocks
-            .filter(block => block?.type !== 'atomic' && typeof block?.text === 'string')
-            .map(block => block.text!.replace(/https?:\/\/\S+/gi, '').trim())
-            .filter(Boolean)
-        : [];
-    let excerpt = blocks.length ? trimExcerpt(blocks.join('\n\n'), ARTICLE_EXCERPT_LIMIT) : '';
+    const blocks: string[] = [];
+    if (Array.isArray(rawBlocks)) {
+        let prevList = false;
+        let order = 0;
+        for (const block of rawBlocks) {
+            if (!block || block.type === 'atomic' || typeof block.text !== 'string') continue;
+            const cleaned = cleanText(block.text);
+            if (!cleaned) continue;
+            const isUnordered = block.type === 'unordered-list-item';
+            const isOrdered = block.type === 'ordered-list-item';
+            const isList = isUnordered || isOrdered;
+            order = isOrdered ? order + 1 : 0;
+            const formatted = isUnordered && !/^[•\-*]\s/.test(cleaned) ? `• ${cleaned}`
+                : isOrdered && !/^\d+[.)]\s/.test(cleaned) ? `${order}. ${cleaned}`
+                : cleaned;
+            if (blocks.length && prevList && isList) blocks[blocks.length - 1] += '\n' + formatted;
+            else blocks.push(formatted);
+            prevList = isList;
+        }
+    }
+    let excerpt = blocks.length ? trimVisual(blocks.join('\n\n'), PRE_TRANSLATE_ROWS, PRE_TRANSLATE_CHARS, false) : '';
     if (!excerpt && typeof article.preview_text === 'string') {
-        const preview = article.preview_text.replace(/https?:\/\/\S+/gi, '').trim();
+        const preview = cleanText(article.preview_text);
         if (preview) {
-            excerpt = trimExcerpt(preview, ARTICLE_EXCERPT_LIMIT);
+            excerpt = trimVisual(preview, PRE_TRANSLATE_ROWS, PRE_TRANSLATE_CHARS, false);
             if (excerpt.length >= 180 && !/[.!?…\u3002\uff01\uff1f"'”’)\]]$/.test(excerpt)) excerpt += '…';
         }
     }
     const intro = raw && raw !== title ? raw : '';
-    return { title: title || undefined, text: [intro, excerpt].filter(Boolean).join('\n\n') };
+    const joined = [intro, excerpt].filter(Boolean).join('\n\n');
+    return { title: title || undefined, text: trimVisual(joined, PRE_TRANSLATE_ROWS, PRE_TRANSLATE_CHARS, false) };
+}
+
+function cardMedia(card?: LinkCard): Media | null {
+    const url = card?.image?.url;
+    if (typeof url !== 'string' || !isTwitterImageUrl(url)) return null;
+    const alt = typeof card?.image?.alt === 'string' && card.image.alt.trim()
+        ? card.image.alt.trim()
+        : typeof card?.title === 'string' && card.title.trim() ? card.title.trim() : undefined;
+    return { type: 'photo', url, alt_text: alt };
 }
 
 function articleCoverMedia(article?: Article): Media | null {
@@ -182,18 +379,23 @@ async function caption(post: Post, translator: typeof translate) {
     const combined = [title, text].filter(Boolean).join('\n\n');
     if (!language || !/\p{L}/u.test(combined)) return { title, text: plainText(text), language: undefined };
     if (combined.length > 4000) return null;
-    const translated = await translator(combined);
+    const clippedBody = trimVisual(text, PRE_TRANSLATE_ROWS, PRE_TRANSLATE_CHARS, false);
+    const wasClipped = clippedBody !== text || text.endsWith('…');
+    const source = [title, clippedBody].filter(Boolean).join('\n\n');
+    const translated = await translator(source);
     if (!translated.trim()) return null;
+    const ensureEllipsis = (body: string) =>
+        wasClipped && body && !body.endsWith('…') ? body.replace(/\.{2,}$/, '').trimEnd() + '…' : body;
     if (title) {
         const [first, ...rest] = translated.trim().split(/\n\s*\n/);
         const translatedTitle = first.replace(/https?:\/\/\S+/gi, '').replace(/\s+/g, ' ').trim();
-        const plainBody = plainText(rest.join('\n\n'));
+        const plainBody = ensureEllipsis(plainText(rest.join('\n\n')));
         if (!translatedTitle && !plainBody) return null;
-        if (translatedTitle === title && plainBody === plainText(text)) return null;
+        if (translatedTitle === title && plainBody === plainText(clippedBody)) return null;
         return { title: translatedTitle || undefined, text: plainBody, language };
     }
-    const english = plainText(translated);
-    return english && english !== plainText(text) ? { title: undefined, text: english, language } : null;
+    const english = ensureEllipsis(plainText(translated));
+    return english && english !== plainText(clippedBody) ? { title: undefined, text: english, language } : null;
 }
 
 function postDetails(post: Post) {
@@ -203,8 +405,8 @@ function postDetails(post: Post) {
     const name = typeof post.author?.name === 'string' ? post.author.name.trim() : '';
     const byline = user === 'i' ? name || 'X post' : `${name} (@${user})`.trim();
     const rawMedia = post.media?.all ?? [...(post.media?.photos ?? []), ...(post.media?.videos ?? [])];
-    const cover = rawMedia.length ? null : articleCoverMedia(post.article);
-    const media = cover ? [cover] : rawMedia;
+    const fallback = rawMedia.length ? null : (articleCoverMedia(post.article) ?? cardMedia(post.card));
+    const media = fallback ? [fallback] : rawMedia;
     const avatarUrl = post.author?.avatar_url;
     const avatar = typeof avatarUrl === 'string' && avatarUrl.length <= 2048
         && /^https:\/\/pbs\.twimg\.com\/profile_images\/(?:[\w-]+\/)*[\w-][\w.-]*$/.test(avatarUrl)
@@ -286,11 +488,46 @@ async function previewFor(id: string, request: typeof fetch, translator: typeof 
     }));
 }
 
-function legacyCards(parts: PostPart[] | null) {
+function cardRowBudget(parts: PostPart[], cardCount: number): number {
+    const galleries = parts.filter(part => postDetails(part.post).media.length > 0).length;
+    const base = galleries >= 2 ? 6 : galleries === 1 ? 8 : 10;
+    const titlePenalty = galleries === 0 && parts.length === 1 && parts[0].title ? 1 : 0;
+    const batchPenalty = cardCount >= 3 ? 3 : cardCount === 2 ? 2 : 0;
+    return Math.max(4, base - titlePenalty - batchPenalty);
+}
+
+function limitCardParts(parts: PostPart[], cardCount: number): PostPart[] {
+    const budget = cardRowBudget(parts, cardCount);
+    if (parts.length === 1 || !parts[1].text) {
+        return parts.map((part, i) => i === 0 ? { ...part, text: trimVisual(part.text, budget) } : part);
+    }
+    if (!parts[0].text) {
+        return [parts[0], { ...parts[1], text: trimVisual(parts[1].text, budget) }];
+    }
+    const mainRows = visualRows(parts[0].text);
+    const quoteRows = visualRows(parts[1].text);
+    const half = Math.floor(budget / 2);
+    let mainBudget = budget - half;
+    let quoteBudget = half;
+    if (mainRows <= half) {
+        mainBudget = mainRows;
+        quoteBudget = budget - mainRows;
+    } else if (quoteRows <= half) {
+        quoteBudget = quoteRows;
+        mainBudget = budget - quoteRows;
+    }
+    return [
+        { ...parts[0], text: trimVisual(parts[0].text, mainBudget) },
+        { ...parts[1], text: trimVisual(parts[1].text, quoteBudget) },
+    ];
+}
+
+function legacyCards(parts: PostPart[] | null, cardCount = 1) {
     if (!parts?.some(part => part.language)) return null;
-    const cards = parts.map(postCard);
-    if (parts[0].post.quote && parts.length === 1) {
-        cards[0].embeds[0].description = [parts[0].text, '*Quoted post unavailable*'].filter(Boolean).join('\n\n');
+    const trimmed = limitCardParts(parts, cardCount);
+    const cards = trimmed.map(postCard);
+    if (trimmed[0].post.quote && trimmed.length === 1) {
+        cards[0].embeds[0].description = [trimmed[0].text, '*Quoted post unavailable*'].filter(Boolean).join('\n\n');
     }
     return {
         embeds: cards.flatMap(card => card.embeds),
@@ -308,7 +545,9 @@ async function loadPosts(links: TweetLink[], request: typeof fetch, translator: 
 }
 
 export async function uproarTweetPreview(links: TweetLink[], request = fetch, translator = translate) {
-    const previews = (await loadPosts(links, request, translator)).map(legacyCards);
+    const loaded = await loadPosts(links, request, translator);
+    const activeCount = loaded.filter(parts => parts?.some(part => part.language)).length;
+    const previews = loaded.map(parts => legacyCards(parts, activeCount));
     const lines = links.map(link => link.url);
     const embeds: APIEmbed[] = [];
     let slots = 10 - links.length;
@@ -422,12 +661,14 @@ function discordEmbed([main, quote]: ReturnType<typeof discordPart>[], limit: nu
 
 export async function discordTweetPreview(links: TweetLink[], request = fetch, translator = translate, allowEmbeds = true) {
     const results = await loadPosts(links, request, translator);
+    const activeCount = results.filter(Boolean).length;
     const cards = links.map((_, index) => {
         const posts = results[index];
         if (!posts) return null;
         try {
-            const missingQuote = posts.length === 1 && !!posts[0].post.quote;
-            return posts.map(part => discordPart(part, missingQuote));
+            const trimmed = limitCardParts(posts, activeCount);
+            const missingQuote = trimmed.length === 1 && !!trimmed[0].post.quote;
+            return trimmed.map(part => discordPart(part, missingQuote));
         } catch {
             return null;
         }
