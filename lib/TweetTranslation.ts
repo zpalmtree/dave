@@ -1,7 +1,7 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import {
     type APIEmbed, ContainerBuilder, escapeMarkdown, MediaGalleryBuilder, MediaGalleryItemBuilder,
-    MessageFlags, SeparatorBuilder, TextDisplayBuilder,
+    MessageFlags, TextDisplayBuilder,
 } from 'discord.js';
 import fetch from 'node-fetch';
 
@@ -119,7 +119,7 @@ function postDetails(post: Post) {
     const avatar = typeof avatarUrl === 'string' && avatarUrl.length <= 2048
         && /^https:\/\/pbs\.twimg\.com\/profile_images\/(?:[\w-]+\/)*[\w-][\w.-]*$/.test(avatarUrl)
         ? avatarUrl : undefined;
-    return { user, postUrl, byline, avatar, media: media.slice(0, 4) };
+    return { user, name, postUrl, byline, avatar, media: media.slice(0, 4) };
 }
 
 // Uproar supports legacy embeds, but does not accept Discord components.
@@ -259,27 +259,45 @@ function galleryItem(item: Media, spoiler: boolean) {
 }
 
 function discordPart({ post, text, quoted }: PostPart, missingQuote: boolean) {
-    const { postUrl, byline, avatar, media } = postDetails(post);
+    const { user, name, postUrl, byline, avatar, media } = postDetails(post);
     const items = media.map(item => galleryItem(item, !!post.possibly_sensitive));
-    const name = byline.replace(/https?:\/\/\S+/gi, '').replace(/\s+/g, ' ').trim() || 'X post';
-    // Native author icons sit beside the name. Keep Components V2 for dividers,
-    // playable media, spoilers and galleries with more than one image.
-    let embed: APIEmbed | undefined;
-    const singlePhoto = items.length === 1 && media[0].type === 'photo' && !post.possibly_sensitive;
-    if (!post.quote && !quoted && (!items.length || singlePhoto)) {
-        const photo = items[0]?.toJSON();
-        embed = {
-            color: DISCORD_ACCENT, url: postUrl,
-            author: { name: truncate(name, 256), url: postUrl, icon_url: avatar },
-            description: text || undefined,
-            image: photo ? { url: photo.media.url, description: photo.description ?? undefined } : undefined,
-        };
+    const authorName = byline.replace(/https?:\/\/\S+/gi, '').replace(/\s+/g, ' ').trim() || 'X post';
+    const author = { name: truncate(authorName, 256), url: postUrl, icon_url: avatar };
+    const label = truncate(plainText(authorName.replace(/[\[\]\\]/g, '')), 100) || 'X post';
+    let heading = `**[${label}](${postUrl})**`;
+    if (quoted) {
+        const display = truncate(plainText(name.replace(/\s+/g, ' ')), 100);
+        const handle = user === 'i' ? '' : `([@\u2060${user}](https://x.com/${user}))`;
+        const attribution = [display, handle].filter(Boolean).join(' ') || 'X post';
+        heading = `>>> **[Quoting](${postUrl}) ${attribution}**`;
     }
-    const label = truncate(plainText(name.replace(/[\[\]\\]/g, '')), 100) || 'X post';
-    const heading = `${quoted ? '↳ ' : ''}**[${label}](${postUrl})**`;
+    const singlePhoto = items.length === 1 && media[0].type === 'photo' && !post.possibly_sensitive;
+    const photo = singlePhoto ? items[0].toJSON() : null;
     const gallery = items.length ? new MediaGalleryBuilder().addItems(items) : null;
-    const footer = missingQuote ? '-# Quoted post unavailable' : '';
-    return { heading, text, gallery, footer, embed };
+    const footer = missingQuote ? '>>> *Quoted post unavailable*' : '';
+    return { author, heading, text, gallery, footer, photo };
+}
+
+// One native embed can carry both captions and one non-spoiler photo.
+function discordEmbed([main, quote]: ReturnType<typeof discordPart>[], limit: number): APIEmbed | null {
+    if (main.gallery && quote?.gallery) return null;
+    const owner = quote?.gallery ? quote : main;
+    if (owner.gallery && !owner.photo) return null;
+
+    // Reserve the full attribution before shortening either caption. A short
+    // caption leaves the unused space available to the other one.
+    const header = quote?.heading ?? main.footer;
+    const middle = (main.text && header ? '\n\n' : '') + header + (quote?.text ? '\n\n' : '');
+    const available = Math.min(4096, limit - main.author.name.length) - middle.length;
+    const quoteText = truncate(quote?.text ?? '', Math.max(Math.floor(available / 2), available - main.text.length));
+    const description = truncate(main.text, available - quoteText.length) + middle + quoteText;
+    const photo = owner.photo;
+    return {
+        color: DISCORD_ACCENT, author: main.author, description: description || undefined,
+        // Replies use the embed URL to find the post that owns the photo.
+        url: owner.author.url,
+        image: photo ? { url: photo.media.url, description: photo.description ?? undefined } : undefined,
+    };
 }
 
 export async function discordTweetPreview(links: TweetLink[], request = fetch, translator = translate, allowEmbeds = true) {
@@ -296,11 +314,12 @@ export async function discordTweetPreview(links: TweetLink[], request = fetch, t
     });
     if (!cards.some(Boolean)) return null;
 
-    // Discord cannot mix embeds and Components V2 in one message.
-    const embeds = cards.map(parts => parts?.[0].embed);
-    if (allowEmbeds && embeds.every((embed): embed is APIEmbed => !!embed)) {
-        limitEmbedText(embeds);
-        return { embeds, allowedMentions: { parse: [] as never[] } };
+    // Discord deduplicates embeds by URL and cannot mix embeds with Components V2.
+    if (allowEmbeds) {
+        const embeds = cards.map(parts => parts && discordEmbed(parts, Math.floor(6000 / cards.length)));
+        if (embeds.every((e): e is APIEmbed => !!e) && new Set(embeds.map(e => e.url)).size === embeds.length) {
+            return { embeds, allowedMentions: { parse: [] as never[] } };
+        }
     }
 
     // A message has one shared text budget. Reserve headings, notes and any failed links first.
@@ -310,13 +329,13 @@ export async function discordTweetPreview(links: TweetLink[], request = fetch, t
     for (const [index, parts] of cards.entries()) {
         if (!parts) remaining -= fallback[index].length + 1;
         else for (const part of parts) {
-            remaining -= part.heading.length + part.footer.length + 1;
+            remaining -= part.heading.length + part.footer.length + 2;
             if (part.text) bodies++;
         }
     }
     const budget = Math.floor(remaining / Math.max(bodies, 1));
     if (budget < 40) return null;
-    // At most four cards with six components each, plus one display for missing links.
+    // At most four cards with five components each, plus one display for missing links.
     const components = [];
     const missing = [];
     for (const [index, parts] of cards.entries()) {
@@ -326,8 +345,7 @@ export async function discordTweetPreview(links: TweetLink[], request = fetch, t
         }
         const card = new ContainerBuilder().setAccentColor(DISCORD_ACCENT);
         for (const [i, part] of parts.entries()) {
-            if (i) card.addSeparatorComponents(new SeparatorBuilder().setDivider(true));
-            const body = part.text ? '\n' + truncate(part.text, budget) : '';
+            const body = part.text ? (i ? '\n\n' : '\n') + truncate(part.text, budget) : '';
             card.addTextDisplayComponents(new TextDisplayBuilder().setContent(part.heading + body));
             if (part.gallery) card.addMediaGalleryComponents(part.gallery);
             if (part.footer) card.addTextDisplayComponents(new TextDisplayBuilder().setContent(part.footer));

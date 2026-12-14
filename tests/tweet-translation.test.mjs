@@ -239,12 +239,13 @@ const discord = (fields, translator = async () => 'Hello!') =>
 
 const bird = { ...quote.author, avatar_url: 'https://pbs.twimg.com/profile_images/555/bird_200x200.jpg' };
 const byline = `**[Park Watch (@\u2060example)](${url})**`;
-const quoteByline = '↳ **[Birds (@\u2060bird)](https://x.com/bird/status/123)**';
+const quoteUrl = 'https://x.com/bird/status/123';
+const quoteByline = `>>> **[Quoting](${quoteUrl}) Birds ([@\u2060bird](https://x.com/bird))**`;
 const allComponents = components => components.flatMap(c =>
     [c, ...allComponents(c.components ?? []), ...(c.accessory ? [c.accessory] : [])]);
 
-test('Discord hides engagement and timestamps on both sides of the divider while keeping captions and media', async () => {
-    for (const [own, attached] of [[[],[clip]], [[mp4],[]], [[mp4],[clip]], [[],[]],
+test('Discord renders indented quotes with separate inline galleries and no stats or divider', async () => {
+    for (const [own, attached] of [[[],[clip]], [[mp4],[]], [[mp4],[clip]], [[photo],[photo]],
         [[photo,mp4],[clip,photo]], [Array(4).fill(photo),Array(4).fill(photo)]]) {
         const called = [];
         const payload = await discord({lang:'en', text:'This worked last time', created_timestamp:1700000000,
@@ -262,12 +263,11 @@ test('Discord hides engagement and timestamps on both sides of the divider while
         assert.equal(payload.embeds, undefined);
         assert.doesNotMatch(JSON.stringify(payload), /fxtwitter|Buenos días|profile_images|<t:|💬|🔁|❤️|👁/);
         const parts = payload.components[0].components;
-        const divider = parts.findIndex(c => c.type === ComponentType.Separator);
-        assert.equal(divider, own.length ? 2 : 1);
-        assert.equal(parts[divider].divider, true);
+        const quotedStart = own.length ? 2 : 1;
+        assert.ok(parts.every(c => c.type !== ComponentType.Separator));
         for (const [group, media, caption] of [
-            [parts.slice(0,divider), own, byline + '\nThis worked last time'],
-            [parts.slice(divider+1), attached, quoteByline + '\nGood morning'],
+            [parts.slice(0,quotedStart), own, byline + '\nThis worked last time'],
+            [parts.slice(quotedStart), attached, quoteByline + '\n\nGood morning'],
         ]) {
             assert.equal(group[0].type, ComponentType.TextDisplay);
             assert.equal(group[0].content, caption);
@@ -276,6 +276,80 @@ test('Discord hides engagement and timestamps on both sides of the divider while
                 assert.equal(group[1].type, ComponentType.MediaGallery);
                 assert.deepEqual(group[1].items.map(i => i.media.url), media.map(i => i.url));
             }
+        }
+    }
+});
+
+test('Discord puts a text or single-photo quote in the original author’s embed and resolves the media owner', async () => {
+    const image = {...photo, alt_text:'A robin'};
+    for (const source of ['main', 'quote', 'neither']) {
+        const own = source === 'main' ? [image] : [];
+        const attached = source === 'quote' ? [image] : [];
+        const payload = await discord({lang:'en', text:'Look!', media:{all:own},
+            quote:{...quote, author:bird, media:{all:attached}}}, async () => 'A robin!\nSpring is here.');
+        assert.equal(payload.embeds.length, 1);
+        assert.equal(payload.components, undefined);
+        const card = EmbedBuilder.from(payload.embeds[0]).toJSON();
+        assert.deepEqual(card.author, {name:'Park Watch (@example)', url, icon_url:author.avatar_url});
+        assert.equal(card.description, 'Look!\n\n' + quoteByline + '\n\nA robin!\nSpring is here.');
+        assert.equal(card.url, source === 'quote' ? quoteUrl : url);
+        assert.doesNotMatch(JSON.stringify(card), /bird_200x200|Translated from|<t:|↳|💬|🔁|❤️|👁/);
+        if (source === 'neither') {
+            assert.equal(card.image, undefined);
+            continue;
+        }
+        assert.deepEqual(card.image,{url:photo.url, description:'A robin'});
+        const expected = source === 'quote' ? quote.id : id;
+        const resolved = await twitterPostFromMessage({embeds:[card]}, async endpoint => {
+            assert.equal(endpoint, 'https://api.fxtwitter.com/2/status/' + expected);
+            return status({id:expected,media:{photos:[image]}});
+        });
+        assert.equal(resolved.image.url, photo.url);
+    }
+});
+
+test('Discord handles empty captions, missing author data and spoiler photos in quotes', async () => {
+    const empty = {lang:'en', text:''};
+    const mediaOnly = await discord({...empty,quote:{...quote,...empty}});
+    assert.equal(mediaOnly.embeds[0].description, quoteByline);
+    const anonymous = await discord({...empty,quote:{...quote,author:undefined}});
+    assert.equal(anonymous.embeds[0].description, '>>> **[Quoting](https://x.com/i/status/123) X post**\n\nHello!');
+    const hidden = await discord({...empty,quote:{...quote,possibly_sensitive:true}});
+    const parts = hidden.components[0].components;
+    assert.equal(parts[1].content, quoteByline + '\n\nHello!');
+    assert.equal(parts[2].items[0].spoiler, true);
+});
+
+test('two links quoting the same photo retain both cards even though Discord deduplicates embed URLs', async () => {
+    const pair = tweetLinks('https://x.com/example/status/10 https://x.com/example/status/11');
+    const payload = await discordTweetPreview(pair, async endpoint =>
+        status({id:endpoint.split('/').at(-1), author, quote}), async () => 'Hello!');
+    assert.equal(payload.flags, MessageFlags.IsComponentsV2);
+    assert.equal(payload.components.length, 2);
+    for (const [i, card] of payload.components.entries()) {
+        const [main, quoted, gallery] = card.components;
+        assert.ok(main.content.includes('https://x.com/example/status/' + (10+i)));
+        assert.equal(quoted.content, quoteByline + '\n\nHello!');
+        assert.equal(gallery.items[0].media.url, photo.url);
+    }
+});
+
+test('long captions keep both links and the complete quoted attribution within Discord’s limits', async () => {
+    const inputs = tweetLinks([10,11,12,13].map(i => 'https://x.com/example/status/' + i).join(' '));
+    for (const count of [1,4]) {
+        const result = await discordTweetPreview(inputs.slice(0,count), async endpoint => status({
+            id:endpoint.split('/').at(-1), lang:'en', author, text:'🍎'.repeat(2500),
+            quote:{...quote, lang:'en', text:'🐦'.repeat(2500), media:{}},
+        }));
+        const {embeds} = result;
+        assert.equal(embeds.length, count);
+        assert.ok(embeds.reduce((sum,e) => sum + e.description.length + e.author.name.length,0) <= 6000);
+        for (const card of embeds) {
+            const [before, after] = card.description.split('\n\n' + quoteByline + '\n\n');
+            assert.match(before, /^🍎+…$/u);
+            assert.match(after, /^🐦+…$/u);
+            assert.ok(card.description.isWellFormed() && card.description.length <= 4096);
+            EmbedBuilder.from(card).toJSON();
         }
     }
 });
@@ -349,7 +423,10 @@ test('Discord selects one layout for the batch, keeps all links, and respects th
             EmbedBuilder.from(card).toJSON();
         }
     }
-    for (const result of [await batch(4,{quote}), await batch(4,{media:{all:[mp4]}}), await batch(5)]) {
+    const quotedBatch = await batch(4,{quote});
+    assert.ok(quotedBatch.embeds[3].description.includes(quoteByline));
+    assert.ok(quotedBatch.embeds[3].description.endsWith('…'));
+    for (const result of [await batch(4,{media:{all:[mp4]}}), await batch(5)]) {
         assert.equal(result.flags, MessageFlags.IsComponentsV2);
         assert.equal(result.embeds, undefined);
         assert.equal(result.components.filter(c => c.type === ComponentType.Container).length, 4);
@@ -373,15 +450,16 @@ test('Discord translates both captions and renders them exactly like English pos
     const translated = await discord({quote}, async text => text === quote.text ? 'There is a bird.' : 'Good morning!');
     const english = await discord({lang:'en', text:'Good morning!', quote:{...quote, lang:'en', text:'There is a bird.'}});
     assert.deepEqual(translated, english);
-    assert.deepEqual(translated.components[0].components.filter(c => c.type === ComponentType.TextDisplay).map(c => c.content),
-        [byline + '\nGood morning!', quoteByline + '\nThere is a bird.']);
+    assert.equal(translated.embeds[0].description, 'Good morning!\n\n' + quoteByline + '\n\nThere is a bird.');
 });
 
 test('Discord keeps unavailable quote notices and omits empty footers', async () => {
     const missing = await discord({lang:'en', text:'Hello!', likes:null, replies:null, quote:{type:'tombstone'}});
-    assert.equal(missing.components[0].components.at(-1).content, '-# Quoted post unavailable');
+    assert.equal(missing.embeds[0].description, 'Hello!\n\n>>> *Quoted post unavailable*');
     const translated = await discord({created_timestamp:1700000000, quote:{type:'tombstone'}});
-    assert.deepEqual(translated.components[0].components.map(c => c.content), [byline + '\nHello!', '-# Quoted post unavailable']);
+    assert.equal(translated.embeds[0].description, missing.embeds[0].description);
+    const video = await discord({media:{all:[mp4]},quote:{type:'tombstone'}});
+    assert.equal(video.components[0].components.at(-1).content, '>>> *Quoted post unavailable*');
     const mediaOnly = await discord({text:'', lang:'en', created_timestamp:1700000000, media:{all:[photo]}});
     assert.equal(mediaOnly.embeds[0].description, undefined);
     assert.equal(mediaOnly.embeds[0].image.url, photo.url);
@@ -421,7 +499,7 @@ test('Discord shares the text budget, limits lookups, and keeps failed and exces
     assert.match(text,/status\/14\)/);
 });
 
-test('four full cards retain translated captions, media and dividers within Discord limits, even with an extra link', async () => {
+test('four full cards retain translated captions, media and block quotes within Discord limits, even with an extra link', async () => {
     for (const count of [4, 5]) {
         const many = tweetLinks(Array.from({length:count}, (_, i) => 'https://x.com/example/status/1' + i).join(' '));
         const result = await discordTweetPreview(many, async endpoint =>
@@ -431,7 +509,8 @@ test('four full cards retain translated captions, media and dividers within Disc
         const total = type => pieces.filter(c => c.type === type).length;
         assert.ok(pieces.length <= 40);
         assert.equal(total(ComponentType.Container), 4);
-        assert.equal(total(ComponentType.Separator), 4);
+        assert.equal(total(ComponentType.Separator), 0);
+        assert.equal(pieces.filter(c => c.content?.startsWith(quoteByline)).length, 4);
         assert.equal(total(ComponentType.MediaGallery), 8);
         assert.equal(total(ComponentType.Thumbnail), 0);
         assert.equal(total(ComponentType.Section), 0);
@@ -443,15 +522,19 @@ test('four full cards retain translated captions, media and dividers within Disc
     }
 });
 
-test('replies resolve the media owner from current cards and previously sent cards with avatars', async () => {
-    for (const own of [true,false]) for (const previous of [false,true]) {
+test('replies resolve the media owner from block quotes, older divided cards and cards with thumbnails', async () => {
+    for (const own of [true,false]) for (const previous of [null,'divider','thumbnail']) {
         const payload = await discord({media:{all:own?[mp4]:[]},quote:{...quote,author:bird,media:{all:[clip]}}});
         if (previous) {
             const parts = payload.components[0].components;
-            const divider = parts.findIndex(c => c.type === ComponentType.Separator);
-            for (const [i, user] of [[0, author], [divider + 1, bird]]) {
-                parts[i] = {type:ComponentType.Section, components:[parts[i]],
-                    accessory:{type:ComponentType.Thumbnail, media:{url:user.avatar_url}}};
+            const divider = own ? 2 : 1;
+            parts[divider].content = `↳ **[Birds (@\u2060bird)](${quoteUrl})**\nHello!`;
+            parts.splice(divider, 0, {type:ComponentType.Separator,divider:true});
+            if (previous === 'thumbnail') {
+                for (const [i, user] of [[0, author], [divider + 1, bird]]) {
+                    parts[i] = {type:ComponentType.Section, components:[parts[i]],
+                        accessory:{type:ComponentType.Thumbnail, media:{url:user.avatar_url}}};
+                }
             }
         }
         const message = {author:{id:'bot'}, client:{user:{id:'bot'}},
@@ -478,7 +561,7 @@ test('Discord keeps the component layout when the channel lacks Embed Links perm
 
 test('failed lookups and rejected Discord embed or component payloads keep the regular preview', async () => {
     const lookup = discordFixture();
-    await Promise.all([convertTwitterLinks(lookup.msg, async () => null), ...[{}, {quote}].map(async fields => {
+    await Promise.all([convertTwitterLinks(lookup.msg, async () => null), ...[{}, {quote, media:{all:[mp4]}}].map(async fields => {
         const invalid = discordFixture();
         const send = invalid.msg.channel.send;
         invalid.msg.channel.send = async payload => {

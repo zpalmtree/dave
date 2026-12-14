@@ -43,6 +43,10 @@ const posts = {
         replies:430900, reposts:1175000, likes:28400000, views:121000000}],
     121: ['en', 'Bring a jacket today.', '', {quote:{...quote, lang:'en', text:'Rain is coming this afternoon.', media:{}}}],
     122: ['en', 'This is why we got up at five.', '', {author:ridge, quote:morning}],
+    123: ['en', '', '', {author:ridge, quote:{...morning, text:'', lang:'und'}}],
+    124: ['en', 'Plan for rain.', '', {quote:{...quote, lang:'en', text:'Light showers this morning.\nHeavy rain after lunch.', media:{}}}],
+    126: ['en', 'The view at six.', '', {author:ridge, media:{all:[sunrise]}, quote:{...quote,media:{}}}],
+    127: ['en', 'Two views of the park.', '', {author:ridge, media:{all:[sunrise]}, quote:{...quote,media:{all:[photos[1]]}}}],
     109: ['fr', 'Quel temps !', 'What weather!', {quote: {type:'tombstone'}}],
     110: ['fr', 'Voici les icônes du jour.', 'Here are today’s icons.', {media:{all:photos}}],
     111: ['es', 'El tiempo por la tarde.', 'The afternoon forecast.', {media:{all:photos.slice(2)}, quote}],
@@ -87,15 +91,19 @@ async function example(title, description, ids, mode) {
 }
 
 const [sample, ...cases] = await Promise.all([
-    example('Photo post', 'Sample post with a photo from Unsplash.', [118]),
+    example('Quoted photo', 'Sample post with a photo from Unsplash.', [122]),
     example('Already in English', 'The card shows the author and caption.', [102]),
     example('English translation', 'The English caption replaces the original text.', [101]),
     example('Single photo', 'A small avatar appears beside the author’s name.', [118]),
-    example('Quoted photo', 'A quote keeps the divider and full-width caption.', [122]),
+    example('Quoted photo', 'The translated quote and its photo share the original card.', [122]),
+    example('Original photo', 'The main author posted the photo and quoted a text post.', [126]),
+    example('Two photos', 'Each photo follows its own caption.', [127]),
     example('No avatar', 'The linked name stands alone when there is no profile image.', [117]),
     example('Long name', 'The author’s full name and handle can wrap on narrow screens.', [119]),
-    example('Quoted post', 'A divider separates the two captions.', [121]),
-    example('Embed Links disabled', 'The bot uses a full-width caption when it lacks permission to send embeds.', [102], 'no-embeds'),
+    example('Quoted post', 'The inset names the quoted author and links to the source.', [121]),
+    example('Multiline quote', 'The whole forecast stays inside the same block.', [124]),
+    example('No captions', 'The author links identify a photo shared without text.', [123]),
+    example('Embed Links disabled', 'The quote stays indented when the bot lacks permission to send embeds.', [122], 'no-embeds'),
     example('Quoted video', 'The video follows the translated quote.', [113]),
     example('Original video', 'The quoted post contains only text.', [114]),
     example('Both videos', 'Each video follows its own caption.', [108]),
@@ -117,7 +125,7 @@ const [sample, ...cases] = await Promise.all([
     example('Removed by author', 'The author used ❌ within one minute.', [101], 'remove'),
     example('Sending disabled', 'The bot lacks permission to send messages.', [101], 'disabled'),
     example('No tweet link', 'Ordinary conversation requires no preview.', []),
-    example('Four posts with quotes', 'Each post keeps its own divider, captions and media.', [107, 111, 113, 114]),
+    example('Four posts with quotes', 'Each card keeps its quote, captions and media.', [107, 111, 113, 114]),
 ]);
 const revision = execFileSync('git', ['rev-parse', '--short', 'HEAD'], {encoding:'utf8'}).trim();
 const hash = createHash('sha256');
@@ -141,18 +149,25 @@ for (const [name] of videos.values()) {
     const path = new URL(`../artifacts/tweet-options/${name}`, import.meta.url);
     if (existsSync(path)) files.set('/' + name, readFileSync(path));
 }
+function renderText(content) {
+    const [body, quote] = content.split(/(?:^|\n\n)>>> /);
+    const text = body ? body.split('\n').map(line => {
+        const heading = /^\*\*\[([^\]]+)\]\(https:\/\/x\.com\/\w+\/status\/\d+\)\*\*$/.exec(line);
+        if (heading) return `<div><strong>${escape(heading[1])}</strong></div>`;
+        return '<div>' + escape(line).replace(/^\[View post on X\]\(https:\/\/x\.com\/\w+\/status\/\d+\)$/, '<span class="link">View post on X</span>') + '</div>';
+    }).join('') : '';
+    if (!quote) return text;
+    const block = escape(quote)
+        .replace(/^\*\*([^\n]+)\*\*/, '<b>$1</b>')
+        .replace(/^\*Quoted post unavailable\*$/, '<i>Quoted post unavailable</i>')
+        .replace(/\[([^\]]+)\]\(https:\/\/x\.com\/\w+(?:\/status\/\d+)?\)/g, '<span>$1</span>');
+    return text + `<blockquote>${block}</blockquote>`;
+}
 function render(c) {
     switch (c.type) {
         case ComponentType.Container:
             return `<section style="border-color:#${c.accent_color.toString(16)}">${c.components.map(render).join('')}</section>`;
-        case ComponentType.Separator: return '<hr>';
-        case ComponentType.TextDisplay:
-            return c.content.split('\n').map(line => {
-                if (line.startsWith('-# ')) return `<footer>${escape(line.slice(3))}</footer>`;
-                const heading = /^(↳ )?\*\*\[([^\]]+)\]\(https:\/\/x\.com\/\w+\/status\/\d+\)\*\*$/.exec(line);
-                if (heading) return `<div>${heading[1] || ''}<strong>${escape(heading[2])}</strong></div>`;
-                return '<div>' + escape(line).replace(/^\[View post on X\]\(https:\/\/x\.com\/\w+\/status\/\d+\)$/, '<span class="link">View post on X</span>') + '</div>';
-            }).join('');
+        case ComponentType.TextDisplay: return renderText(c.content);
         case ComponentType.MediaGallery:
             return `<figure data-count="${c.items.length}">` + c.items.map(({media,spoiler,description}) => {
                 const video = videos.get(media.url);
@@ -172,7 +187,7 @@ function format(output) {
     if (output.embeds) return output.embeds.map(embed => {
         const {author, description, image, color} = EmbedBuilder.from(embed).toJSON();
         const avatar = author.icon_url ? `<img class="avatar" src="${icons.get(author.icon_url)}" alt="">` : '';
-        const caption = description ? `<div class="caption">${escape(description)}</div>` : '';
+        const caption = description ? `<div class="caption">${renderText(description)}</div>` : '';
         const photo = image ? render({type:ComponentType.MediaGallery, items:[{media:image, description:image.description}]}) : '';
         return `<section class="embed" style="border-color:#${color.toString(16)}">
             <header>${avatar}<strong>${escape(author.name)}</strong></header>${caption}${photo}</section>`;
@@ -190,25 +205,27 @@ h1{font:normal clamp(36px,5vw,60px)/1.1 Georgia,serif;letter-spacing:-.04em;marg
 p{margin:0 0 16px;color:#4d605d}main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px 36px;margin-top:32px}
 article{border-top:1px solid #b6c7be;padding-top:14px}h2{margin:0 0 6px;font-size:19px}
 section{background:#2d2f36;color:#f3f3f5;border-radius:6px;border-left:4px solid #858bff;padding:14px;overflow-wrap:anywhere;font-size:15px}
-section+section,.link{margin-top:8px}code,strong{color:#bfcfff}.link{display:block;color:#285951}section div+div{margin-top:4px}hr{border:0;border-top:1px solid #50535a;margin:12px 0}
+section+section,.link{margin-top:8px}code,strong,blockquote span{color:#bfcfff}.link{display:block;color:#285951}section div+div{margin-top:4px}
+blockquote{margin:12px 0 0;padding-left:12px;border-left:4px solid #555963;white-space:pre-wrap}
+.caption blockquote:first-child{margin-top:0}
 .embed header{display:flex;align-items:center;gap:8px}.embed strong{font-size:14px;color:#fff}
 .avatar{width:24px;height:24px;flex:none;object-fit:cover;border-radius:50%;background:#40434b}
 .caption{white-space:pre-wrap;margin-top:8px}
 figure{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;margin:10px 0 0;overflow:hidden;border-radius:6px}
 figure[data-count="1"]{grid-template-columns:1fr}figure img{background:#40434b;object-fit:none;width:100%;height:100%;min-height:84px;max-height:128px}
-figure[data-count="3"] img:first-child{grid-row:span 2;max-height:none}video{background:#111;aspect-ratio:16/9;width:100%;align-self:center}
-.spoiler{filter:blur(12px)}footer{font-size:12px;color:#c6c9d2;white-space:pre-wrap;margin-top:7px}
+figure[data-count="3"] img:first-child{grid-row:span 2;max-height:none}video{background:#111;height:auto;width:100%;align-self:center}
+.spoiler{filter:blur(12px)}
 nav{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 a{color:#285951;text-underline-offset:4px;font-size:14px}
 .single{max-width:459px;padding:24px min(5%,24px)}.single main{display:block;margin-top:18px}
 .single h1{font-size:38px}.single small{font-size:11px}.single aside{margin-top:16px;color:#4d605d;font-size:13px}
-figure img.photo{aspect-ratio:16/9;height:auto;max-height:none;object-fit:cover}
+figure img.photo{height:auto;max-height:none;object-fit:contain}
 @media(min-width:761px){article:has(>section:nth-of-type(4)){grid-column:1/-1;display:grid;grid-template-columns:inherit;column-gap:36px;align-items:start}
 article:has(>section:nth-of-type(4))>:is(h2,p){grid-column:1/-1}
 article:has(>section:nth-of-type(4))>section{margin:0 0 16px}}
 @media(max-width:760px){main{grid-template-columns:minmax(0,1fr)}body{padding:24px 5%}}
 </style><body class="${single ? 'single' : ''}"><nav><small>DAVE &amp; SLUGLICIOUS / ${build}</small>
-${single ? '<a href="/">All previews →</a>' : '<a href="/avatars">Photo post →</a>'}</nav>
+${single ? '<a href="/">All previews →</a>' : '<a href="/avatars">Quoted photo →</a>'}</nav>
 <h1>${title}</h1>${content}
 <script>const videos=document.querySelectorAll('video');for(const v of videos)v.onplay=()=>{for(const other of videos)if(v!==other)other.pause()}</script></body></html>`;
 }
