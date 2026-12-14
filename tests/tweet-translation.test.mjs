@@ -244,6 +244,37 @@ const quoteByline = `>>> **[Quoting](${quoteUrl}) Birds ([@\u2060bird](https://x
 const allComponents = components => components.flatMap(c =>
     [c, ...allComponents(c.components ?? []), ...(c.accessory ? [c.accessory] : [])]);
 
+test('Discord keeps emoji out of masked links on video cards and replies still resolve the post', async () => {
+    for (const name of ['Park Watch 🏳️‍⚧️', '🇯🇵 山の便り', 'Trail 1️⃣', '🧑🏽‍🚀', '🌷']) {
+        const result = await discord({author:{...author, name}, lang:'und', text:'', media:{all:[mp4]}});
+        const [heading, gallery] = result.components[0].components;
+        assert.equal(heading.content, `**${name} [(@\u2060example)](${url})**`);
+        assert.equal(gallery.items[0].media.url, mp4.url);
+        const message = {author:{id:'bot'}, client:{user:{id:'bot'}},
+            components:result.components.map(c => new ContainerComponent(c))};
+        const source = await twitterPostFromMessage(message, async endpoint => {
+            assert.equal(endpoint, 'https://api.fxtwitter.com/2/status/' + id);
+            return status({media:{videos:[mp4]}});
+        });
+        assert.equal(source.clip.clip_url, mp4.url);
+    }
+});
+
+test('Emoji bylines preserve native authors, quote links, and the fallback for missing handles', async () => {
+    const decorated = {...author, name:'Park 🐦 Watch'};
+    const native = await discord({author:decorated, media:{all:[photo]}});
+    assert.deepEqual(native.embeds[0].author, {name:'Park 🐦 Watch (@example)', url, icon_url:author.avatar_url});
+    const payload = await discord({author:{...author, name:'Trail 101'}, media:{all:[mp4]},
+        quote:{...quote, author:{...bird, name:'Birds 🐦'}}});
+    const [heading, , quoted] = payload.components[0].components;
+    assert.equal(heading.content, byline.replace('Park Watch', 'Trail 101') + '\nHello!');
+    assert.equal(quoted.content, quoteByline.replace('Birds', 'Birds 🐦') + '\n\nHello!');
+    const missing = await discord({author:{name:'[Park] 🏳️‍⚧️\n@everyone https://bad.test/'}, media:{all:[mp4]}});
+    assert.equal(missing.components[0].components[0].content,
+        `**Park 🏳️‍⚧️ @\u2060everyone [X post](https://x.com/i/status/${id})**\nHello!`);
+    assert.deepEqual(missing.allowedMentions.parse, []);
+});
+
 test('Discord renders indented quotes with separate inline galleries and no stats or divider', async () => {
     for (const [own, attached] of [[[],[clip]], [[mp4],[]], [[mp4],[clip]], [[photo],[photo]],
         [[photo,mp4],[clip,photo]], [Array(4).fill(photo),Array(4).fill(photo)]]) {
