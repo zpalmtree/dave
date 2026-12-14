@@ -53,9 +53,10 @@ The individual providers' request and file limits still apply.
 
 ## Tweet previews
 
-Share an X or Twitter post link in an ordinary Discord message. The bot uses
+Share an X or Twitter post or article link in an ordinary Discord message. The bot uses
 FxTwitter for post data and sends one card per post. The author's name links
-to the post. Quotes appear in an indented block below the original caption.
+to the post. X articles show the article title, an opening excerpt, and the
+cover media. Quotes appear in an indented block below the original caption.
 “Quoting” opens the quoted post and the handle opens its author's profile.
 Discord cards omit engagement counts, timestamps and translation labels.
 
