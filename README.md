@@ -56,7 +56,8 @@ The individual providers' request and file limits still apply.
 Share an X or Twitter post or article link in an ordinary Discord message. The bot uses
 FxTwitter for post data and sends one card per post. The author's name links
 to the post. X articles show the article title, an opening excerpt, and the
-cover media. Quotes appear in an indented block below the original caption.
+cover media, and external link cards keep their Twitter-hosted preview image.
+Quotes appear in an indented block below the original caption.
 “Quoting” opens the quoted post and the handle opens its author's profile.
 Discord cards omit engagement counts, timestamps and translation labels.
 
@@ -69,8 +70,9 @@ permission. Discord sizes the media from the original files.
 
 The bot sends only non-English public post text to Gemini. The English
 translation replaces that caption. The bot checks up to four distinct links,
-skips translation for captions longer than 4,000 characters, and shortens
-long captions to fit Discord. If no card can be built, the regular FxTwitter
+skips translation for captions longer than 4,000 characters, and caps
+captions by visual line height as well as character count so multi-line
+posts, quotes and articles stay compact. If no card can be built, the regular FxTwitter
 preview remains available. In a mixed batch, unavailable or extra posts have
 links to X. The sender can remove the preview with ❌ for one minute.
 Uproar keeps its legacy embeds.

@@ -36,6 +36,25 @@ const trailArticle = {
         { type: 'unstyled', text: 'The upper overlook reopened at dawn with new cedar planks, drainage trenches, and fresh trail markers along the switchbacks.' },
     ] },
 };
+const cardImgUrl = 'https://pbs.twimg.com/card_img/2132557593981616128/sunrise?format=jpg&name=800x419';
+const linkCard = {
+    url: 'https://www.ridgejournal.example/reports/spring-trail-reopening',
+    title: 'Spring Trail Reopening and Bridge Repairs - Ridge Journal',
+    domain: 'www.ridgejournal.example',
+    image: { width: 800, height: 419, url: cardImgUrl },
+};
+const tallChecklist = [
+    'Weekend volunteer checklist before dawn:',
+    ...Array.from({ length: 16 }, (_, i) => `${i + 1}. Station ${i + 1} timber, gravel and drainage markers`),
+].join('\n\n');
+const longChecklistArticle = {
+    title: 'Spring Maintenance Checklist for Every Crossing',
+    cover_media: { media_info: { __typename: 'ApiImage', original_img_url: sunrise.url } },
+    content: { blocks: [
+        { type: 'unstyled', text: 'Crews inspect twelve crossings before opening the upper ridge gates for hikers.' },
+        ...Array.from({ length: 12 }, (_, i) => ({ type: 'unordered-list-item', text: `Crossing ${i + 1}: clear culverts, tighten handrails and repaint blazes` })),
+    ] },
+};
 const articleQuote = { type:'status', id:'134', text:'https://x.com/i/article/134', lang:null,
     created_timestamp:posted - 3600, author:ridge, media:{}, article:trailArticle };
 const posts = {
@@ -69,6 +88,12 @@ const posts = {
     133: ['en', 'Two views from the trail.', '', {author:{name:'Park Watch 🌲'}, media:{all:photos.slice(0,2)}}],
     134: [null, 'https://x.com/i/article/134', '', {author:ridge, media:{}, article:trailArticle}],
     135: ['en', 'Worth reading before the weekend hike.', '', {quote:articleQuote}],
+    136: ['en', tallChecklist, '', {author:ridge}],
+    137: ['en', 'Full report from @RidgeJournal on the creek crossings: https://www.ridgejournal.example/reports/spring-trail-reopening', '',
+        {author:ridge, media:{}, card:linkCard}],
+    138: [null, 'https://x.com/i/article/138', '', {author:ridge, media:{}, article:longChecklistArticle}],
+    139: ['en', tallChecklist, '', {author:ridge, media:{all:[sunrise]},
+        quote:{...quote, lang:'en', text:tallChecklist, media:{}}}],
     109: ['fr', 'Quel temps !', 'What weather!', {quote: {type:'tombstone'}}],
     110: ['fr', 'Voici les icônes du jour.', 'Here are today’s icons.', {media:{all:photos}}],
     111: ['es', 'El tiempo por la tarde.', 'The afternoon forecast.', {media:{all:photos.slice(2)}, quote}],
@@ -112,12 +137,16 @@ async function example(title, description, ids, mode) {
     return {title, description, output};
 }
 
-const [sample, articleCase, emoji, missingHandle, loop, ...cases] = await Promise.all([
+const [sample, heightCase, cardCase, articleCase, emoji, missingHandle, loop, ...cases] = await Promise.all([
     example('Quoted photo', 'Sample post with a photo from Unsplash.', [122]),
+    example('Vertical height limit', 'Multi-line and double-spaced posts stop at a compact visual row budget with an ellipsis.', [136]),
+    example('External link card', 'Posts sharing external articles render Twitter’s card_img preview photo.', [137]),
     example('X article', 'An article post displays its title, excerpt and cover image instead of a blank card.', [134]),
     example('Emoji in the name', 'The name keeps its emoji. The handle links to the original post.', [132]),
     example('Missing handle', 'The link still opens the post when the author has no handle.', [133]),
     example('Looping GIF', 'A single GIF keeps the author’s avatar and repeats when GIF autoplay is enabled.', [130]),
+    example('Tall list article', 'Consecutive X article bullets group single-spaced and cap cleanly above the cover image.', [138]),
+    example('Tall post and quote', 'Two multi-line posts share the card’s vertical budget above the attached photo.', [139]),
     example('Quoted article', 'A quoted article keeps its title, excerpt and cover image inside the card.', [135]),
     example('Article without Embed Links', 'When embeds are disabled, the article falls back to a full-width card.', [134], 'no-embeds'),
     example('GIF reaction', 'The original author’s reaction appears below the quoted text.', [128]),
@@ -160,7 +189,7 @@ const [sample, articleCase, emoji, missingHandle, loop, ...cases] = await Promis
 ]);
 const revision = execFileSync('git', ['rev-parse', '--short', 'HEAD'], {encoding:'utf8'}).trim();
 const hash = createHash('sha256');
-for (const file of ['ConvertTwitterLinks', 'TweetTranslation', 'GifVideo']) hash.update(readFileSync(new URL(`../dist/${file}.js`, import.meta.url)));
+for (const file of ['ConvertTwitterLinks', 'TweetTranslation', 'GifVideo', 'TwitterVideo']) hash.update(readFileSync(new URL(`../dist/${file}.js`, import.meta.url)));
 const escape = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 // Map fixture CDN URLs to local sample assets and MDN's demonstration videos.
 const icons = new Map([...photos.map(p => p.url), author.avatar_url].map(url =>
@@ -171,6 +200,7 @@ const photoId = '1470252649378-9c29740c9fa8';
 const localPhoto = new URL(`../artifacts/tweet-options/${photoId}.jpg`, import.meta.url);
 icons.set(sunrise.url, existsSync(localPhoto) ? 'data:image/jpeg;base64,' + readFileSync(localPhoto).toString('base64')
     : `https://images.unsplash.com/photo-${photoId}?auto=format&amp;fit=crop&amp;w=640&amp;q=80`);
+icons.set(cardImgUrl, icons.get(sunrise.url));
 // Stand in for FxTwitter's animated WebP with a local looping fixture.
 const loopUrl = 'https://gif.fxtwitter.com/tweet_video/marmot.webp';
 const animation = execFileSync('ffmpeg', ['-v','error','-nostdin','-ignore_loop','1','-i','images/hog.gif',
@@ -188,6 +218,7 @@ for (const [name] of videos.values()) {
 function renderText(content) {
     const [body, quote] = content.split(/(?:^|\n\n)>>> /);
     const text = body ? body.split('\n').map(line => {
+        if (!line) return '<div style="height:8px"></div>';
         const heading = /^\*\*(?:([^\[\]]+) )?\[([^\]]+)\]\(https:\/\/x\.com\/\w+\/status\/\d+\)\*\*$/.exec(line);
         if (heading) return `<div><b>${heading[1] ? escape(heading[1]) + ' ' : ''}<strong>${escape(heading[2])}</strong></b></div>`;
         const bold = /^\*\*([^*\n]+)\*\*$/.exec(line);
@@ -213,7 +244,7 @@ function render(c) {
                     const [name, remote] = video;
                     return `<video controls muted playsinline preload="metadata" src="${files.has('/'+name)?'/'+name:remote}"></video>`;
                 }
-                const classes = [spoiler && 'spoiler', [sunrise.url, loopUrl].includes(media.url) && 'photo'].filter(Boolean).join(' ');
+                const classes = [spoiler && 'spoiler', [sunrise.url, cardImgUrl, loopUrl].includes(media.url) && 'photo'].filter(Boolean).join(' ');
                 return `<img class="${classes}" src="${icons.get(media.url)}" alt="${escape(description || 'Weather icon').replaceAll('"','&quot;')}">`;
             }).join('') + '</figure>';
         default: throw new Error('Unexpected preview component');
@@ -265,14 +296,16 @@ article:has(>section:nth-of-type(4))>:is(h2,p){grid-column:1/-1}
 article:has(>section:nth-of-type(4))>section{margin:0 0 16px}}
 @media(max-width:760px){main{grid-template-columns:minmax(0,1fr)}body{padding:24px 5%}}
 </style><body class="${single ? 'single' : ''}"><nav><small>DAVE &amp; SLUGLICIOUS / ${build}</small>
-${single ? '<a href="/">All previews →</a>' : '<a href="/articles">X article →</a><a href="/avatars">Quoted photo →</a><a href="/gifs">Looping GIF →</a><a href="/emoji">Emoji in names →</a>'}</nav>
+${single ? '<a href="/">All previews →</a>' : '<a href="/height">Height limit →</a><a href="/cards">Link card →</a><a href="/articles">X article →</a><a href="/avatars">Quoted photo →</a><a href="/gifs">Looping GIF →</a><a href="/emoji">Emoji in names →</a>'}</nav>
 <h1>${title}</h1>${content}
 <script>const videos=document.querySelectorAll('video');for(const v of videos)v.onplay=()=>{for(const other of videos)if(v!==other)other.pause()}</script></body></html>`;
 }
 const pages = new Map([
     ['/', page('Tweet previews', `<p>Sample posts use the bot’s Discord embeds and components. Videos from MDN start muted.</p>
-        <main>${[articleCase, emoji, missingHandle, loop, ...cases].map(({title,description,output}) => `<article><h2>${title}</h2>
+        <main>${[heightCase, cardCase, articleCase, emoji, missingHandle, loop, ...cases].map(({title,description,output}) => `<article><h2>${title}</h2>
         <p>${escape(description)}</p>${format(output)}</article>`).join('')}</main>`)],
+    ['/height', page(heightCase.title, `<main>${format(heightCase.output)}</main><aside>${escape(heightCase.description)}</aside>`, true)],
+    ['/cards', page(cardCase.title, `<main>${format(cardCase.output)}</main><aside>${escape(cardCase.description)}</aside>`, true)],
     ['/articles', page(articleCase.title, `<main>${format(articleCase.output)}</main><aside>${escape(articleCase.description)}</aside>`, true)],
     ['/avatars', page(sample.title, `<main>${format(sample.output)}</main><aside>${escape(sample.description)}</aside>`, true)],
     ['/gifs', page(loop.title, `<main>${format(loop.output)}</main><aside>${escape(loop.description)}</aside>`, true)],
