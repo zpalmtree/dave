@@ -5,19 +5,22 @@ import { runWithTokenSpendContext } from './TokenSpend.js';
 import { discordTweetPreview, uproarTweetPreview, tweetLinks, type TweetLink } from './TweetTranslation.js';
 import { sleep, tryDeleteMessage, tryReactMessage } from './Utilities.js';
 
-type Preview = (links: TweetLink[]) => Promise<MessageCreateOptions | null>;
+type Preview = (links: TweetLink[], allowEmbeds: boolean) => Promise<MessageCreateOptions | null>;
+
+const discordPreview: Preview = (links, allowEmbeds) => discordTweetPreview(links, undefined, undefined, allowEmbeds);
 
 export async function convertTwitterLinks(msg: Message, preview?: Preview): Promise<void> {
     const links = tweetLinks(msg.content);
-    if (!links.length || !msg.guild?.members.me?.permissionsIn(msg.channel as TextChannel).has(PermissionsBitField.Flags.SendMessages)) {
-        return;
-    }
+    if (!links.length) return;
+    const permissions = msg.guild?.members.me?.permissionsIn(msg.channel as TextChannel);
+    if (!permissions?.has(PermissionsBitField.Flags.SendMessages)) return;
 
     try {
         const fallback = links.map(link => link.url).join('\n');
         if (fallback.length > 2000 || !canProcessMessage(msg)) return;
-        const render: Preview = preview ?? ('platform' in msg && msg.platform === 'uproar' ? uproarTweetPreview : discordTweetPreview);
-        const payload = msg.author.bot ? null : await runWithTokenSpendContext(msg, 'tweet-translation', () => render(links))
+        const render: Preview = preview ?? ('platform' in msg && msg.platform === 'uproar' ? links => uproarTweetPreview(links) : discordPreview);
+        const allowEmbeds = permissions.has(PermissionsBitField.Flags.EmbedLinks);
+        const payload = msg.author.bot ? null : await runWithTokenSpendContext(msg, 'tweet-translation', () => render(links, allowEmbeds))
             .catch(() => null);
         if (!canProcessMessage(msg)) return;
         const channel = msg.channel as TextChannel;

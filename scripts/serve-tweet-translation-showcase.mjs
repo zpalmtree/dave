@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync, existsSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { ComponentType } from 'discord.js';
+import { ComponentType, EmbedBuilder, PermissionsBitField } from 'discord.js';
 import { Response } from 'node-fetch';
 import { convertTwitterLinks } from '../dist/ConvertTwitterLinks.js';
 import { discordTweetPreview } from '../dist/TweetTranslation.js';
@@ -37,6 +37,8 @@ const posts = {
     114: ['en', 'The first blooms on the north trail.', '', {media:{all:[flower]}, quote:{...quote,media:{}}}],
     115: ['en', 'Today’s trail report', '', {media:{all:[photos[1],flower]}}],
     116: ['en', 'Trail camera', '', {possibly_sensitive:true,media:{all:[photos[3]]}}],
+    117: ['en', 'The footbridge is open.', '', {author:{name:'Park news', screen_name:'park'}}],
+    118: ['fr', morning.text, 'First light over the valley.', {author:{...ridge, name:'山の便り'},media:{all:[sunrise]}}],
     119: ['en', 'The overlook is open again.', '', {author:{...author, name:'North Ridge Park and Nature Reserve'},
         replies:430900, reposts:1175000, likes:28400000, views:121000000}],
     121: ['en', 'Bring a jacket today.', '', {quote:{...quote, lang:'en', text:'Rain is coming this afternoon.', media:{}}}],
@@ -56,11 +58,13 @@ async function example(title, description, ids, mode) {
     const msg = {
         content: ids.map(id => `https://x.com/park/status/${id}`).join(' ') || 'A walk in the park',
         author: { id: 'fixture' },
-        guild: { members: { me: { permissionsIn: () => ({ has: () => mode !== 'disabled' }) } } },
+        guild: { members: { me: { permissionsIn: () => ({
+            has: flag => mode !== 'disabled' && !(mode === 'no-embeds' && flag === PermissionsBitField.Flags.EmbedLinks),
+        }) } } },
         channel: { send: async text => { output = text; return sent; } },
         suppressEmbeds: async () => {},
     };
-    const work = convertTwitterLinks(msg, async links => {
+    const work = convertTwitterLinks(msg, async (links, allowEmbeds) => {
         if (mode === 'loading') return new Promise(() => {});
         return discordTweetPreview(links, async url => {
             const id = url.split('/').at(-1);
@@ -75,7 +79,7 @@ async function example(title, description, ids, mode) {
             if (text === quote.text) return 'It looks like rain.';
             if (text === morning.text) return 'First light over the valley.';
             return Object.values(posts).find(post => post[1] === text)[2];
-        });
+        }, allowEmbeds);
     });
     if (mode !== 'loading') await work;
     if (mode === 'remove') await remove();
@@ -83,11 +87,15 @@ async function example(title, description, ids, mode) {
 }
 
 const [sample, ...cases] = await Promise.all([
-    example('Quoted photo', 'Sample post with a photo from Unsplash.', [122]),
+    example('Photo post', 'Sample post with a photo from Unsplash.', [118]),
     example('Already in English', 'The card shows the author and caption.', [102]),
     example('English translation', 'The English caption replaces the original text.', [101]),
-    example('Quoted post', 'A divider separates the two captions.', [121]),
+    example('Single photo', 'A small avatar appears beside the author’s name.', [118]),
+    example('Quoted photo', 'A quote keeps the divider and full-width caption.', [122]),
+    example('No avatar', 'The linked name stands alone when there is no profile image.', [117]),
     example('Long name', 'The author’s full name and handle can wrap on narrow screens.', [119]),
+    example('Quoted post', 'A divider separates the two captions.', [121]),
+    example('Embed Links disabled', 'The bot uses a full-width caption when it lacks permission to send embeds.', [102], 'no-embeds'),
     example('Quoted video', 'The video follows the translated quote.', [113]),
     example('Original video', 'The quoted post contains only text.', [114]),
     example('Both videos', 'Each video follows its own caption.', [108]),
@@ -99,6 +107,7 @@ const [sample, ...cases] = await Promise.all([
     example('Sensitive media', 'Discord marks this image as a spoiler.', [116]),
     example('Media only', 'A photo without a translatable caption.', [104]),
     example('Multiple links', 'One message contains a card for each post.', [102, 103]),
+    example('Text and video links', 'The whole message uses the gallery layout so the video plays inline.', [102, 115]),
     example('Partial lookup', 'The unavailable post keeps its link.', [102, 106]),
     example('Missing quote', 'The translated post stays readable.', [109]),
     example('Mentions disabled', 'The bot disables pings and strips extra URLs.', [105]),
@@ -115,8 +124,10 @@ const hash = createHash('sha256');
 for (const file of ['ConvertTwitterLinks', 'TweetTranslation']) hash.update(readFileSync(new URL(`../dist/${file}.js`, import.meta.url)));
 const escape = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 // Map fixture CDN URLs to local sample assets and MDN's demonstration videos.
-const icons = new Map(photos.map(({url}) =>
+const icons = new Map([...photos.map(p => p.url), author.avatar_url].map(url =>
     [url, 'data:image/png;base64,' + readFileSync(new URL(`../images/${url.split('/').at(-1)}`, import.meta.url)).toString('base64')]));
+icons.set(ridge.avatar_url, 'data:image/png;base64,' +
+    readFileSync(new URL('../images/slugs/00507.png', import.meta.url)).toString('base64'));
 const photoId = '1470252649378-9c29740c9fa8';
 const localPhoto = new URL(`../artifacts/tweet-options/${photoId}.jpg`, import.meta.url);
 icons.set(sunrise.url, existsSync(localPhoto) ? 'data:image/jpeg;base64,' + readFileSync(localPhoto).toString('base64')
@@ -149,7 +160,8 @@ function render(c) {
                     const [name, remote] = video;
                     return `<video controls muted playsinline preload="metadata" src="${files.has('/'+name)?'/'+name:remote}"></video>`;
                 }
-                return `<img class="${spoiler ? 'spoiler' : ''}" src="${icons.get(media.url)}" alt="${escape(description || 'Weather icon').replaceAll('"','&quot;')}">`;
+                const classes = [spoiler && 'spoiler', media.url === sunrise.url && 'photo'].filter(Boolean).join(' ');
+                return `<img class="${classes}" src="${icons.get(media.url)}" alt="${escape(description || 'Weather icon').replaceAll('"','&quot;')}">`;
             }).join('') + '</figure>';
         default: throw new Error('Unexpected preview component');
     }
@@ -157,6 +169,14 @@ function render(c) {
 function format(output) {
     if (!output) return `<i>${output === null ? 'Preview deleted' : 'No message sent'}</i>`;
     if (typeof output === 'string') return `<section><code>${escape(output)}</code></section>`;
+    if (output.embeds) return output.embeds.map(embed => {
+        const {author, description, image, color} = EmbedBuilder.from(embed).toJSON();
+        const avatar = author.icon_url ? `<img class="avatar" src="${icons.get(author.icon_url)}" alt="">` : '';
+        const caption = description ? `<div class="caption">${escape(description)}</div>` : '';
+        const photo = image ? render({type:ComponentType.MediaGallery, items:[{media:image, description:image.description}]}) : '';
+        return `<section class="embed" style="border-color:#${color.toString(16)}">
+            <header>${avatar}<strong>${escape(author.name)}</strong></header>${caption}${photo}</section>`;
+    }).join('');
     return output.components.map(render).join('');
 }
 const build = `${revision} · ${hash.digest('hex').slice(0,8)}`;
@@ -171,6 +191,9 @@ p{margin:0 0 16px;color:#4d605d}main{display:grid;grid-template-columns:repeat(2
 article{border-top:1px solid #b6c7be;padding-top:14px}h2{margin:0 0 6px;font-size:19px}
 section{background:#2d2f36;color:#f3f3f5;border-radius:6px;border-left:4px solid #858bff;padding:14px;overflow-wrap:anywhere;font-size:15px}
 section+section,.link{margin-top:8px}code,strong{color:#bfcfff}.link{display:block;color:#285951}section div+div{margin-top:4px}hr{border:0;border-top:1px solid #50535a;margin:12px 0}
+.embed header{display:flex;align-items:center;gap:8px}.embed strong{font-size:14px;color:#fff}
+.avatar{width:24px;height:24px;flex:none;object-fit:cover;border-radius:50%;background:#40434b}
+.caption{white-space:pre-wrap;margin-top:8px}
 figure{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;margin:10px 0 0;overflow:hidden;border-radius:6px}
 figure[data-count="1"]{grid-template-columns:1fr}figure img{background:#40434b;object-fit:none;width:100%;height:100%;min-height:84px;max-height:128px}
 figure[data-count="3"] img:first-child{grid-row:span 2;max-height:none}video{background:#111;aspect-ratio:16/9;width:100%;align-self:center}
@@ -179,18 +202,18 @@ nav{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-
 a{color:#285951;text-underline-offset:4px;font-size:14px}
 .single{max-width:459px;padding:24px min(5%,24px)}.single main{display:block;margin-top:18px}
 .single h1{font-size:38px}.single small{font-size:11px}.single aside{margin-top:16px;color:#4d605d;font-size:13px}
-.single figure img{aspect-ratio:16/9;height:auto;max-height:none;object-fit:cover}
+figure img.photo{aspect-ratio:16/9;height:auto;max-height:none;object-fit:cover}
 @media(min-width:761px){article:has(>section:nth-of-type(4)){grid-column:1/-1;display:grid;grid-template-columns:inherit;column-gap:36px;align-items:start}
 article:has(>section:nth-of-type(4))>:is(h2,p){grid-column:1/-1}
 article:has(>section:nth-of-type(4))>section{margin:0 0 16px}}
 @media(max-width:760px){main{grid-template-columns:minmax(0,1fr)}body{padding:24px 5%}}
 </style><body class="${single ? 'single' : ''}"><nav><small>DAVE &amp; SLUGLICIOUS / ${build}</small>
-${single ? '<a href="/">All previews →</a>' : '<a href="/avatars">Quoted photo →</a>'}</nav>
+${single ? '<a href="/">All previews →</a>' : '<a href="/avatars">Photo post →</a>'}</nav>
 <h1>${title}</h1>${content}
 <script>const videos=document.querySelectorAll('video');for(const v of videos)v.onplay=()=>{for(const other of videos)if(v!==other)other.pause()}</script></body></html>`;
 }
 const pages = new Map([
-    ['/', page('Tweet previews', `<p>Sample posts use the bot’s Discord components. Videos from MDN start muted.</p>
+    ['/', page('Tweet previews', `<p>Sample posts use the bot’s Discord embeds and components. Videos from MDN start muted.</p>
         <main>${cases.map(({title,description,output}) => `<article><h2>${title}</h2>
         <p>${escape(description)}</p>${format(output)}</article>`).join('')}</main>`)],
     ['/avatars', page(sample.title, `<main>${format(sample.output)}</main><aside>${escape(sample.description)}</aside>`, true)],
