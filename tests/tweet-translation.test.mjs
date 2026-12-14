@@ -22,6 +22,9 @@ test('converts individual X and Twitter URLs, even on one line, without repostin
     ]);
     assert.deepEqual(tweetLinks(`${fixed} https://x.com.evil.test/user/status/123 https://x.com/one/status/12abc`), []);
     assert.equal(tweetLinks('https://x.com/i/web/status/123')[0].id, '123');
+    assert.deepEqual(tweetLinks('https://x.com/example/article/456 https://x.com/i/article/789 https://x.com/i/web/article/790'), [
+        { url: 'https://fxtwitter.com/example/status/456', id: '456' },
+    ]);
 });
 
 test('sends only public post text for translation and preserves the original preview URL', async () => {
@@ -663,4 +666,116 @@ test('failed lookups and rejected Discord embed or component payloads keep the r
         assert.equal(invalid.events[0],fixed);
     })]);
     assert.equal(lookup.events[0],fixed);
+});
+
+const cover = { media_info: { __typename: 'ApiImage', original_img_url: 'https://pbs.twimg.com/media/ArticleCover.jpg' } };
+const article = {
+    title: 'How We Rebuilt the Ridge Trail',
+    preview_text: 'After winter storms washed out three footbridges, volunteers spent two weekends clearing fallen timber and resetting the stone steps along the creek.',
+    cover_media: cover,
+    content: { blocks: [
+        { type: 'unstyled', text: 'After winter storms washed out three footbridges, volunteers spent two weekends clearing fallen timber and resetting the stone steps along the creek.' },
+        { type: 'atomic', text: ' ' },
+        { type: 'unstyled', text: 'The upper overlook reopened this morning with new trail markers and fresh gravel.' },
+    ] },
+};
+
+test('Discord renders X articles with title, excerpt and cover image instead of a blank embed', async () => {
+    const result = await discord({ lang: null, text: 'https://x.com/i/article/999999', media: {}, article });
+    assert.equal(result.embeds.length, 1);
+    assert.equal(result.components, undefined);
+    const card = EmbedBuilder.from(result.embeds[0]).toJSON();
+    assert.deepEqual(card.author, { name: 'Park Watch (@example)', url, icon_url: author.avatar_url });
+    assert.equal(card.title, article.title);
+    assert.equal(card.url, url);
+    assert.equal(card.description, article.content.blocks[0].text + '\n\n' + article.content.blocks[2].text);
+    assert.equal(card.image.url, cover.media_info.original_img_url);
+});
+
+test('Discord truncates long X article bodies cleanly, falls back to preview_text, and ignores untrusted covers', async () => {
+    const first = 'A'.repeat(580) + '.';
+    const second = 'B'.repeat(400) + '.';
+    const longArticle = await discord({
+        lang: null, text: 'https://x.com/i/article/1', media: {},
+        article: {
+            title: 'Long Field Report',
+            cover_media: { media_info: { __typename: 'ApiImage', original_img_url: 'https://bad.test/cover.jpg' } },
+            content: { blocks: [{ type: 'unstyled', text: first }, { type: 'unstyled', text: second }] },
+        },
+    });
+    assert.equal(longArticle.embeds[0].title, 'Long Field Report');
+    assert.equal(longArticle.embeds[0].description, first + '\n\n…');
+    assert.equal(longArticle.embeds[0].image, undefined);
+
+    const previewOnly = await discord({
+        lang: null, text: 'https://x.com/i/article/2', media: {},
+        article: {
+            title: 'Preview Only',
+            preview_text: 'There is a long opening sentence that X cuts off mid-phrase without punctuation so we make sure it ends cleanly when the full content blocks are missing from the response payload in the API',
+        },
+    });
+    assert.equal(previewOnly.embeds[0].title, 'Preview Only');
+    assert.match(previewOnly.embeds[0].description, /in the API…$/);
+});
+
+test('Discord renders quoted X articles, cover videos, spoilers, and Components V2 layouts cleanly', async () => {
+    const quotedArticle = { ...quote, lang: null, text: 'https://x.com/i/article/555', media: {}, article };
+    const embedResult = await discord({ lang: 'en', text: 'Good weekend read.', media: {}, quote: quotedArticle });
+    const card = EmbedBuilder.from(embedResult.embeds[0]).toJSON();
+    assert.equal(card.title, undefined);
+    assert.equal(card.url, quoteUrl);
+    assert.equal(card.image.url, cover.media_info.original_img_url);
+    assert.match(card.description, /^Good weekend read\.\n\n>>> \*\*\[Quoting\]/);
+    assert.ok(card.description.includes(`\n\n**${article.title}**\n\n${article.content.blocks[0].text}`));
+
+    // An article without cover media quoting a photo keeps embed.url on the photo owner without mislinking embed.title.
+    const textArticleWithQuotedPhoto = await discord({
+        lang: null, text: '', media: {},
+        article: { title: 'Trail Notes *2026*', preview_text: 'Short summary.' },
+        quote: { ...quote, lang: 'en', text: 'Sunny ridge.' },
+    });
+    assert.equal(textArticleWithQuotedPhoto.embeds[0].title, undefined);
+    assert.equal(textArticleWithQuotedPhoto.embeds[0].url, quoteUrl);
+    assert.ok(textArticleWithQuotedPhoto.embeds[0].description.startsWith('**Trail Notes \\*2026\\***\n\nShort summary.\n\n' + quoteByline));
+
+    // Cover videos and no-embeds channels render the bold title inside Components V2.
+    const videoCover = {
+        media_info: {
+            __typename: 'ApiVideo', type: 'video',
+            video_info: { variants: [{ url: mp4.url, bitrate: 2000 }] },
+        },
+    };
+    const videoArticle = await discord({ lang: null, text: '', media: {}, article: { ...article, cover_media: videoCover } });
+    assert.equal(videoArticle.flags, MessageFlags.IsComponentsV2);
+    assert.equal(videoArticle.components[0].components[0].content,
+        `${byline}\n**${article.title}**\n\n${article.content.blocks[0].text}\n\n${article.content.blocks[2].text}`);
+    assert.equal(videoArticle.components[0].components[1].items[0].media.url, mp4.url);
+
+    const spoilerArticle = await discord({ lang: null, text: '', possibly_sensitive: true, media: {}, article });
+    assert.equal(spoilerArticle.flags, MessageFlags.IsComponentsV2);
+    assert.equal(spoilerArticle.components[0].components[1].items[0].spoiler, true);
+});
+
+test('non-English X articles translate title and excerpt in both Discord and Uproar previews', async () => {
+    const jpArticle = {
+        title: '尾根道の復旧記録',
+        content: { blocks: [{ type: 'unstyled', text: '冬の嵐のあと、三つの橋を直しました。' }] },
+        cover_media: cover,
+    };
+    const seen = [];
+    const translator = async text => {
+        seen.push(text);
+        return 'Ridge Trail Restoration Log\n\nAfter the winter storm, we repaired three bridges.';
+    };
+    const discordResult = await discord({ lang: 'ja', text: 'https://x.com/i/article/777', media: {}, article: jpArticle }, translator);
+    assert.deepEqual(seen, ['尾根道の復旧記録\n\n冬の嵐のあと、三つの橋を直しました。']);
+    assert.equal(discordResult.embeds[0].title, 'Ridge Trail Restoration Log');
+    assert.equal(discordResult.embeds[0].description, 'After the winter storm, we repaired three bridges.');
+    assert.equal(discordResult.embeds[0].image.url, cover.media_info.original_img_url);
+
+    const uproarResult = await preview({ author, lang: 'ja', text: 'https://x.com/i/article/777', media: {}, article: jpArticle }, translator);
+    assert.equal(uproarResult.embeds[0].title, 'Ridge Trail Restoration Log');
+    assert.equal(uproarResult.embeds[0].url, url);
+    assert.equal(uproarResult.embeds[0].description, 'After the winter storm, we repaired three bridges.');
+    assert.equal(uproarResult.embeds[0].image.url, cover.media_info.original_img_url);
 });

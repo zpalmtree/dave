@@ -27,6 +27,17 @@ const notes = {screen_name:'fieldnotes', name:'Field Notes', avatar_url:'https:/
 const sunrise = {type:'photo', url:'https://pbs.twimg.com/media/sunrise.jpg', alt_text:'Sunrise over the valley'};
 const morning = {type:'status', id:'125', text:'Première lumière sur la vallée.', lang:'fr',
     created_timestamp:posted - 7200, author:notes, replies:87, reposts:1560, likes:6540, views:490000, media:{all:[sunrise]}};
+const trailArticle = {
+    title: 'Rebuilding the North Ridge Footbridges After the Storm',
+    preview_text: 'After winter storms washed out three crossings along the creek, trail crews spent two weekends clearing timber and setting new stone abutments.',
+    cover_media: { media_info: { __typename: 'ApiImage', original_img_url: sunrise.url } },
+    content: { blocks: [
+        { type: 'unstyled', text: 'After winter storms washed out three crossings along the creek, trail crews spent two weekends clearing timber and setting new stone abutments before the spring thaw.' },
+        { type: 'unstyled', text: 'The upper overlook reopened at dawn with new cedar planks, drainage trenches, and fresh trail markers along the switchbacks.' },
+    ] },
+};
+const articleQuote = { type:'status', id:'134', text:'https://x.com/i/article/134', lang:null,
+    created_timestamp:posted - 3600, author:ridge, media:{}, article:trailArticle };
 const posts = {
     101: ['zh', '雨终于停了。一起去公园走走吧！', "The rain finally stopped. Let's go for a walk in the park together!"],
     102: ['en', 'The trail opens today.'],
@@ -56,6 +67,8 @@ const posts = {
     131: ['en', 'From the trail camera.', '', {possibly_sensitive:true, media:{all:[marmot]}}],
     132: ['und', '', '', {author:{...author, name:'Park Watch 🏳️‍⚧️'}, media:{all:[flower]}}],
     133: ['en', 'Two views from the trail.', '', {author:{name:'Park Watch 🌲'}, media:{all:photos.slice(0,2)}}],
+    134: [null, 'https://x.com/i/article/134', '', {author:ridge, media:{}, article:trailArticle}],
+    135: ['en', 'Worth reading before the weekend hike.', '', {quote:articleQuote}],
     109: ['fr', 'Quel temps !', 'What weather!', {quote: {type:'tombstone'}}],
     110: ['fr', 'Voici les icônes du jour.', 'Here are today’s icons.', {media:{all:photos}}],
     111: ['es', 'El tiempo por la tarde.', 'The afternoon forecast.', {media:{all:photos.slice(2)}, quote}],
@@ -99,11 +112,14 @@ async function example(title, description, ids, mode) {
     return {title, description, output};
 }
 
-const [sample, emoji, missingHandle, loop, ...cases] = await Promise.all([
+const [sample, articleCase, emoji, missingHandle, loop, ...cases] = await Promise.all([
     example('Quoted photo', 'Sample post with a photo from Unsplash.', [122]),
+    example('X article', 'An article post displays its title, excerpt and cover image instead of a blank card.', [134]),
     example('Emoji in the name', 'The name keeps its emoji. The handle links to the original post.', [132]),
     example('Missing handle', 'The link still opens the post when the author has no handle.', [133]),
     example('Looping GIF', 'A single GIF keeps the author’s avatar and repeats when GIF autoplay is enabled.', [130]),
+    example('Quoted article', 'A quoted article keeps its title, excerpt and cover image inside the card.', [135]),
+    example('Article without Embed Links', 'When embeds are disabled, the article falls back to a full-width card.', [134], 'no-embeds'),
     example('GIF reaction', 'The original author’s reaction appears below the quoted text.', [128]),
     example('Quoted GIF', 'An animation in a quote follows the quoted caption.', [129]),
     example('Sensitive GIF', 'Discord hides the animation behind a spoiler.', [131]),
@@ -174,11 +190,13 @@ function renderText(content) {
     const text = body ? body.split('\n').map(line => {
         const heading = /^\*\*(?:([^\[\]]+) )?\[([^\]]+)\]\(https:\/\/x\.com\/\w+\/status\/\d+\)\*\*$/.exec(line);
         if (heading) return `<div><b>${heading[1] ? escape(heading[1]) + ' ' : ''}<strong>${escape(heading[2])}</strong></b></div>`;
+        const bold = /^\*\*([^*\n]+)\*\*$/.exec(line);
+        if (bold) return `<div><b>${escape(bold[1])}</b></div>`;
         return '<div>' + escape(line).replace(/^\[View post on X\]\(https:\/\/x\.com\/\w+\/status\/\d+\)$/, '<span class="link">View post on X</span>') + '</div>';
     }).join('') : '';
     if (!quote) return text;
     const block = escape(quote)
-        .replace(/^\*\*([^\n]+)\*\*/, '<b>$1</b>')
+        .replace(/(^|\n)\*\*([^\n]+)\*\*/g, '$1<b>$2</b>')
         .replace(/^\*Quoted post unavailable\*$/, '<i>Quoted post unavailable</i>')
         .replace(/\[([^\]]+)\]\(https:\/\/x\.com\/\w+(?:\/status\/\d+)?\)/g, '<span>$1</span>');
     return text + `<blockquote>${block}</blockquote>`;
@@ -205,12 +223,13 @@ function format(output) {
     if (!output) return `<i>${output === null ? 'Preview deleted' : 'No message sent'}</i>`;
     if (typeof output === 'string') return `<section><code>${escape(output)}</code></section>`;
     if (output.embeds) return output.embeds.map(embed => {
-        const {author, description, image, color} = EmbedBuilder.from(embed).toJSON();
+        const {author, title, description, image, color} = EmbedBuilder.from(embed).toJSON();
         const avatar = author.icon_url ? `<img class="avatar" src="${icons.get(author.icon_url)}" alt="">` : '';
+        const headline = title ? `<div class="title">${escape(title)}</div>` : '';
         const caption = description ? `<div class="caption">${renderText(description)}</div>` : '';
         const photo = image ? render({type:ComponentType.MediaGallery, items:[{media:image, description:image.description}]}) : '';
         return `<section class="embed" style="border-color:#${color.toString(16)}">
-            <header>${avatar}<strong>${escape(author.name)}</strong></header>${caption}${photo}</section>`;
+            <header>${avatar}<strong>${escape(author.name)}</strong></header>${headline}${caption}${photo}</section>`;
     }).join('');
     return output.components.map(render).join('');
 }
@@ -229,6 +248,7 @@ section+section,.link{margin-top:8px}code,strong,blockquote span{color:#76aff6}.
 blockquote{margin:12px 0 0;padding-left:12px;border-left:4px solid #5b5c65;color:#c7c8ce;white-space:pre-wrap}
 .caption blockquote:first-child{margin-top:0}
 .embed header{display:flex;align-items:center;gap:8px}.embed strong{font-size:14px;color:#fff}
+.embed .title{margin-top:8px;font-weight:700;color:#76aff6;font-size:16px;line-height:1.35}
 .avatar{width:24px;height:24px;flex:none;object-fit:cover;border-radius:50%;background:#40434b}
 .caption{white-space:pre-wrap;margin-top:8px}
 figure{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;margin:10px 0 0;overflow:hidden;border-radius:6px}
@@ -245,14 +265,15 @@ article:has(>section:nth-of-type(4))>:is(h2,p){grid-column:1/-1}
 article:has(>section:nth-of-type(4))>section{margin:0 0 16px}}
 @media(max-width:760px){main{grid-template-columns:minmax(0,1fr)}body{padding:24px 5%}}
 </style><body class="${single ? 'single' : ''}"><nav><small>DAVE &amp; SLUGLICIOUS / ${build}</small>
-${single ? '<a href="/">All previews →</a>' : '<a href="/avatars">Quoted photo →</a><a href="/gifs">Looping GIF →</a><a href="/emoji">Emoji in names →</a>'}</nav>
+${single ? '<a href="/">All previews →</a>' : '<a href="/articles">X article →</a><a href="/avatars">Quoted photo →</a><a href="/gifs">Looping GIF →</a><a href="/emoji">Emoji in names →</a>'}</nav>
 <h1>${title}</h1>${content}
 <script>const videos=document.querySelectorAll('video');for(const v of videos)v.onplay=()=>{for(const other of videos)if(v!==other)other.pause()}</script></body></html>`;
 }
 const pages = new Map([
     ['/', page('Tweet previews', `<p>Sample posts use the bot’s Discord embeds and components. Videos from MDN start muted.</p>
-        <main>${[emoji, missingHandle, loop, ...cases].map(({title,description,output}) => `<article><h2>${title}</h2>
+        <main>${[articleCase, emoji, missingHandle, loop, ...cases].map(({title,description,output}) => `<article><h2>${title}</h2>
         <p>${escape(description)}</p>${format(output)}</article>`).join('')}</main>`)],
+    ['/articles', page(articleCase.title, `<main>${format(articleCase.output)}</main><aside>${escape(articleCase.description)}</aside>`, true)],
     ['/avatars', page(sample.title, `<main>${format(sample.output)}</main><aside>${escape(sample.description)}</aside>`, true)],
     ['/gifs', page(loop.title, `<main>${format(loop.output)}</main><aside>${escape(loop.description)}</aside>`, true)],
     ['/emoji', page(emoji.title, `<main>${format(emoji.output)}</main><aside>${escape(emoji.description)}</aside>`, true)],

@@ -18,11 +18,14 @@ export interface TweetLink {
 
 const MAX_LOOKUPS = 4;
 const DISCORD_ACCENT = 0x858bff;
+const ARTICLE_EXCERPT_LIMIT = 600;
 
 export function tweetLinks(content: string): TweetLink[] {
     const links = new Map<string, TweetLink>();
-    const pattern = /https:\/\/(?:www\.|mobile\.)?(?:twitter|x)\.com\/(\w+|i\/web)\/status\/(\d{1,20})\b/gi;
-    for (const [, user, id] of content.matchAll(pattern)) {
+    const pattern = /https:\/\/(?:www\.|mobile\.)?(?:twitter|x)\.com\/(\w+|i\/web)\/(status|article)\/(\d{1,20})\b/gi;
+    for (const [, user, kind, id] of content.matchAll(pattern)) {
+        // x.com/i/article/<id> uses an internal article ID rather than a status ID.
+        if (kind.toLowerCase() === 'article' && /^i(?:\/web)?$/i.test(user)) continue;
         if (!links.has(id)) links.set(id, { id, url: `https://fxtwitter.com/${user}/status/${id}` });
     }
     return [...links.values()];
@@ -63,11 +66,26 @@ async function translate(text: string): Promise<string> {
     return typeof result?.translation === 'string' ? result.translation : '';
 }
 
+interface ArticleMedia {
+    media_info?: {
+        __typename?: string;
+        original_img_url?: string;
+        ext_alt_text?: string | null;
+        type?: string;
+        video_info?: { variants?: { url?: string; bitrate?: number }[] };
+    };
+}
+interface Article {
+    title?: string;
+    preview_text?: string;
+    cover_media?: ArticleMedia;
+    content?: { blocks?: { type?: string; text?: string }[] };
+}
 interface Post {
     type: string;
     id: string;
     text?: string;
-    lang?: string;
+    lang?: string | null;
     author?: { name?: string; screen_name?: string; avatar_url?: string };
     replies?: number;
     reposts?: number;
@@ -77,6 +95,7 @@ interface Post {
     quote?: Post;
     possibly_sensitive?: boolean;
     media?: { all?: Media[]; photos?: Media[]; videos?: Media[] };
+    article?: Article;
 }
 interface Media {
     type: string;
@@ -98,15 +117,83 @@ function plainText(text: string): string {
         { maskedLink: true, heading: true });
 }
 
+function trimExcerpt(text: string, limit: number): string {
+    if (text.length <= limit) return text;
+    const cut = text.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, '');
+    const para = cut.lastIndexOf('\n\n');
+    if (para >= Math.floor(limit * 0.5) && cut.length - para < 120) {
+        return cut.slice(0, para).trimEnd() + '\n\n…';
+    }
+    const word = cut.search(/\s+\S*$/);
+    return (word >= Math.floor(limit * 0.5) ? cut.slice(0, word) : cut).trimEnd() + '…';
+}
+
+function articleText(post: Post): { title?: string; text: string } {
+    const raw = typeof post.text === 'string' ? post.text.replace(/https?:\/\/\S+/gi, '').trim() : '';
+    const article = post.article;
+    if (!article) return { text: raw };
+    const title = typeof article.title === 'string'
+        ? article.title.replace(/https?:\/\/\S+/gi, '').replace(/\s+/g, ' ').trim()
+        : '';
+    const rawBlocks = article.content?.blocks;
+    const blocks = Array.isArray(rawBlocks)
+        ? rawBlocks
+            .filter(block => block?.type !== 'atomic' && typeof block?.text === 'string')
+            .map(block => block.text!.replace(/https?:\/\/\S+/gi, '').trim())
+            .filter(Boolean)
+        : [];
+    let excerpt = blocks.length ? trimExcerpt(blocks.join('\n\n'), ARTICLE_EXCERPT_LIMIT) : '';
+    if (!excerpt && typeof article.preview_text === 'string') {
+        const preview = article.preview_text.replace(/https?:\/\/\S+/gi, '').trim();
+        if (preview) {
+            excerpt = trimExcerpt(preview, ARTICLE_EXCERPT_LIMIT);
+            if (excerpt.length >= 180 && !/[.!?…\u3002\uff01\uff1f"'”’)\]]$/.test(excerpt)) excerpt += '…';
+        }
+    }
+    const intro = raw && raw !== title ? raw : '';
+    return { title: title || undefined, text: [intro, excerpt].filter(Boolean).join('\n\n') };
+}
+
+function articleCoverMedia(article?: Article): Media | null {
+    const info = article?.cover_media?.media_info;
+    if (!info) return null;
+    const alt_text = typeof info.ext_alt_text === 'string' && info.ext_alt_text.trim() ? info.ext_alt_text : undefined;
+    if (info.__typename === 'ApiImage' || typeof info.original_img_url === 'string') {
+        return typeof info.original_img_url === 'string' && isTwitterImageUrl(info.original_img_url)
+            ? { type: 'photo', url: info.original_img_url, alt_text } : null;
+    }
+    if (info.__typename === 'ApiVideo' || info.__typename === 'ApiGif' || info.video_info?.variants) {
+        const variants = info.video_info?.variants;
+        const formats = Array.isArray(variants)
+            ? variants.filter(v => typeof v?.url === 'string' && isTwitterVideoUrl(v.url))
+            : [];
+        if (!formats.length) return null;
+        const type = info.__typename === 'ApiGif' || info.type === 'animated_gif' ? 'gif' : 'video';
+        return { type, formats, alt_text };
+    }
+    return null;
+}
+
 async function caption(post: Post, translator: typeof translate) {
     const lang = typeof post.lang === 'string' ? post.lang.toLowerCase().split('-')[0] : '';
-    const text = typeof post.text === 'string' ? post.text.replace(/https?:\/\/\S+/gi, '').trim() : '';
+    const { title, text } = articleText(post);
     const language = /^[a-z]{2,3}$/.test(lang) && !['en', 'und', 'zxx', 'mul'].includes(lang)
         ? languages.of(lang) : undefined;
-    if (!language || !/\p{L}/u.test(text)) return { text: plainText(text), language: undefined };
-    if (text.length > 4000) return null;
-    const english = plainText(await translator(text));
-    return english && english !== plainText(text) ? { text: english, language } : null;
+    const combined = [title, text].filter(Boolean).join('\n\n');
+    if (!language || !/\p{L}/u.test(combined)) return { title, text: plainText(text), language: undefined };
+    if (combined.length > 4000) return null;
+    const translated = await translator(combined);
+    if (!translated.trim()) return null;
+    if (title) {
+        const [first, ...rest] = translated.trim().split(/\n\s*\n/);
+        const translatedTitle = first.replace(/https?:\/\/\S+/gi, '').replace(/\s+/g, ' ').trim();
+        const plainBody = plainText(rest.join('\n\n'));
+        if (!translatedTitle && !plainBody) return null;
+        if (translatedTitle === title && plainBody === plainText(text)) return null;
+        return { title: translatedTitle || undefined, text: plainBody, language };
+    }
+    const english = plainText(translated);
+    return english && english !== plainText(text) ? { title: undefined, text: english, language } : null;
 }
 
 function postDetails(post: Post) {
@@ -115,7 +202,9 @@ function postDetails(post: Post) {
     const postUrl = `https://x.com/${user}/status/${post.id}`;
     const name = typeof post.author?.name === 'string' ? post.author.name.trim() : '';
     const byline = user === 'i' ? name || 'X post' : `${name} (@${user})`.trim();
-    const media = post.media?.all ?? [...(post.media?.photos ?? []), ...(post.media?.videos ?? [])];
+    const rawMedia = post.media?.all ?? [...(post.media?.photos ?? []), ...(post.media?.videos ?? [])];
+    const cover = rawMedia.length ? null : articleCoverMedia(post.article);
+    const media = cover ? [cover] : rawMedia;
     const avatarUrl = post.author?.avatar_url;
     const avatar = typeof avatarUrl === 'string' && avatarUrl.length <= 2048
         && /^https:\/\/pbs\.twimg\.com\/profile_images\/(?:[\w-]+\/)*[\w-][\w.-]*$/.test(avatarUrl)
@@ -124,7 +213,7 @@ function postDetails(post: Post) {
 }
 
 // Uproar supports legacy embeds, but does not accept Discord components.
-function postCard({ post, text, language, quoted }: PostPart) {
+function postCard({ post, title, text, language, quoted }: PostPart) {
     const { user, postUrl, byline, avatar, media } = postDetails(post);
     const created = post.created_timestamp;
     // FxTwitter returns Unix seconds. Ignore invalid dates and millisecond values.
@@ -142,6 +231,8 @@ function postCard({ post, text, language, quoted }: PostPart) {
             url: postUrl,
             icon_url: avatar,
         },
+        title: title ? truncate(title, 256) : undefined,
+        url: title ? postUrl : undefined,
         description: text || undefined,
         footer: footer.length ? { text: footer.join('   ') } : undefined,
         timestamp: timestamp ? new Date(timestamp * 1000).toISOString() : undefined,
@@ -168,6 +259,7 @@ function postCard({ post, text, language, quoted }: PostPart) {
 
 interface PostPart {
     post: Post;
+    title?: string;
     text: string;
     language?: string;
     quoted: boolean;
@@ -187,6 +279,7 @@ async function previewFor(id: string, request: typeof fetch, translator: typeof 
     if (captions.some(value => !value)) return null;
     return posts.map((item, i) => ({
         post: item,
+        title: captions[i]!.title,
         text: captions[i]!.text,
         language: captions[i]!.language,
         quoted: i > 0,
@@ -236,7 +329,7 @@ export async function uproarTweetPreview(links: TweetLink[], request = fetch, tr
 }
 
 function limitEmbedText(embeds: APIEmbed[]) {
-    const overhead = embeds.reduce((sum, e) => sum + (e.author?.name.length ?? 0) + (e.footer?.text.length ?? 0), 0);
+    const overhead = embeds.reduce((sum, e) => sum + (e.author?.name.length ?? 0) + (e.title?.length ?? 0) + (e.footer?.text.length ?? 0), 0);
     const bodies = embeds.filter(e => e.description);
     const budget = Math.min(4096, Math.floor((6000 - overhead) / Math.max(bodies.length, 1)));
     for (const embed of bodies) embed.description = truncate(embed.description!, budget);
@@ -270,7 +363,7 @@ function bylineText(value: string) {
     return truncate(plainText(value.replace(/[\[\]\\]/g, '').replace(/\s+/g, ' ')), 100);
 }
 
-function discordPart({ post, text, quoted }: PostPart, missingQuote: boolean) {
+function discordPart({ post, title, text, quoted }: PostPart, missingQuote: boolean) {
     const { user, name, postUrl, byline, avatar, media } = postDetails(post);
     const items = media.map(item => galleryItem(item, !!post.possibly_sensitive));
     const authorName = byline.replace(/https?:\/\/\S+/gi, '').replace(/\s+/g, ' ').trim() || 'X post';
@@ -289,10 +382,12 @@ function discordPart({ post, text, quoted }: PostPart, missingQuote: boolean) {
     } else {
         heading = `**[${label}](${postUrl})**`;
     }
+    const cleanTitle = title ? truncate(title, 256) : undefined;
+    const boldTitle = title ? `**${truncate(plainText(title), 200)}**` : '';
     const image = items.length === 1 ? items[0].image : undefined;
     const gallery = items.length ? new MediaGalleryBuilder().addItems(items.map(item => item.entry)) : null;
     const footer = missingQuote ? '>>> *Quoted post unavailable*' : '';
-    return { author, heading, text, gallery, footer, image };
+    return { author, heading, title: cleanTitle, boldTitle, text, gallery, footer, image };
 }
 
 // A native embed keeps the author's small icon with one non-spoiler photo or looping GIF.
@@ -301,15 +396,24 @@ function discordEmbed([main, quote]: ReturnType<typeof discordPart>[], limit: nu
     const owner = quote?.gallery ? quote : main;
     if (owner.gallery && !owner.image) return null;
 
-    // Reserve the full attribution before shortening either caption. A short
-    // caption leaves the unused space available to the other one.
+    // Only use embed.title when embed.url points to the same post as the title.
+    const embedTitle = main.title && owner === main ? main.title : undefined;
+    const mainTitle = !embedTitle && main.boldTitle ? main.boldTitle : '';
+    const quoteTitle = quote?.boldTitle ?? '';
+    const lead = mainTitle + (mainTitle && main.text ? '\n\n' : '');
+
+    // Reserve the full attribution and article titles before shortening either caption.
+    // A short caption leaves the unused space available to the other one.
     const header = quote?.heading ?? main.footer;
-    const middle = (main.text && header ? '\n\n' : '') + header + (quote?.text ? '\n\n' : '');
-    const available = Math.min(4096, limit - main.author.name.length) - middle.length;
+    const hasMain = Boolean(mainTitle || main.text);
+    const middle = (hasMain && header ? '\n\n' : '') + header
+        + (quoteTitle ? '\n\n' + quoteTitle : '')
+        + (quote?.text ? '\n\n' : '');
+    const available = Math.min(4096, limit - main.author.name.length - (embedTitle?.length ?? 0)) - lead.length - middle.length;
     const quoteText = truncate(quote?.text ?? '', Math.max(Math.floor(available / 2), available - main.text.length));
-    const description = truncate(main.text, available - quoteText.length) + middle + quoteText;
+    const description = lead + truncate(main.text, available - quoteText.length) + middle + quoteText;
     return {
-        color: DISCORD_ACCENT, author: main.author, description: description || undefined,
+        color: DISCORD_ACCENT, author: main.author, title: embedTitle, description: description || undefined,
         // Replies use the embed URL to find the post that owns the media.
         url: owner.author.url,
         image: owner.image,
@@ -345,7 +449,7 @@ export async function discordTweetPreview(links: TweetLink[], request = fetch, t
     for (const [index, parts] of cards.entries()) {
         if (!parts) remaining -= fallback[index].length + 1;
         else for (const part of parts) {
-            remaining -= part.heading.length + part.footer.length + 2;
+            remaining -= part.heading.length + (part.boldTitle ? part.boldTitle.length + 2 : 0) + part.footer.length + 2;
             if (part.text) bodies++;
         }
     }
@@ -361,8 +465,9 @@ export async function discordTweetPreview(links: TweetLink[], request = fetch, t
         }
         const card = new ContainerBuilder().setAccentColor(DISCORD_ACCENT);
         for (const [i, part] of parts.entries()) {
-            const body = part.text ? (i ? '\n\n' : '\n') + truncate(part.text, budget) : '';
-            card.addTextDisplayComponents(new TextDisplayBuilder().setContent(part.heading + body));
+            const title = part.boldTitle ? (i ? '\n\n' : '\n') + part.boldTitle : '';
+            const body = part.text ? (title || i ? '\n\n' : '\n') + truncate(part.text, budget) : '';
+            card.addTextDisplayComponents(new TextDisplayBuilder().setContent(part.heading + title + body));
             if (part.gallery) card.addMediaGalleryComponents(part.gallery);
             if (part.footer) card.addTextDisplayComponents(new TextDisplayBuilder().setContent(part.footer));
         }
