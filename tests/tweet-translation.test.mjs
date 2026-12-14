@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { EmbedBuilder, MessageFlags, ComponentType, ContainerComponent } from 'discord.js';
+import { EmbedBuilder, MessageFlags, ComponentType, ContainerComponent, PermissionsBitField } from 'discord.js';
 import { Response } from 'node-fetch';
 import { convertTwitterLinks } from '../dist/ConvertTwitterLinks.js';
 import { tweetLinks, discordTweetPreview, uproarTweetPreview } from '../dist/TweetTranslation.js';
@@ -280,14 +280,81 @@ test('Discord hides engagement and timestamps on both sides of the divider while
     }
 });
 
-test('Discord ignores profile pictures on text and media posts even when the author has a valid avatar', async () => {
-    for (const media of [[], [photo], [mp4]]) {
-        const fields = {lang:'en', text:'A walk in the park', media:{all:media}, created_timestamp:1700000000};
-        const result = await discord(fields);
-        assert.deepEqual(result, await discord({...fields, author:{...author, avatar_url:undefined}}));
-        assert.equal(result.components[0].components[0].type, ComponentType.TextDisplay);
+test('Discord uses the native linked author and icon for standalone text and photos', async () => {
+    for (const media of [[], [{...photo, alt_text:'Two trees on the hill'}]]) {
+        const result = await discord({author:{...author, name:'公園ニュース'}, media:{all:media}, created_timestamp:1700000000});
+        assert.deepEqual(result.allowedMentions.parse, []);
+        assert.equal(result.content, undefined);
+        assert.equal(result.flags, undefined);
+        assert.equal(result.components, undefined);
+        assert.equal(result.embeds.length, 1);
+        const card = EmbedBuilder.from(result.embeds[0]).toJSON();
+        assert.deepEqual(card.author, { name:'公園ニュース (@example)', url, icon_url:author.avatar_url });
+        assert.equal(card.url, url);
+        assert.equal(card.description, 'Hello!');
+        assert.equal(card.footer, undefined);
+        assert.equal(card.timestamp, undefined);
+        assert.equal(card.thumbnail, undefined);
+        assert.deepEqual(card.image, media.length ? {url:photo.url, description:media[0].alt_text} : undefined);
+        assert.doesNotMatch(JSON.stringify(card), /fxtwitter|Translated from|早安|💬|🔁|❤️|👁/);
+        const post = await twitterPostFromMessage({embeds:result.embeds}, async endpoint => {
+            assert.equal(endpoint, 'https://api.fxtwitter.com/2/status/' + id);
+            return status({media:{photos:media}});
+        });
+        assert.equal(post.image?.url, media[0]?.url);
+    }
+});
+
+test('Discord keeps the linked name when an icon is absent or untrusted', async () => {
+    for (const avatar_url of [undefined, 'https://pbs.twimg.com.evil.test/profile_images/1/a.jpg',
+        'https://pbs.twimg.com/profile_images/../media/example.jpg', 'https://pbs.twimg.com/media/example.jpg',
+        'http://pbs.twimg.com/profile_images/1/a.jpg']) {
+        const {embeds} = await discord({author:{...author, avatar_url}});
+        assert.equal(embeds[0].author.icon_url, undefined);
+        assert.equal(embeds[0].author.name, 'Park Watch (@example)');
+        assert.equal(embeds[0].author.url, url);
+    }
+});
+
+test('Discord keeps the inline gallery for videos, GIFs, spoilers and multiple photos', async () => {
+    for (const media of [[mp4], [{...mp4,type:'gif'}], [photo,photo], [photo]]) {
+        const spoiler = media.length === 1 && media[0] === photo;
+        const result = await discord({media:{all:media}, possibly_sensitive:spoiler});
+        assert.equal(result.flags, MessageFlags.IsComponentsV2);
+        assert.equal(result.embeds, undefined);
+        const [header, gallery] = result.components[0].components;
+        assert.equal(header.content, byline + '\nHello!');
+        assert.equal(gallery.type, ComponentType.MediaGallery);
+        assert.deepEqual(gallery.items.map(item => item.media.url), media.map(item => item.url));
+        assert.ok(gallery.items.every(item => item.spoiler === spoiler));
         assert.doesNotMatch(JSON.stringify(result), /profile_images/);
     }
+});
+
+test('Discord selects one layout for the batch, keeps all links, and respects the shared embed text budget', async () => {
+    const many = tweetLinks([10,11,12,13,14].map(i => 'https://x.com/example/status/' + i).join(' '));
+    const batch = (count, last = {}) => discordTweetPreview(many.slice(0,count), async endpoint => {
+        const id = endpoint.split('/').at(-1);
+        return status({id, author:{...author, name:'🍎'.repeat(150)}, ...(id === '13' ? last : {})});
+    }, async () => '@everyone **hi** https://bad.test ' + '🍎'.repeat(2700));
+    for (const count of [1,4]) {
+        const {embeds} = await batch(count, {media:{all:[photo]}});
+        assert.equal(embeds.length,count);
+        const text = embeds.map(card => card.author.name + card.description).join('');
+        assert.ok(text.length <= 6000 && text.isWellFormed());
+        assert.doesNotMatch(text, /@everyone|\*\*hi\*\*|bad\.test/);
+        for (const [i, card] of embeds.entries()) {
+            assert.equal(card.url, 'https://x.com/example/status/' + (10+i));
+            assert.ok(card.author.name.length <= 256 && card.description.length <= 4096);
+            EmbedBuilder.from(card).toJSON();
+        }
+    }
+    for (const result of [await batch(4,{quote}), await batch(4,{media:{all:[mp4]}}), await batch(5)]) {
+        assert.equal(result.flags, MessageFlags.IsComponentsV2);
+        assert.equal(result.embeds, undefined);
+        assert.equal(result.components.filter(c => c.type === ComponentType.Container).length, 4);
+    }
+    assert.match((await batch(5)).components.at(-1).content,/status\/14\)/);
 });
 
 test('Discord renders the same card with or without engagement data and publication dates', async () => {
@@ -297,9 +364,9 @@ test('Discord renders the same card with or without engagement data and publicat
         assert.deepEqual(await discord({...fields, ...metadata}), await discord({...fields, ...absent}));
     }
     const english = await discord({...metadata, lang:'en', text:'See you in 8 hours ❤️'});
-    assert.deepEqual(english.components[0].components.map(c => c.content), [byline + '\nSee you in 8 hours ❤️']);
+    assert.equal(english.embeds[0].description, 'See you in 8 hours ❤️');
     const translated = await discord(metadata);
-    assert.deepEqual(translated.components[0].components.map(c => c.content), [byline + '\nHello!']);
+    assert.equal(translated.embeds[0].description, 'Hello!');
 });
 
 test('Discord translates both captions and renders them exactly like English posts without language labels', async () => {
@@ -316,9 +383,9 @@ test('Discord keeps unavailable quote notices and omits empty footers', async ()
     const translated = await discord({created_timestamp:1700000000, quote:{type:'tombstone'}});
     assert.deepEqual(translated.components[0].components.map(c => c.content), [byline + '\nHello!', '-# Quoted post unavailable']);
     const mediaOnly = await discord({text:'', lang:'en', created_timestamp:1700000000, media:{all:[photo]}});
-    const parts = mediaOnly.components[0].components;
-    assert.deepEqual(parts.map(p => p.type), [ComponentType.TextDisplay, ComponentType.MediaGallery]);
-    assert.equal(parts[0].content, byline);
+    assert.equal(mediaOnly.embeds[0].description, undefined);
+    assert.equal(mediaOnly.embeds[0].image.url, photo.url);
+    assert.equal(mediaOnly.embeds[0].author.icon_url, author.avatar_url);
 });
 
 test('Discord keeps English-only and media-only previews, flags spoilers and selects safe MP4 variants', async () => {
@@ -399,16 +466,27 @@ test('replies resolve the media owner from current cards and previously sent car
     }
 });
 
-test('failed lookups and rejected Discord component payloads keep the regular preview', async () => {
+test('Discord keeps the component layout when the channel lacks Embed Links permission', async () => {
+    const {msg, events} = discordFixture();
+    msg.guild.members.me.permissionsIn = () => new PermissionsBitField(PermissionsBitField.Flags.SendMessages);
+    await convertTwitterLinks(msg, (links, allowEmbeds) => discordTweetPreview(links, async () => status({author}),
+        async () => 'Hello!', allowEmbeds));
+    assert.equal(events[0].flags, MessageFlags.IsComponentsV2);
+    assert.equal(events[0].components[0].components[0].content, byline + '\nHello!');
+    assert.equal(events[0].embeds, undefined);
+});
+
+test('failed lookups and rejected Discord embed or component payloads keep the regular preview', async () => {
     const lookup = discordFixture();
-    const invalid = discordFixture();
-    const send = invalid.msg.channel.send;
-    invalid.msg.channel.send = async payload => {
-        if (payload.flags) throw Object.assign(new Error('Rejected'), {code:50035});
-        return send(payload);
-    };
-    await Promise.all([convertTwitterLinks(lookup.msg, async () => null),
-        convertTwitterLinks(invalid.msg, async () => discord({}))]);
+    await Promise.all([convertTwitterLinks(lookup.msg, async () => null), ...[{}, {quote}].map(async fields => {
+        const invalid = discordFixture();
+        const send = invalid.msg.channel.send;
+        invalid.msg.channel.send = async payload => {
+            if (payload.embeds || payload.flags) throw Object.assign(new Error('Rejected'), {code:50035});
+            return send(payload);
+        };
+        await convertTwitterLinks(invalid.msg, async () => discord(fields));
+        assert.equal(invalid.events[0],fixed);
+    })]);
     assert.equal(lookup.events[0],fixed);
-    assert.equal(invalid.events[0],fixed);
 });

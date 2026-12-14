@@ -54,11 +54,16 @@ The individual providers' request and file limits still apply.
 ## Tweet previews
 
 Share an X or Twitter post link in an ordinary Discord message. The bot uses
-FxTwitter for post data and sends one card per post. The original appears
-first, followed by the quoted post below a divider. Each author’s name links
-to the source. The name and caption use the full width without an avatar.
-Photos, videos and GIFs appear under their own caption. Discord cards omit
-engagement counts, timestamps and translation labels.
+FxTwitter for post data and sends one card per post. Text and single-photo
+posts show a small round avatar beside the author's name when available.
+Each name links to the original post. Discord cards omit engagement counts,
+timestamps and translation labels.
+
+Quotes keep the divider, and photos, videos and GIFs appear under their own
+caption. Discord uses one layout per message. If any link has a quote, video,
+GIF, spoiler, multiple photos or an unavailable preview, the whole message
+uses full-width cards without avatars. This layout also works when the bot
+lacks the Embed Links permission.
 
 The bot sends only non-English public post text to Gemini. The English
 translation replaces that caption. The bot checks up to four distinct links,
@@ -69,7 +74,7 @@ links to X. The sender can remove the preview with ❌ for one minute.
 Uproar keeps its legacy embeds.
 
 Run `yarn build && node scripts/serve-tweet-translation-showcase.mjs` to
-[preview sample messages](http://localhost:4197/) or [view a quoted photo](http://localhost:4197/avatars).
+[preview sample messages](http://localhost:4197/) or [view a photo post with an avatar](http://localhost:4197/avatars).
 
 ## Prerequisites
 

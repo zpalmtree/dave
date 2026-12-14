@@ -16,6 +16,7 @@ export interface TweetLink {
 }
 
 const MAX_LOOKUPS = 4;
+const DISCORD_ACCENT = 0x858bff;
 
 export function tweetLinks(content: string): TweetLink[] {
     const links = new Map<string, TweetLink>();
@@ -114,12 +115,16 @@ function postDetails(post: Post) {
     const name = typeof post.author?.name === 'string' ? post.author.name.trim() : '';
     const byline = user === 'i' ? name || 'X post' : `${name} (@${user})`.trim();
     const media = post.media?.all ?? [...(post.media?.photos ?? []), ...(post.media?.videos ?? [])];
-    return { user, postUrl, byline, media: media.slice(0, 4) };
+    const avatarUrl = post.author?.avatar_url;
+    const avatar = typeof avatarUrl === 'string' && avatarUrl.length <= 2048
+        && /^https:\/\/pbs\.twimg\.com\/profile_images\/(?:[\w-]+\/)*[\w-][\w.-]*$/.test(avatarUrl)
+        ? avatarUrl : undefined;
+    return { user, postUrl, byline, avatar, media: media.slice(0, 4) };
 }
 
 // Uproar supports legacy embeds, but does not accept Discord components.
 function postCard({ post, text, language, quoted }: PostPart) {
-    const { user, postUrl, byline, media } = postDetails(post);
+    const { user, postUrl, byline, avatar, media } = postDetails(post);
     const created = post.created_timestamp;
     // FxTwitter returns Unix seconds. Ignore invalid dates and millisecond values.
     const timestamp = typeof created === 'number' && Number.isSafeInteger(created) && created > 0 && created < 1e10
@@ -128,10 +133,6 @@ function postCard({ post, text, language, quoted }: PostPart) {
     for (const [emoji, value] of [['💬', post.replies], ['🔁', post.reposts], ['❤️', post.likes], ['👁️', post.views]] as const) {
         if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) footer.push(`${emoji} ${compact.format(value)}`);
     }
-    const avatarUrl = post.author?.avatar_url;
-    const avatar = typeof avatarUrl === 'string' && avatarUrl.length <= 2048
-        && /^https:\/\/pbs\.twimg\.com\/profile_images\/(?:[\w-]+\/)*[\w-][\w.-]*$/.test(avatarUrl)
-        ? avatarUrl : undefined;
     if (language) footer.push(`Translated from ${language}`);
     const card: APIEmbed = {
         color: quoted ? 0x80858f : 0x6363ff,
@@ -229,12 +230,15 @@ export async function uproarTweetPreview(links: TweetLink[], request = fetch, tr
         embeds.push(...preview.embeds);
     }
     if (!embeds.length) return null;
-    // Keep legacy embeds within the original shared text budget.
+    limitEmbedText(embeds);
+    return { content: lines.join('\n'), embeds };
+}
+
+function limitEmbedText(embeds: APIEmbed[]) {
     const overhead = embeds.reduce((sum, e) => sum + (e.author?.name.length ?? 0) + (e.footer?.text.length ?? 0), 0);
     const bodies = embeds.filter(e => e.description);
-    const budget = Math.min(4096, Math.floor((6000 - overhead) / bodies.length));
+    const budget = Math.min(4096, Math.floor((6000 - overhead) / Math.max(bodies.length, 1)));
     for (const embed of bodies) embed.description = truncate(embed.description!, budget);
-    return { content: lines.join('\n'), embeds };
 }
 
 function galleryItem(item: Media, spoiler: boolean) {
@@ -255,16 +259,30 @@ function galleryItem(item: Media, spoiler: boolean) {
 }
 
 function discordPart({ post, text, quoted }: PostPart, missingQuote: boolean) {
-    const { postUrl, byline, media } = postDetails(post);
+    const { postUrl, byline, avatar, media } = postDetails(post);
     const items = media.map(item => galleryItem(item, !!post.possibly_sensitive));
-    const label = truncate(plainText(byline.replace(/[\[\]\\]/g, '').replace(/\s+/g, ' ')), 100) || 'X post';
+    const name = byline.replace(/https?:\/\/\S+/gi, '').replace(/\s+/g, ' ').trim() || 'X post';
+    // Native author icons sit beside the name. Keep Components V2 for dividers,
+    // playable media, spoilers and galleries with more than one image.
+    let embed: APIEmbed | undefined;
+    const singlePhoto = items.length === 1 && media[0].type === 'photo' && !post.possibly_sensitive;
+    if (!post.quote && !quoted && (!items.length || singlePhoto)) {
+        const photo = items[0]?.toJSON();
+        embed = {
+            color: DISCORD_ACCENT, url: postUrl,
+            author: { name: truncate(name, 256), url: postUrl, icon_url: avatar },
+            description: text || undefined,
+            image: photo ? { url: photo.media.url, description: photo.description ?? undefined } : undefined,
+        };
+    }
+    const label = truncate(plainText(name.replace(/[\[\]\\]/g, '')), 100) || 'X post';
     const heading = `${quoted ? '↳ ' : ''}**[${label}](${postUrl})**`;
     const gallery = items.length ? new MediaGalleryBuilder().addItems(items) : null;
     const footer = missingQuote ? '-# Quoted post unavailable' : '';
-    return { heading, text, gallery, footer };
+    return { heading, text, gallery, footer, embed };
 }
 
-export async function discordTweetPreview(links: TweetLink[], request = fetch, translator = translate) {
+export async function discordTweetPreview(links: TweetLink[], request = fetch, translator = translate, allowEmbeds = true) {
     const results = await loadPosts(links, request, translator);
     const cards = links.map((_, index) => {
         const posts = results[index];
@@ -277,6 +295,13 @@ export async function discordTweetPreview(links: TweetLink[], request = fetch, t
         }
     });
     if (!cards.some(Boolean)) return null;
+
+    // Discord cannot mix embeds and Components V2 in one message.
+    const embeds = cards.map(parts => parts?.[0].embed);
+    if (allowEmbeds && embeds.every((embed): embed is APIEmbed => !!embed)) {
+        limitEmbedText(embeds);
+        return { embeds, allowedMentions: { parse: [] as never[] } };
+    }
 
     // A message has one shared text budget. Reserve headings, notes and any failed links first.
     const fallback = links.map(link => `[View post on X](${link.url.replace('fxtwitter.com', 'x.com')})`);
@@ -299,7 +324,7 @@ export async function discordTweetPreview(links: TweetLink[], request = fetch, t
             missing.push(fallback[index]);
             continue;
         }
-        const card = new ContainerBuilder().setAccentColor(0x858bff);
+        const card = new ContainerBuilder().setAccentColor(DISCORD_ACCENT);
         for (const [i, part] of parts.entries()) {
             if (i) card.addSeparatorComponents(new SeparatorBuilder().setDivider(true));
             const body = part.text ? '\n' + truncate(part.text, budget) : '';
