@@ -18,10 +18,10 @@ export interface TweetLink {
 
 const MAX_LOOKUPS = 4;
 const DISCORD_ACCENT = 0x858bff;
-const LINE_WIDTH = 52;
-const MAX_CAPTION_CHARS = 500;
-const PRE_TRANSLATE_ROWS = 14;
-const PRE_TRANSLATE_CHARS = 650;
+const LINE_WIDTH = 64;
+const MAX_CAPTION_CHARS = 1800;
+const PRE_TRANSLATE_ROWS = 36;
+const PRE_TRANSLATE_CHARS = 2200;
 interface GraphemeSegmenter {
     segment(input: string): Iterable<{ segment: string }>;
 }
@@ -56,7 +56,7 @@ async function translate(text: string): Promise<string> {
                 'Return an empty translation for English or untranslatable text.',
             ].join(' '),
             temperature: 0,
-            maxOutputTokens: 1024,
+            maxOutputTokens: 2048,
             thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
             responseMimeType: 'application/json',
             responseJsonSchema: {
@@ -490,10 +490,10 @@ async function previewFor(id: string, request: typeof fetch, translator: typeof 
 
 function cardRowBudget(parts: PostPart[], cardCount: number): number {
     const galleries = parts.filter(part => postDetails(part.post).media.length > 0).length;
-    const base = galleries >= 2 ? 6 : galleries === 1 ? 8 : 10;
+    const base = galleries >= 2 ? 18 : galleries === 1 ? 24 : 28;
     const titlePenalty = galleries === 0 && parts.length === 1 && parts[0].title ? 1 : 0;
-    const batchPenalty = cardCount >= 3 ? 3 : cardCount === 2 ? 2 : 0;
-    return Math.max(4, base - titlePenalty - batchPenalty);
+    const batchPenalty = cardCount >= 3 ? 6 : cardCount === 2 ? 4 : 0;
+    return Math.max(12, base - titlePenalty - batchPenalty);
 }
 
 function limitCardParts(parts: PostPart[], cardCount: number): PostPart[] {
