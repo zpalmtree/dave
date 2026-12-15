@@ -45,14 +45,19 @@ const linkCard = {
 };
 const tallChecklist = [
     'Weekend volunteer checklist before dawn:',
-    ...Array.from({ length: 16 }, (_, i) => `${i + 1}. Station ${i + 1} timber, gravel and drainage markers`),
+    ...Array.from({ length: 20 }, (_, i) => `${i + 1}. Station ${i + 1} timber, gravel and drainage markers`),
+].join('\n\n');
+const mediumReport = [
+    'Crews finished the first stretch of north ridge bridge repairs right before sunset. The lower crossing now has fresh cedar stringers, level stone abutments, and wider runoff trenches along the bend.',
+    'Hikers heading up tomorrow morning should still expect damp switchbacks above the creek and brief stops while volunteers repaint trail blazes and clear downed alder branches.',
+    'Pack waterproof boots, an extra layer for the overlook wind, and plenty of water since the seasonal spigot by the trailhead remains shut off until next week.',
 ].join('\n\n');
 const longChecklistArticle = {
     title: 'Spring Maintenance Checklist for Every Crossing',
     cover_media: { media_info: { __typename: 'ApiImage', original_img_url: sunrise.url } },
     content: { blocks: [
-        { type: 'unstyled', text: 'Crews inspect twelve crossings before opening the upper ridge gates for hikers.' },
-        ...Array.from({ length: 12 }, (_, i) => ({ type: 'unordered-list-item', text: `Crossing ${i + 1}: clear culverts, tighten handrails and repaint blazes` })),
+        { type: 'unstyled', text: 'Crews inspect thirty crossings before opening the upper ridge gates for hikers.' },
+        ...Array.from({ length: 30 }, (_, i) => ({ type: 'unordered-list-item', text: `Crossing ${i + 1}: clear culverts, tighten handrails and repaint blazes` })),
     ] },
 };
 const articleQuote = { type:'status', id:'134', text:'https://x.com/i/article/134', lang:null,
@@ -94,6 +99,7 @@ const posts = {
     138: [null, 'https://x.com/i/article/138', '', {author:ridge, media:{}, article:longChecklistArticle}],
     139: ['en', tallChecklist, '', {author:ridge, media:{all:[sunrise]},
         quote:{...quote, lang:'en', text:tallChecklist, media:{}}}],
+    140: ['en', mediumReport, '', {author:ridge, media:{all:[sunrise]}}],
     109: ['fr', 'Quel temps !', 'What weather!', {quote: {type:'tombstone'}}],
     110: ['fr', 'Voici les icônes du jour.', 'Here are today’s icons.', {media:{all:photos}}],
     111: ['es', 'El tiempo por la tarde.', 'The afternoon forecast.', {media:{all:photos.slice(2)}, quote}],
@@ -139,12 +145,13 @@ async function example(title, description, ids, mode) {
 
 const [sample, heightCase, cardCase, articleCase, emoji, missingHandle, loop, ...cases] = await Promise.all([
     example('Quoted photo', 'Sample post with a photo from Unsplash.', [122]),
-    example('Vertical height limit', 'Multi-line and double-spaced posts stop at a compact visual row budget with an ellipsis.', [136]),
+    example('Vertical height limit', 'Extreme walls of text stop at the 28-row / 1,800-char cap with an ellipsis.', [136]),
     example('External link card', 'Posts sharing external articles render Twitter’s card_img preview photo.', [137]),
     example('X article', 'An article post displays its title, excerpt and cover image instead of a blank card.', [134]),
     example('Emoji in the name', 'The name keeps its emoji. The handle links to the original post.', [132]),
     example('Missing handle', 'The link still opens the post when the author has no handle.', [133]),
     example('Looping GIF', 'A single GIF keeps the author’s avatar and repeats when GIF autoplay is enabled.', [130]),
+    example('Long multi-paragraph post', 'Ordinary long posts with a photo render in full under the 24-row / 1,800-char budget.', [140]),
     example('Tall list article', 'Consecutive X article bullets group single-spaced and cap cleanly above the cover image.', [138]),
     example('Tall post and quote', 'Two multi-line posts share the card’s vertical budget above the attached photo.', [139]),
     example('Quoted article', 'A quoted article keeps its title, excerpt and cover image inside the card.', [135]),

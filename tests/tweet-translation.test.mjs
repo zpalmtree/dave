@@ -693,8 +693,8 @@ test('Discord renders X articles with title, excerpt and cover image instead of 
 });
 
 test('Discord truncates long X article bodies cleanly, falls back to preview_text, and ignores untrusted covers', async () => {
-    const first = 'A'.repeat(240) + '.';
-    const second = 'B'.repeat(400) + '.';
+    const first = 'A'.repeat(700) + '.';
+    const second = 'B'.repeat(1400) + '.';
     const longArticle = await discord({
         lang: null, text: 'https://x.com/i/article/1', media: {},
         article: {
@@ -706,7 +706,8 @@ test('Discord truncates long X article bodies cleanly, falls back to preview_tex
     assert.equal(longArticle.embeds[0].title, 'Long Field Report');
     assert.ok(longArticle.embeds[0].description.startsWith(first + '\n\nBBBB'));
     assert.match(longArticle.embeds[0].description, /…$/);
-    assert.ok(visualRows(longArticle.embeds[0].description) <= 9);
+    assert.ok(visualRows(longArticle.embeds[0].description) <= 27);
+    assert.ok(longArticle.embeds[0].description.length <= 1800);
     assert.equal(longArticle.embeds[0].image, undefined);
 
     const previewOnly = await discord({
@@ -783,24 +784,31 @@ test('non-English X articles translate title and excerpt in both Discord and Upr
 });
 
 test('caps vertical height on multi-line posts, double-spaced broetry, list articles, and tall quotes', async () => {
-    // Low char count (~220 chars) with 20 single-spaced lines caps cleanly at 10 visual rows (or 8 with media).
-    const checklist = Array.from({ length: 20 }, (_, i) => `- Trail marker ${i + 1}`).join('\n');
-    assert.ok(checklist.length < 380);
+    // Medium-length multi-paragraph posts (~900 chars) stay intact without truncation.
+    const mediumPost = Array.from({ length: 4 }, (_, i) =>
+        `Paragraph ${i + 1}: Crews cleared fallen cedar branches along the ridge switchbacks, inspected the drainage culverts, and reset the trail markers ahead of the weekend hike.`
+    ).join('\n\n');
+    const mediumCard = await discord({ lang: 'en', text: mediumPost, media: { all: [photo] } });
+    assert.equal(mediumCard.embeds[0].description, mediumPost);
+
+    // Low char count (~720 chars) with 36 single-spaced lines caps cleanly at 28 visual rows (or 24 with media).
+    const checklist = Array.from({ length: 36 }, (_, i) => `- Trail marker ${i + 1}`).join('\n');
+    assert.ok(checklist.length < 800);
     const textOnly = await discord({ lang: 'en', text: checklist, media: {} });
-    assert.equal(visualRows(textOnly.embeds[0].description), 10);
-    assert.equal(textOnly.embeds[0].description.split('\n').length, 10);
+    assert.equal(visualRows(textOnly.embeds[0].description), 28);
+    assert.equal(textOnly.embeds[0].description.split('\n').length, 28);
     assert.match(textOnly.embeds[0].description, /\n…$/);
 
     const withPhoto = await discord({ lang: 'en', text: checklist, media: { all: [photo] } });
-    assert.equal(visualRows(withPhoto.embeds[0].description), 8);
-    assert.equal(withPhoto.embeds[0].description.split('\n').length, 8);
+    assert.equal(visualRows(withPhoto.embeds[0].description), 24);
+    assert.equal(withPhoto.embeds[0].description.split('\n').length, 24);
     assert.match(withPhoto.embeds[0].description, /\n…$/);
 
     // Double-spaced short lines and blank-line runs after URL removal do not leave dangling blank lines.
-    const broetry = Array.from({ length: 14 }, (_, i) => `Point ${i + 1} stays brief.`).join('\n\n\n');
+    const broetry = Array.from({ length: 24 }, (_, i) => `Point ${i + 1} stays brief.`).join('\n\n\n');
     const broetryCard = await discord({ lang: 'en', text: `Intro https://example.org/drop\n\n\n${broetry}`, media: {} });
     const desc = broetryCard.embeds[0].description;
-    assert.ok(visualRows(desc) <= 10);
+    assert.ok(visualRows(desc) <= 28);
     assert.doesNotMatch(desc, /\n{3,}|\n\n…$/);
     assert.match(desc, /\n…$/);
 
@@ -813,12 +821,12 @@ test('caps vertical height on multi-line posts, double-spaced broetry, list arti
             content: {
                 blocks: [
                     { type: 'unstyled', text: 'Pack these essentials:' },
-                    ...Array.from({ length: 12 }, (_, i) => ({ type: 'unordered-list-item', text: `Gear item ${i + 1}` })),
+                    ...Array.from({ length: 30 }, (_, i) => ({ type: 'unordered-list-item', text: `Gear item ${i + 1}` })),
                 ],
             },
         },
     });
-    assert.ok(visualRows(listArticle.embeds[0].description) <= 8);
+    assert.ok(visualRows(listArticle.embeds[0].description) <= 24);
     assert.match(listArticle.embeds[0].description, /^Pack these essentials:\n\n• Gear item 1\n• Gear item 2/);
     assert.match(listArticle.embeds[0].description, /\n…$/);
 
@@ -828,7 +836,7 @@ test('caps vertical height on multi-line posts, double-spaced broetry, list arti
         quote: { ...quote, lang: 'en', text: checklist, media: {} },
     });
     const [mainPart, quotePart] = dualTall.embeds[0].description.split('\n\n' + quoteByline + '\n\n');
-    assert.ok(visualRows(mainPart) <= 4 && visualRows(quotePart) <= 4);
+    assert.ok(visualRows(mainPart) <= 12 && visualRows(quotePart) <= 12);
 
     const shortIntroTallQuote = await discord({
         lang: 'en', text: 'Read this list:', media: { all: [photo] },
@@ -836,14 +844,15 @@ test('caps vertical height on multi-line posts, double-spaced broetry, list arti
     });
     const [introPart, expandedQuote] = shortIntroTallQuote.embeds[0].description.split('\n\n' + quoteByline + '\n\n');
     assert.equal(introPart, 'Read this list:');
-    assert.equal(visualRows(expandedQuote), 7);
+    assert.equal(visualRows(expandedQuote), 23);
 
     // Markdown escapes and multi-codepoint ZWJ emoji never split mid-sequence.
-    const tricky = '*bold* '.repeat(30) + '🏳️‍⚧️🧑🏽‍🚀'.repeat(80);
+    const tricky = '*bold* '.repeat(120) + '🏳️‍⚧️🧑🏽‍🚀'.repeat(240);
     const trickyCard = await discord({ lang: 'en', text: tricky, media: {} });
     assert.ok(trickyCard.embeds[0].description.isWellFormed());
     assert.doesNotMatch(trickyCard.embeds[0].description, /(?:^|[^\\])\\…$/);
-    assert.ok(visualRows(trickyCard.embeds[0].description) <= 10);
+    assert.ok(visualRows(trickyCard.embeds[0].description) <= 28);
+    assert.ok(trickyCard.embeds[0].description.length <= 1800);
 });
 
 test('renders Twitter external link card images from card_img and resolves them in replies', async () => {
