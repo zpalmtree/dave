@@ -314,29 +314,47 @@ test('Discord renders indented quotes with separate inline galleries and no stat
     }
 });
 
-test('Discord puts a text or single-photo quote in the original author’s embed and resolves the media owner', async () => {
+test('Discord puts the quoting author’s photo above the quote and resolves replies to that author', async () => {
     const image = {...photo, alt_text:'A robin'};
-    for (const source of ['main', 'quote', 'neither']) {
-        const own = source === 'main' ? [image] : [];
-        const attached = source === 'quote' ? [image] : [];
-        const payload = await discord({lang:'en', text:'Look!', media:{all:own},
+    const payload = await discord({lang:'en', text:'Look!', media:{all:[image]},
+        quote:{...quote, author:bird, media:{}}}, async () => 'Spring is here.');
+    assert.equal(payload.flags, MessageFlags.IsComponentsV2);
+    const [main, gallery, quoted] = payload.components[0].components;
+    assert.equal(main.content, byline + '\nLook!');
+    assert.equal(gallery.type, ComponentType.MediaGallery);
+    assert.equal(gallery.items[0].media.url, photo.url);
+    assert.equal(gallery.items[0].description, image.alt_text);
+    assert.equal(quoted.content, quoteByline + '\n\nSpring is here.');
+
+    const message = {author:{id:'bot'}, client:{user:{id:'bot'}},
+        components:payload.components.map(c => new ContainerComponent(c))};
+    const resolved = await twitterPostFromMessage(message, async endpoint => {
+        assert.equal(endpoint, 'https://api.fxtwitter.com/2/status/' + id);
+        return status({media:{photos:[image]}});
+    });
+    assert.equal(resolved.image.url, photo.url);
+});
+
+test('Discord keeps a text or single-photo quote in the embed when the quoting author has no media', async () => {
+    const image = {...photo, alt_text:'A robin'};
+    for (const attached of [[], [image]]) {
+        const payload = await discord({lang:'en', text:'Look!',
             quote:{...quote, author:bird, media:{all:attached}}}, async () => 'A robin!\nSpring is here.');
         assert.equal(payload.embeds.length, 1);
         assert.equal(payload.components, undefined);
         const card = EmbedBuilder.from(payload.embeds[0]).toJSON();
         assert.deepEqual(card.author, {name:'Park Watch (@example)', url, icon_url:author.avatar_url});
         assert.equal(card.description, 'Look!\n\n' + quoteByline + '\n\nA robin!\nSpring is here.');
-        assert.equal(card.url, source === 'quote' ? quoteUrl : url);
+        assert.equal(card.url, attached.length ? quoteUrl : url);
         assert.doesNotMatch(JSON.stringify(card), /bird_200x200|Translated from|<t:|↳|💬|🔁|❤️|👁/);
-        if (source === 'neither') {
+        if (!attached.length) {
             assert.equal(card.image, undefined);
             continue;
         }
         assert.deepEqual(card.image,{url:photo.url, description:'A robin'});
-        const expected = source === 'quote' ? quote.id : id;
         const resolved = await twitterPostFromMessage({embeds:[card]}, async endpoint => {
-            assert.equal(endpoint, 'https://api.fxtwitter.com/2/status/' + expected);
-            return status({id:expected,media:{photos:[image]}});
+            assert.equal(endpoint, 'https://api.fxtwitter.com/2/status/' + quote.id);
+            return status({id:quote.id,media:{photos:[image]}});
         });
         assert.equal(resolved.image.url, photo.url);
     }
@@ -443,11 +461,10 @@ const gif = {type:'gif', url:'https://video.twimg.com/tweet_video/HZd-HA7XYAANOU
     duration:0, alt_text:'A reaction'};
 const loopUrl = 'https://gif.fxtwitter.com/tweet_video/HZd-HA7XYAANOUT.webp';
 
-test('Discord keeps the small avatar and loops a single GIF from the post or its quote', async () => {
+test('Discord keeps the small avatar and loops a standalone or quoted GIF', async () => {
     const media = {all:[gif]};
     for (const [fields, expected] of [
         [{media}, id],
-        [{media, text:'', quote:{...quote, media:{}}}, id],
         [{quote:{...quote, media}}, quote.id],
     ]) {
         const result = await discord(fields);
@@ -468,8 +485,9 @@ test('Discord keeps the small avatar and loops a single GIF from the post or its
     assert.equal(item.spoiler, true);
 });
 
-test('Discord loops GIFs above quoted photos and keeps the original MP4 available to replies', async () => {
-    const result = await discord({lang:'und', text:'', media:{all:[gif]}, quote});
+test('Discord loops GIFs above quoted text or photos and keeps the original MP4 available to replies', async () => {
+    const fields = {lang:'und', text:'', media:{all:[gif]}};
+    const result = await discord({...fields, quote:{...quote, media:{}}});
     const [heading, gallery, quoted] = result.components[0].components;
     assert.equal(heading.content, byline);
     assert.equal(gallery.type, ComponentType.MediaGallery);
@@ -477,6 +495,9 @@ test('Discord loops GIFs above quoted photos and keeps the original MP4 availabl
     assert.equal(gallery.items[0].description, gif.alt_text);
     assert.equal(gallery.items[0].spoiler, false);
     assert.ok(quoted.content.startsWith(quoteByline));
+    const withPhoto = await discord({...fields, quote});
+    assert.deepEqual(withPhoto.components[0].components.slice(0,3), [heading, gallery, quoted]);
+    assert.equal(withPhoto.components[0].components[3].items[0].media.url, photo.url);
     const message = {author:{id:'bot'}, client:{user:{id:'bot'}},
         components:result.components.map(c => new ContainerComponent(c))};
     const source = await twitterPostFromMessage(message, async endpoint => {
@@ -552,8 +573,12 @@ test('Discord keeps unavailable quote notices and omits empty footers', async ()
     assert.equal(missing.embeds[0].description, 'Hello!\n\n>>> *Quoted post unavailable*');
     const translated = await discord({created_timestamp:1700000000, quote:{type:'tombstone'}});
     assert.equal(translated.embeds[0].description, missing.embeds[0].description);
-    const video = await discord({media:{all:[mp4]},quote:{type:'tombstone'}});
-    assert.equal(video.components[0].components.at(-1).content, '>>> *Quoted post unavailable*');
+    for (const item of [mp4, photo]) {
+        const result = await discord({media:{all:[item]},quote:{type:'tombstone'}});
+        const [, gallery, notice] = result.components[0].components;
+        assert.equal(gallery.items[0].media.url, item.url);
+        assert.equal(notice.content, '>>> *Quoted post unavailable*');
+    }
     const mediaOnly = await discord({text:'', lang:'en', created_timestamp:1700000000, media:{all:[photo]}});
     assert.equal(mediaOnly.embeds[0].description, undefined);
     assert.equal(mediaOnly.embeds[0].image.url, photo.url);
@@ -835,16 +860,17 @@ test('caps vertical height on multi-line posts, double-spaced broetry, list arti
         lang: 'en', text: checklist, media: { all: [photo] },
         quote: { ...quote, lang: 'en', text: checklist, media: {} },
     });
-    const [mainPart, quotePart] = dualTall.embeds[0].description.split('\n\n' + quoteByline + '\n\n');
-    assert.ok(visualRows(mainPart) <= 12 && visualRows(quotePart) <= 12);
+    const [mainPart, , quotePart] = dualTall.components[0].components;
+    assert.equal(visualRows(mainPart.content), visualRows(byline) + 12);
+    assert.equal(visualRows(quotePart.content), visualRows(quoteByline) + 1 + 12);
 
     const shortIntroTallQuote = await discord({
         lang: 'en', text: 'Read this list:', media: { all: [photo] },
         quote: { ...quote, lang: 'en', text: checklist, media: {} },
     });
-    const [introPart, expandedQuote] = shortIntroTallQuote.embeds[0].description.split('\n\n' + quoteByline + '\n\n');
-    assert.equal(introPart, 'Read this list:');
-    assert.equal(visualRows(expandedQuote), 23);
+    const [introPart, , expandedQuote] = shortIntroTallQuote.components[0].components;
+    assert.equal(introPart.content, byline + '\nRead this list:');
+    assert.equal(visualRows(expandedQuote.content), visualRows(quoteByline) + 1 + 23);
 
     // Markdown escapes and multi-codepoint ZWJ emoji never split mid-sequence.
     const tricky = '*bold* '.repeat(120) + '🏳️‍⚧️🧑🏽‍🚀'.repeat(240);

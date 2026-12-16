@@ -106,6 +106,7 @@ const posts = {
     }}],
     143: ['en', 'More news from the ridge.', '', {card:{url:'javascript:void(0)'}}],
     144: ['zxx', linkCard.url, '', {card:{url:linkCard.url}}],
+    145: ['en', 'Sunrise from the lookout.', '', {author:ridge, media:{all:[sunrise]}, quote:{type:'tombstone'}}],
     109: ['fr', 'Quel temps !', 'What weather!', {quote: {type:'tombstone'}}],
     110: ['fr', 'Voici les icônes du jour.', 'Here are today’s icons.', {media:{all:photos}}],
     111: ['es', 'El tiempo por la tarde.', 'The afternoon forecast.', {media:{all:photos.slice(2)}, quote}],
@@ -149,8 +150,15 @@ async function example(title, description, ids, mode) {
     return {title, description, output};
 }
 
-const [sample, heightCase, cardCase, articleCase, emoji, missingHandle, loop, ...cases] = await Promise.all([
-    example('Quoted photo', 'Sample post with a photo from Unsplash.', [122]),
+const [quoteCases, heightCase, cardCase, articleCase, emoji, missingHandle, loop, ...cases] = await Promise.all([
+    Promise.all([
+        example('Photo by the quoting author', 'Ridge Journal’s photo appears above the forecast it quotes.', [126]),
+        example('Photo by the quoted author', 'The photo follows the translated caption by Field Notes.', [122]),
+        example('Both authors added images', 'Each image follows its own caption.', [127]),
+        example('GIF reaction', 'Park news posted the animation as its reply to the forecast.', [128]),
+        example('Missing quote', 'The photo stays above the notice when the quoted post is unavailable.', [145]),
+        example('Embed Links disabled', 'The quoted author’s photo still follows the quote.', [122], 'no-embeds'),
+    ]),
     example('Vertical height limit', 'Extreme walls of text stop at the 28-row / 1,800-char cap with an ellipsis.', [136]),
     example('External link card', 'The domain opens the shared page. The author’s name opens the X post. This demo uses example.org.', [137]),
     example('X article', 'An article post displays its title, excerpt and cover image instead of a blank card.', [134]),
@@ -164,24 +172,19 @@ const [sample, heightCase, cardCase, articleCase, emoji, missingHandle, loop, ..
     example('No headline or caption', 'The domain alone identifies the destination.', [144]),
     example('Long multi-paragraph post', 'Ordinary long posts with a photo render in full under the 24-row / 1,800-char budget.', [140]),
     example('Tall list article', 'Consecutive X article bullets group single-spaced and cap cleanly above the cover image.', [138]),
-    example('Tall post and quote', 'Two multi-line posts share the card’s vertical budget above the attached photo.', [139]),
+    example('Tall post and quote', 'Both captions are shortened, with the photo between them.', [139]),
     example('Quoted article', 'A quoted article keeps its title, excerpt and cover image inside the card.', [135]),
     example('Article without Embed Links', 'When embeds are disabled, the article falls back to a full-width card.', [134], 'no-embeds'),
-    example('GIF reaction', 'The original author’s reaction appears below the quoted text.', [128]),
     example('Quoted GIF', 'An animation in a quote follows the quoted caption.', [129]),
     example('Sensitive GIF', 'Discord hides the animation behind a spoiler.', [131]),
     example('Already in English', 'The card shows the author and caption.', [102]),
     example('English translation', 'The English caption replaces the original text.', [101]),
     example('Single photo', 'A small avatar appears beside the author’s name.', [118]),
-    example('Quoted photo', 'The translated quote and its photo share the original card.', [122]),
-    example('Original photo', 'The main author posted the photo and quoted a text post.', [126]),
-    example('Two photos', 'Each photo follows its own caption.', [127]),
     example('No avatar', 'The linked name stands alone when there is no profile image.', [117]),
     example('Long name', 'The author’s full name and handle can wrap on narrow screens.', [119]),
     example('Quoted post', 'The inset names the quoted author and links to the source.', [121]),
     example('Multiline quote', 'The whole forecast stays inside the same block.', [124]),
     example('No captions', 'The author links identify a photo shared without text.', [123]),
-    example('Embed Links disabled', 'The quote stays indented when the bot lacks permission to send embeds.', [122], 'no-embeds'),
     example('Quoted video', 'The video follows the translated quote.', [113]),
     example('Original video', 'The quoted post contains only text.', [114]),
     example('Both videos', 'Each video follows its own caption.', [108]),
@@ -195,7 +198,7 @@ const [sample, heightCase, cardCase, articleCase, emoji, missingHandle, loop, ..
     example('Multiple links', 'One message contains a card for each post.', [102, 103]),
     example('Text and video links', 'The whole message uses the gallery layout so the video plays inline.', [102, 115]),
     example('Partial lookup', 'The unavailable post keeps its link.', [102, 106]),
-    example('Missing quote', 'The translated post stays readable.', [109]),
+    example('Translation with missing quote', 'The translated post stays readable.', [109]),
     example('Mentions disabled', 'The bot disables pings and strips extra URLs.', [105]),
     example('Lookup failed', 'FxTwitter returned a 404. The link stays in place.', [106]),
     example('Empty translation', 'The translator returned no text.', [103], 'empty'),
@@ -287,7 +290,7 @@ function format(output) {
     return output.components.map(render).join('');
 }
 const build = `${revision} · ${hash.digest('hex').slice(0,8)}`;
-function page(title, content, single = false) {
+function page(title, content, layout = 'single') {
     return `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,"><title>${title} · Dave</title><style>
@@ -319,21 +322,26 @@ figure img.photo{height:auto;max-height:none;object-fit:contain}
 article:has(>section:nth-of-type(4))>:is(h2,p){grid-column:1/-1}
 article:has(>section:nth-of-type(4))>section{margin:0 0 16px}}
 @media(max-width:760px){main{grid-template-columns:minmax(0,1fr)}body{padding:24px 5%}}
-</style><body class="${single ? 'single' : ''}"><nav><small>DAVE &amp; SLUGLICIOUS / ${build}</small>
-${single ? '<a href="/">All previews →</a>' : '<a href="/height">Height limit →</a><a href="/cards">Link card →</a><a href="/articles">X article →</a><a href="/avatars">Quoted photo →</a><a href="/gifs">Looping GIF →</a><a href="/emoji">Emoji in names →</a>'}</nav>
+</style><body class="${layout}"><nav><small>DAVE &amp; SLUGLICIOUS / ${build}</small>
+${layout !== 'index' ? '<a href="/">All previews →</a>' : '<a href="/quotes">Quote media →</a><a href="/height">Height limit →</a><a href="/cards">Link card →</a><a href="/articles">X article →</a><a href="/avatars">Quoted photo →</a><a href="/gifs">Looping GIF →</a><a href="/emoji">Emoji in names →</a>'}</nav>
 <h1>${title}</h1>${content}
 <script>const videos=document.querySelectorAll('video');for(const v of videos)v.onplay=()=>{for(const other of videos)if(v!==other)other.pause()}</script></body></html>`;
 }
+function grid(examples) {
+    return `<main>${examples.map(({title,description,output}) => `<article><h2>${title}</h2>
+        <p>${escape(description)}</p>${format(output)}</article>`).join('')}</main>`;
+}
+const sample = quoteCases[1];
 const pages = new Map([
     ['/', page('Tweet previews', `<p>Sample posts use the bot’s Discord embeds and components. Videos from MDN start muted.</p>
-        <main>${[heightCase, cardCase, articleCase, emoji, missingHandle, loop, ...cases].map(({title,description,output}) => `<article><h2>${title}</h2>
-        <p>${escape(description)}</p>${format(output)}</article>`).join('')}</main>`)],
-    ['/height', page(heightCase.title, `<main>${format(heightCase.output)}</main><aside>${escape(heightCase.description)}</aside>`, true)],
-    ['/cards', page(cardCase.title, `<main>${format(cardCase.output)}</main><aside>${escape(cardCase.description)}</aside>`, true)],
-    ['/articles', page(articleCase.title, `<main>${format(articleCase.output)}</main><aside>${escape(articleCase.description)}</aside>`, true)],
-    ['/avatars', page(sample.title, `<main>${format(sample.output)}</main><aside>${escape(sample.description)}</aside>`, true)],
-    ['/gifs', page(loop.title, `<main>${format(loop.output)}</main><aside>${escape(loop.description)}</aside>`, true)],
-    ['/emoji', page(emoji.title, `<main>${format(emoji.output)}</main><aside>${escape(emoji.description)}</aside>`, true)],
+        ${grid([...quoteCases, heightCase, cardCase, articleCase, emoji, missingHandle, loop, ...cases])}`, 'index')],
+    ['/quotes', page('Images in quote posts', grid(quoteCases), 'quotes')],
+    ['/height', page(heightCase.title, `<main>${format(heightCase.output)}</main><aside>${escape(heightCase.description)}</aside>`)],
+    ['/cards', page(cardCase.title, `<main>${format(cardCase.output)}</main><aside>${escape(cardCase.description)}</aside>`)],
+    ['/articles', page(articleCase.title, `<main>${format(articleCase.output)}</main><aside>${escape(articleCase.description)}</aside>`)],
+    ['/avatars', page(sample.title, `<main>${format(sample.output)}</main><aside>${escape(sample.description)}</aside>`)],
+    ['/gifs', page(loop.title, `<main>${format(loop.output)}</main><aside>${escape(loop.description)}</aside>`)],
+    ['/emoji', page(emoji.title, `<main>${format(emoji.output)}</main><aside>${escape(emoji.description)}</aside>`)],
 ]);
 createServer((req, res) => {
     if (req.url === '/marmot.webp') return res.writeHead(200, {'Content-Type':'image/webp'}).end(animation);

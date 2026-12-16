@@ -646,7 +646,9 @@ function discordPart({ post, title, text, quoted }: PostPart, missingQuote: bool
 
 // A native embed keeps the author's small icon with one non-spoiler photo or looping GIF.
 function discordEmbed([main, quote]: ReturnType<typeof discordPart>[], limit: number): APIEmbed | null {
-    if (main.gallery && quote?.gallery) return null;
+    // Native embeds put the image below the entire description. Use inline
+    // components when the author's media must precede a quote or its notice.
+    if (main.gallery && (quote || main.footer)) return null;
     const owner = quote?.gallery ? quote : main;
     if (owner.gallery && !owner.image) return null;
 
