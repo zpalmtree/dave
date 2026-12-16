@@ -2,7 +2,7 @@
 import { createCanvas, Path2D } from 'canvas';
 
 const colors = {
-  discord: {paper:'#393a41', quote:'#323339', ink:'#f2f3f5', body:'#e2e3e7', quiet:'#76aff6', edge:'#505158', accent:'#858bff'},
+  discord: {paper:'#393a41', quote:'#323339', ink:'#f2f3f5', body:'#e2e3e7', quiet:'#76aff6', edge:'#505158'},
   dark:  {paper:'#000000', ink:'#e7e9ea', quiet:'#90989f', edge:'#2f3336'},
   light: {paper:'#ffffff', ink:'#0f1419', quiet:'#536471', edge:'#cfd9de'},
 };
@@ -127,13 +127,6 @@ export function renderPost(post, theme = 'discord') {
   ctx.fill();
   ctx.strokeStyle = c.edge;
   ctx.stroke();
-  if (c.accent) {
-    ctx.save();
-    ctx.clip();
-    ctx.fillStyle = c.accent;
-    ctx.fillRect(0,0,4,height);
-    ctx.restore();
-  }
   avatar(post.avatar,pad,16,44);
   label(post.name,pad+55,34,17,c.ink,true,box-94);
   label('@'+post.handle,pad+55,54,15.5,c.quiet,false,box-94);
