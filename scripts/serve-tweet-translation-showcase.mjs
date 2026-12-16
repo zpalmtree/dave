@@ -38,9 +38,9 @@ const trailArticle = {
 };
 const cardImgUrl = 'https://pbs.twimg.com/card_img/2132557593981616128/sunrise?format=jpg&name=800x419';
 const linkCard = {
-    url: 'https://www.ridgejournal.example/reports/spring-trail-reopening',
+    url: 'https://example.org/?report=spring-trails',
     title: 'Spring Trail Reopening and Bridge Repairs - Ridge Journal',
-    domain: 'www.ridgejournal.example',
+    domain: 'example.org',
     image: { width: 800, height: 419, url: cardImgUrl },
 };
 const tallChecklist = [
@@ -94,12 +94,18 @@ const posts = {
     134: [null, 'https://x.com/i/article/134', '', {author:ridge, media:{}, article:trailArticle}],
     135: ['en', 'Worth reading before the weekend hike.', '', {quote:articleQuote}],
     136: ['en', tallChecklist, '', {author:ridge}],
-    137: ['en', 'Full report from @RidgeJournal on the creek crossings: https://www.ridgejournal.example/reports/spring-trail-reopening', '',
+    137: ['en', `Read the full report on the creek crossings. ${linkCard.url}`, '',
         {author:ridge, media:{}, card:linkCard}],
     138: [null, 'https://x.com/i/article/138', '', {author:ridge, media:{}, article:longChecklistArticle}],
     139: ['en', tallChecklist, '', {author:ridge, media:{all:[sunrise]},
         quote:{...quote, lang:'en', text:tallChecklist, media:{}}}],
     140: ['en', mediumReport, '', {author:ridge, media:{all:[sunrise]}}],
+    141: ['zxx', linkCard.url, '', {author:ridge, card:linkCard}],
+    142: ['en', 'Check the trail closures before you leave.', '', {quote:{
+        ...quote, lang:'en', text:'The lower bridge opens today.', media:{}, card:linkCard,
+    }}],
+    143: ['en', 'More news from the ridge.', '', {card:{url:'javascript:void(0)'}}],
+    144: ['zxx', linkCard.url, '', {card:{url:linkCard.url}}],
     109: ['fr', 'Quel temps !', 'What weather!', {quote: {type:'tombstone'}}],
     110: ['fr', 'Voici les icônes du jour.', 'Here are today’s icons.', {media:{all:photos}}],
     111: ['es', 'El tiempo por la tarde.', 'The afternoon forecast.', {media:{all:photos.slice(2)}, quote}],
@@ -146,11 +152,16 @@ async function example(title, description, ids, mode) {
 const [sample, heightCase, cardCase, articleCase, emoji, missingHandle, loop, ...cases] = await Promise.all([
     example('Quoted photo', 'Sample post with a photo from Unsplash.', [122]),
     example('Vertical height limit', 'Extreme walls of text stop at the 28-row / 1,800-char cap with an ellipsis.', [136]),
-    example('External link card', 'Posts sharing external articles render Twitter’s card_img preview photo.', [137]),
+    example('External link card', 'The domain opens the shared page. The author’s name opens the X post. This demo uses example.org.', [137]),
     example('X article', 'An article post displays its title, excerpt and cover image instead of a blank card.', [134]),
     example('Emoji in the name', 'The name keeps its emoji. The handle links to the original post.', [132]),
     example('Missing handle', 'The link still opens the post when the author has no handle.', [133]),
     example('Looping GIF', 'A single GIF keeps the author’s avatar and repeats when GIF autoplay is enabled.', [130]),
+    example('Link only', 'The headline appears above the destination.', [141]),
+    example('Quoted link', 'The destination stays with the quoted post.', [142]),
+    example('Embed Links disabled for a link card', 'The domain stays clickable in the gallery layout.', [137], 'no-embeds'),
+    example('Invalid destination', 'The caption stays visible when the URL is invalid.', [143]),
+    example('No headline or caption', 'The domain alone identifies the destination.', [144]),
     example('Long multi-paragraph post', 'Ordinary long posts with a photo render in full under the 24-row / 1,800-char budget.', [140]),
     example('Tall list article', 'Consecutive X article bullets group single-spaced and cap cleanly above the cover image.', [138]),
     example('Tall post and quote', 'Two multi-line posts share the card’s vertical budget above the attached photo.', [139]),
@@ -222,6 +233,10 @@ for (const [name] of videos.values()) {
     const path = new URL(`../artifacts/tweet-options/${name}`, import.meta.url);
     if (existsSync(path)) files.set('/' + name, readFileSync(path));
 }
+function renderCardLinks(html) {
+    return html.replace(/^\[([a-z0-9.:-]+)\]\((https?:\/\/[^\s()"]+)\)$/gim,
+        '<a class="destination" href="$2" rel="noreferrer">$1</a>');
+}
 function renderText(content) {
     const [body, quote] = content.split(/(?:^|\n\n)>>> /);
     const text = body ? body.split('\n').map(line => {
@@ -230,14 +245,14 @@ function renderText(content) {
         if (heading) return `<div><b>${heading[1] ? escape(heading[1]) + ' ' : ''}<strong>${escape(heading[2])}</strong></b></div>`;
         const bold = /^\*\*([^*\n]+)\*\*$/.exec(line);
         if (bold) return `<div><b>${escape(bold[1])}</b></div>`;
-        return '<div>' + escape(line).replace(/^\[View post on X\]\(https:\/\/x\.com\/\w+\/status\/\d+\)$/, '<span class="link">View post on X</span>') + '</div>';
+        return '<div>' + renderCardLinks(escape(line)).replace(/^\[View post on X\]\(https:\/\/x\.com\/\w+\/status\/\d+\)$/, '<span class="link">View post on X</span>') + '</div>';
     }).join('') : '';
     if (!quote) return text;
     const block = escape(quote)
         .replace(/(^|\n)\*\*([^\n]+)\*\*/g, '$1<b>$2</b>')
         .replace(/^\*Quoted post unavailable\*$/, '<i>Quoted post unavailable</i>')
         .replace(/\[([^\]]+)\]\(https:\/\/x\.com\/\w+(?:\/status\/\d+)?\)/g, '<span>$1</span>');
-    return text + `<blockquote>${block}</blockquote>`;
+    return text + `<blockquote>${renderCardLinks(block)}</blockquote>`;
 }
 function render(c) {
     switch (c.type) {
@@ -267,7 +282,7 @@ function format(output) {
         const caption = description ? `<div class="caption">${renderText(description)}</div>` : '';
         const photo = image ? render({type:ComponentType.MediaGallery, items:[{media:image, description:image.description}]}) : '';
         return `<section class="embed" style="border-color:#${color.toString(16)}">
-            <header>${avatar}<strong>${escape(author.name)}</strong></header>${headline}${caption}${photo}</section>`;
+            <header>${avatar}<strong><a href="${author.url}" rel="noreferrer">${escape(author.name)}</a></strong></header>${headline}${caption}${photo}</section>`;
     }).join('');
     return output.components.map(render).join('');
 }
@@ -286,6 +301,8 @@ section+section,.link{margin-top:8px}code,strong,blockquote span{color:#76aff6}.
 blockquote{margin:12px 0 0;padding-left:12px;border-left:4px solid #5b5c65;color:#c7c8ce;white-space:pre-wrap}
 .caption blockquote:first-child{margin-top:0}
 .embed header{display:flex;align-items:center;gap:8px}.embed strong{font-size:14px;color:#fff}
+a.destination{font-size:inherit;color:#80bfff;text-underline-offset:2px}
+.embed header a{color:inherit;text-decoration:none}.embed header a:hover{text-decoration:underline}
 .embed .title{margin-top:8px;font-weight:700;color:#76aff6;font-size:16px;line-height:1.35}
 .avatar{width:24px;height:24px;flex:none;object-fit:cover;border-radius:50%;background:#40434b}
 .caption{white-space:pre-wrap;margin-top:8px}
