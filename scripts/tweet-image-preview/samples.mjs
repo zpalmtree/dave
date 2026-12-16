@@ -22,11 +22,15 @@ async function landscape([id]) {
     if (!res.ok) throw new Error('Could not load sample photo '+id);
     return res.buffer();
   });
-  return loadImage(bytes);
+  return bytes;
 }
 
-export async function samples() {
-  const photos = await Promise.all(landscapes.map(landscape));
+export async function samples(assets) {
+  const photos = await Promise.all(landscapes.map(async (entry,i)=>{
+    const bytes = await landscape(entry);
+    assets.set('/landscape-'+i+'.jpg',bytes);
+    return loadImage(bytes);
+  }));
   const avatar = async name => loadImage(await file('images/slugs/'+name+'.png'));
   const ridge = {name:'Ridge Journal',handle:'ridge',avatar:await avatar('00507')};
   const notes = {name:'Field Notes',handle:'fieldnotes',avatar:await avatar('01496')};
@@ -37,7 +41,7 @@ export async function samples() {
     }})), async text=>text === caption ? 'First light over the valley.' : '');
   const translated = sample.embeds[0].description;
   function author(person, text, ids) {
-    return {...person,text,photos:ids.map(i=>photos[i]),captions:ids.map(i=>landscapes[i][1])};
+    return {...person,text,ids,photos:ids.map(i=>photos[i]),captions:ids.map(i=>landscapes[i][1])};
   }
   const example = (key,title,body,own,reply,quoted) => ({
     key,title,post:{...author(ridge,body,own),quote:author(notes,reply,quoted)},
@@ -52,6 +56,11 @@ export async function samples() {
       example('pair','Two photos','From the woods to the water.',[1,3],'Where did the trail take you?',[]),
       example('three','Three quoted photos','Saving this route for next weekend.',[],'Three views from the ridge.',[2,0,5]),
       example('sets','Two sets of photos','Sunrise and sunset from camp.',[0,4],'Four stops on the way there.',[1,2,5,3]),
+    ],
+    media:[
+      example('film','Video and link','The first blooms on the trail.',[],'Where should we look this week?',[]),
+      example('motion','GIF inside the quote','Found my new alarm clock.',[],'Good morning from the lookout.',[]),
+      example('hidden','Spoiler and quoted photo','A surprise behind the trees.',[1],'Just past the boathouse.',[3]),
     ],
   };
 }

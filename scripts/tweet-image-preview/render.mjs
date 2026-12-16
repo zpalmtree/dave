@@ -1,49 +1,6 @@
-// Local preview. Pure rendering from prepared text and decoded assets, no account or network access.
-import { createCanvas, Path2D } from 'canvas';
-
-const colors = {
-  discord: {paper:'#393a41', quote:'#323339', ink:'#f2f3f5', body:'#e2e3e7', quiet:'#76aff6', edge:'#505158'},
-  dark:  {paper:'#000000', ink:'#e7e9ea', quiet:'#90989f', edge:'#2f3336'},
-  light: {paper:'#ffffff', ink:'#0f1419', quiet:'#536471', edge:'#cfd9de'},
-};
-// X mark from Simple Icons 13.21.0, icons/x.svg
-const mark = new Path2D('M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z');
-const graphemes = new Intl.Segmenter('en', {granularity:'grapheme'});
-const font = (px, bold = false) => (bold ? 'bold ' : '') + px + 'px "Liberation Sans", "Noto Color Emoji", "IPAGothic"';
-
-function lines(ctx, text, width) {
-  if (!text) return [];
-  const out = [];
-  for (const paragraph of text.split('\n')) {
-    let line = '';
-    for (const word of paragraph.match(/\S+\s*/gu) || []) {
-      if (line && ctx.measureText(line + word.trimEnd()).width > width) {
-        out.push(line.trimEnd());
-        line = '';
-      }
-      if (ctx.measureText(word.trimEnd()).width <= width) { line += word; continue; }
-      for (const {segment} of graphemes.segment(word)) {
-        if (line && ctx.measureText(line + segment).width > width) {
-          out.push(line.trimEnd());
-          line = '';
-        }
-        line += segment;
-      }
-    }
-    out.push(line.trimEnd());
-  }
-  return out;
-}
-
-function cut(ctx, text, width) {
-  if (ctx.measureText(text).width <= width) return text;
-  let part = '';
-  for (const {segment} of graphemes.segment(text)) {
-    if (ctx.measureText(part + segment + '…').width > width) break;
-    part += segment;
-  }
-  return part + '…';
-}
+// The single-image comparison uses the same fonts and palette as the Discord captions.
+import {createCanvas} from 'canvas';
+import {colors, cut, font, lines, mark} from '../../dist/TweetCaption.js';
 
 const width = 482, scale = 2, pad = 18, box = width - 2 * pad, inset = 13;
 

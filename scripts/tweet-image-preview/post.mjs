@@ -37,16 +37,21 @@ async function download(url, signal) {
 }
 
 // Send only the numeric ID to FxTwitter. Media is restricted to X's image CDN.
-export async function publicPost(id, request = fetch, image = download) {
+export async function publicStatus(id, request = fetch, signal = AbortSignal.timeout(12000)) {
   if (!/^\d{1,20}$/.test(id)) throw new PreviewError('Enter a link to a public X post.');
-  const signal = AbortSignal.timeout(12000);
   const res = await request('https://api.fxtwitter.com/2/status/'+id, {signal, size:1024*1024, redirect:'error'});
   const data = res.ok ? await res.json() : null;
   if (data?.code !== 200 || data.status?.id !== id) {
     throw new PreviewError('Could not find that public post. Check the link or try another post.');
   }
-  const main = part(data.status);
-  const quote = data.status.quote && part(data.status.quote);
+  return data.status;
+}
+
+export async function publicPost(id, request = fetch, image = download) {
+  const signal = AbortSignal.timeout(12000);
+  const status = await publicStatus(id, request, signal);
+  const main = part(status);
+  const quote = status.quote && part(status.quote);
   if (!main.text && !main.items.length && !quote) throw new PreviewError('There is no text or photo to preview.');
 
   async function decode({avatarUrl, items, ...author}) {

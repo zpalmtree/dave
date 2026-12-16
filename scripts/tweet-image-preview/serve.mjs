@@ -1,16 +1,17 @@
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {readFileSync} from 'node:fs';
+import {existsSync,readFileSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {AttachmentBuilder} from 'discord.js';
 import {renderPost} from './render.mjs';
-import {description, PreviewError, publicPost} from './post.mjs';
+import {description, PreviewError, publicPost, publicStatus} from './post.mjs';
+import {hybridCard} from './hybrid.mjs';
 import {samples} from './samples.mjs';
 
 const file = path => readFileSync(new URL(path,import.meta.url));
 const rev = execFileSync('git',['rev-parse','--short','HEAD'],{cwd:new URL('.',import.meta.url),encoding:'utf8'}).trim();
 const hash = createHash('sha256');
-for (const path of ['render.mjs','post.mjs','samples.mjs','serve.mjs','index.html']) hash.update(file(path));
+for (const path of ['../../dist/TweetCaption.js','../../dist/TweetTranslation.js','hybrid.mjs','render.mjs','post.mjs','samples.mjs','serve.mjs','index.html']) hash.update(file(path));
 const build = rev+' · '+hash.digest('hex').slice(0,8);
 const themes = {discord:'Discord',dark:'Black',light:'Light'};
 
@@ -25,10 +26,16 @@ function render(post, theme, key) {
 
 // Build demo attachments once. Live lookups are opt-in and never written to disk.
 const assets = new Map();
-const sets = await samples();
+const video = '../../artifacts/tweet-options/flower.mp4';
+if (existsSync(new URL(video, import.meta.url))) assets.set('/flower.mp4',file(video));
+assets.set('/marmot.gif',file('../../images/hog.gif'));
+const sets = await samples(assets);
 for (const sample of Object.values(sets).flat()) {
   sample.versions = {};
+  sample.hybrid = {};
   for (const theme of Object.keys(themes)) {
+    sample.hybrid[theme] = await hybridCard({sample,theme,assets});
+    if (sets.media.includes(sample)) continue;
     const {name,buffer,...meta} = render(sample.post,theme,sample.key);
     const src = '/'+name;
     assets.set(src,buffer);
@@ -50,13 +57,32 @@ createServer(async (req,res) => {
   const host = req.headers.host;
   if (!['127.0.0.1:4199','localhost:4199'].includes(host)) return json(403,{error:'Use localhost.'});
   if (req.method === 'GET' && path === '/') return send(200,'text/html; charset=utf-8',html);
-  if (req.method === 'GET' && assets.has(path)) return send(200,'image/png',assets.get(path));
+  if (req.method === 'GET' && assets.has(path)) {
+    const body = assets.get(path);
+    if (path === '/flower.mp4') {
+      const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '');
+      res.setHeader('Accept-Ranges','bytes');
+      if (!range) return send(200,'video/mp4',body);
+      const start = Number(range[1]);
+      const end = range[2] ? Math.min(Number(range[2]),body.length-1) : body.length-1;
+      if (start > end) return res.writeHead(416,{'Content-Range':'bytes */'+body.length}).end();
+      res.setHeader('Content-Range',`bytes ${start}-${end}/${body.length}`);
+      return send(206,'video/mp4',body.subarray(start,end+1));
+    }
+    return send(200,path.endsWith('.jpg')?'image/jpeg':path.endsWith('.gif')?'image/gif':'image/png',body);
+  }
   const live = /^\/post\/(\d{1,20})$/.exec(path);
   if (req.method !== 'POST' || !live) return json(404,{error:'Unknown preview.'});
   if (req.headers.origin !== 'http://'+host || req.headers['x-preview'] !== '1') return json(403,{error:'Open the preview locally.'});
   if (busy) return json(429,{error:'Another post is loading. Try again shortly.'});
   busy = true;
   try {
+    if (req.headers['x-layout'] === 'hybrid') {
+      const status = await publicStatus(live[1]);
+      const theme = req.headers['x-theme'];
+      const components = await hybridCard({status, theme:Object.hasOwn(themes,theme) ? theme : 'discord'});
+      return json(200,{components});
+    }
     const post = await publicPost(live[1]);
     const versions = {};
     for (const theme of Object.keys(themes)) {
