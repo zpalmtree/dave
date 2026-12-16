@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Quote posts · Dave</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#153f39;--soft:#4d605d;--line:#b6c7be;--paper:#f6f6ef;--action:#184d43}
+body{max-width:1570px;margin:auto;padding:26px clamp(20px,3.4vw,60px) 32px;background:var(--paper);color:var(--ink);font:15px/1.45 system-ui,sans-serif}
+header,footer,.toolbar,figcaption,.control,.options,.fields,.sources{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+header,footer,.toolbar,figcaption{justify-content:space-between}
+header{border-bottom:1px solid var(--line);padding-bottom:14px}
+small{font:12px/1.5 ui-monospace,Consolas,monospace;letter-spacing:.065em;color:#45685e}
+h1{font:normal clamp(36px,4.2vw,56px)/1.06 Georgia,serif;letter-spacing:-.045em;margin:22px 0 8px}
+p{margin:0;color:var(--soft)}
+a{color:var(--action);font-size:14px;text-underline-offset:4px}
+a:hover{color:#071f1b}
+.toolbar{margin:22px 0 25px;gap:14px}
+.control,.options{gap:6px}
+.button,button,input{border:1px solid var(--line);border-radius:7px;min-height:39px;color:var(--ink);background:transparent;font:600 14px/1 system-ui,sans-serif;padding:0 14px}
+.button,button{display:inline-flex;align-items:center;justify-content:center;text-decoration:none;gap:8px;cursor:pointer}
+.button:hover,button:hover{background:#e4ebe7}
+.button[aria-current],button[type=submit]{background:var(--action);color:white;border-color:var(--action)}
+button[type=submit]:hover{background:#0c3a31}
+input{min-width:0;flex:1 1 260px;background:white;font-weight:400}
+button:disabled{opacity:.62;cursor:wait}
+a:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid #287c98;outline-offset:3px}
+.dot{width:13px;height:13px;border-radius:50%;border:1px solid #82978e}
+.discord{background:#858bff}.dark{background:black}.light{background:white}
+main{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(16px,1.6vw,25px)}
+figure{margin:0;min-width:0}
+figcaption{border-top:1px solid var(--line);padding:12px 0;gap:8px}
+figcaption b{font-size:16px}
+figcaption a,.compare{font-size:13px}
+.preview{display:block;border-radius:18px;cursor:zoom-in}
+img{display:block;width:100%;height:auto}
+dialog{border:0;padding:0;border-radius:12px;background:var(--paper);width:min(964px,94vw)}
+dialog::backdrop{background:#0a1f1bd9}
+dialog div{display:flex;justify-content:space-between;align-items:center;padding:8px 16px;position:sticky;top:0;background:var(--paper)}
+.compare{display:inline-block;margin-top:11px}
+footer{margin-top:30px;padding-top:14px;border-top:1px solid var(--line);font-size:13px;color:var(--soft)}
+form{max-width:860px;margin:0 0 22px}
+label{display:block;font-weight:600;margin-bottom:8px}
+form p{margin-top:10px;font-size:14px}
+[role=status]{font-weight:600;color:#176553}
+[role=status][data-error]{color:#943c29}
+.sources{gap:18px;margin-bottom:14px}
+[hidden]{display:none!important}
+@media(max-width:1050px){main{grid-template-columns:repeat(2,minmax(0,1fr))}.button{padding:0 11px}}
+@media(max-width:720px){
+  body{padding:18px 16px 25px}
+  header{padding-bottom:12px}small{font-size:11px}
+  .toolbar{margin:18px 0 22px;gap:10px}
+  .options,.control{width:100%}.button{flex:1 1 auto;font-size:13px;padding:0 7px;gap:6px}
+  main{grid-template-columns:minmax(0,482px);justify-content:center;gap:25px}
+  .fields button{flex:auto}footer{align-items:baseline}
+}
+</style>
+<header><small>DAVE &amp; SLUGLICIOUS</small><a href="http://localhost:4197/quotes">Current Discord layout ↗</a></header>
+<h1>Quote posts as images</h1>
+<p id="intro">Each photo sits below its author’s text. Open any image to see it at full size.</p>
+<div class="toolbar">
+  <nav class="options" aria-label="Example sets"></nav>
+  <nav class="control" aria-label="Color theme"></nav>
+</div>
+<form hidden>
+  <label for="url">Public X or Twitter post</label>
+  <div class="fields">
+    <input id="url" type="url" placeholder="https://x.com/…/status/…" required autocomplete="off" maxlength="2048">
+    <button type="submit">Preview post</button>
+  </div>
+  <p>Only the post ID goes to FxTwitter. Photos load from X. The preview keeps the original language and stays off Discord.</p>
+  <p role="status" aria-live="polite"></p>
+</form>
+<div class="sources" hidden></div>
+<main></main>
+<dialog aria-label="Full size image">
+  <div><a download>Download PNG</a><button type="button">Close</button></div>
+  <img alt="">
+</dialog>
+<footer><span id="credit">Local preview · Sample accounts · Photos from Unsplash</span><small>%%BUILD%%</small></footer>
+<script>
+const {themes,sets}=%%DATA%%;
+const find = selector=>document.querySelector(selector);
+const params = new URLSearchParams(location.search);
+const group = ['photos','galleries','link'].includes(params.get('set')) ? params.get('set') : 'photos';
+const theme = Object.hasOwn(themes,params.get('theme')) ? params.get('theme') : 'discord';
+const comparison = sets[group]?.find(sample=>sample.key===params.get('compare'));
+const viewer = find('dialog');
+find('dialog button').onclick = ()=>viewer.close();
+viewer.onclick = event=>{ if (event.target === viewer) viewer.close(); };
+viewer.onclose = ()=>{
+  find('dialog img').removeAttribute('src');
+  find('dialog a').removeAttribute('href');
+};
+function link(parent,label,href) {
+  const a = document.createElement('a');
+  a.href = href;
+  a.textContent = label;
+  parent.append(a);
+  return a;
+}
+function option(selector,label,href,selected) {
+  const a = link(find(selector),label,href);
+  a.className = 'button';
+  if (selected) a.setAttribute('aria-current','page');
+  return a;
+}
+function show(title,version,key) {
+  const fig = document.createElement('figure');
+  const caption = document.createElement('figcaption');
+  const b = document.createElement('b');
+  b.textContent = title;
+  caption.append(b);
+  link(caption,'Download PNG',version.src).download = version.name;
+  fig.append(caption);
+  const preview = link(fig,'',version.src);
+  preview.className='preview';
+  const image = new Image(version.width, version.height);
+  image.alt = version.alt;
+  image.src = version.src;
+  preview.append(image);
+  preview.onclick = event=>{
+    event.preventDefault();
+    find('dialog img').alt = version.alt;
+    find('dialog img').src = version.src;
+    find('dialog a').download = version.name;
+    find('dialog a').href = version.src;
+    viewer.showModal();
+    viewer.scrollTop = 0;
+  };
+  if (key) link(fig,'Compare themes','?set='+group+'&theme='+theme+'&compare='+key).className='compare';
+  find('main').append(fig);
+}
+for (const [id,label] of Object.entries({photos:'Single photos',galleries:'Galleries',link:'Try a link'})) {
+  option('.options',label,'?set='+id+'&theme='+theme,id===group);
+}
+function showThemes(versions) {
+  for (const [id,label] of Object.entries(themes)) show(label,versions[id]);
+}
+if (comparison) {
+  find('#intro').textContent = 'Compare the same post in Discord, black and light themes.';
+  link(find('.control'),'← Back to examples','?set='+group+'&theme='+theme);
+  showThemes(comparison.versions);
+} else if (group !== 'link') {
+  for (const [id,label] of Object.entries(themes)) {
+    const dot = document.createElement('span');
+    dot.className = 'dot '+id;
+    option('.control',label,'?set='+group+'&theme='+id,id===theme).prepend(dot);
+  }
+  for (const sample of sets[group]) show(sample.title,sample.versions[theme],sample.key);
+} else {
+  find('#intro').textContent='Preview a text or photo post in all three themes.';
+  find('#credit').textContent='Local preview · No posts saved';
+  const form = find('form'), button = find('form button'), state = find('[role=status]');
+  form.hidden = false;
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    const field = find('#url');
+    const match = /^https:\/\/(?:(?:www|mobile)\.)?(?:x|twitter)\.com\/(?:\w+|i\/web)\/status\/(\d{1,20})(?:\/[a-z]+\/\d+)?\/?(?:[?#].*)?$/i.exec(field.value.trim());
+    find('main').replaceChildren();
+    find('.sources').replaceChildren();
+    find('.sources').hidden=true;
+    if (!match) {
+      state.dataset.error='';
+      state.textContent='Use an X or Twitter link containing /status/ and the post ID.';
+      return;
+    }
+    button.disabled = field.disabled = true;
+    delete state.dataset.error;
+    state.textContent='Loading the post and rendering three images…';
+    try {
+      const response = await fetch('/post/'+match[1],{method:'POST',headers:{'X-Preview':'1'}});
+      const data = await response.json();
+      if (!response.ok) {
+        state.dataset.error='';
+        state.textContent=data.error;
+        return;
+      }
+      state.textContent='Three images ready.';
+      const sources = find('.sources');
+      sources.hidden=false;
+      link(sources,'Open post ↗',data.url);
+      if (data.quoteUrl) link(sources,'Open quoted post ↗',data.quoteUrl);
+      showThemes(data.versions);
+    } catch {
+      state.dataset.error='';
+      state.textContent='Could not reach the preview server. Please try again.';
+    } finally {
+      button.disabled = field.disabled = false;
+    }
+  };
+}
+</script>
+</html>
