@@ -1,4 +1,5 @@
 import { canProcessMessage } from './Privacy.js';
+import { isTweetCaption, tweetPreviewImages } from './TwitterVideo.js';
 import {
     Client,
     Guild,
@@ -493,6 +494,7 @@ export function getImageURLsFromMessage(
         if (!canProcessMessage(message)) return;
         // Check attachments
         message.attachments.forEach((attachment) => {
+            if (isTweetCaption(message, attachment.name)) return;
             const mime = attachment.contentType?.split(';')[0].trim().toLowerCase();
             const extension = attachment.name?.split('.').pop()?.toLowerCase();
             if (mime?.startsWith('image/') && !supportedMimeTypes.includes(mime) && options.requireSupportedAttachments) {
@@ -506,6 +508,7 @@ export function getImageURLsFromMessage(
         // Link previews are useful for image-only commands, but callers that
         // need browsing should not mistake their artwork for an attached image.
         if (options.includeEmbeds !== false) {
+            for (const url of tweetPreviewImages(message)) urlSet.add(url);
             message.embeds.forEach((embed) => {
                 if (embed.image?.url) urlSet.add(embed.image.url);
                 if (embed.thumbnail?.url) urlSet.add(embed.thumbnail.url);

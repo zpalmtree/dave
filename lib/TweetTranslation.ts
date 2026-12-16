@@ -1,6 +1,6 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import {
-    type APIEmbed, ContainerBuilder, escapeMarkdown, MediaGalleryBuilder, MediaGalleryItemBuilder,
+    type APIEmbed, AttachmentBuilder, ContainerBuilder, escapeMarkdown, MediaGalleryBuilder, MediaGalleryItemBuilder,
     MessageFlags, TextDisplayBuilder,
 } from 'discord.js';
 import fetch from 'node-fetch';
@@ -10,6 +10,7 @@ import { config } from './Config.js';
 import { isTwitterGifVideoUrl } from './GifVideo.js';
 import { recordTokenSpend } from './TokenSpend.js';
 import { isTwitterImageUrl, isTwitterVideoUrl } from './TwitterVideo.js';
+import type { CaptionOptions } from './TweetCaption.js';
 
 export interface TweetLink {
     id: string;
@@ -377,7 +378,7 @@ async function caption(post: Post, translator: typeof translate) {
     const language = /^[a-z]{2,3}$/.test(lang) && !['en', 'und', 'zxx', 'mul'].includes(lang)
         ? languages.of(lang) : undefined;
     const combined = [title, text].filter(Boolean).join('\n\n');
-    if (!language || !/\p{L}/u.test(combined)) return { title, text: plainText(text), language: undefined };
+    if (!language || !/\p{L}/u.test(combined)) return { title, text, language: undefined };
     if (combined.length > 4000) return null;
     const clippedBody = trimVisual(text, PRE_TRANSLATE_ROWS, PRE_TRANSLATE_CHARS, false);
     const wasClipped = clippedBody !== text || text.endsWith('…');
@@ -389,13 +390,13 @@ async function caption(post: Post, translator: typeof translate) {
     if (title) {
         const [first, ...rest] = translated.trim().split(/\n\s*\n/);
         const translatedTitle = first.replace(/https?:\/\/\S+/gi, '').replace(/\s+/g, ' ').trim();
-        const plainBody = ensureEllipsis(plainText(rest.join('\n\n')));
+        const plainBody = ensureEllipsis(cleanText(rest.join('\n\n')));
         if (!translatedTitle && !plainBody) return null;
-        if (translatedTitle === title && plainBody === plainText(clippedBody)) return null;
+        if (translatedTitle === title && plainBody === clippedBody) return null;
         return { title: translatedTitle || undefined, text: plainBody, language };
     }
-    const english = ensureEllipsis(plainText(translated));
-    return english && english !== plainText(clippedBody) ? { title: undefined, text: english, language } : null;
+    const english = ensureEllipsis(cleanText(translated));
+    return english && english !== clippedBody ? { title: undefined, text: english, language } : null;
 }
 
 function postDetails(post: Post) {
@@ -463,6 +464,7 @@ interface PostPart {
     post: Post;
     title?: string;
     text: string;
+    imageText: string;
     language?: string;
     quoted: boolean;
 }
@@ -482,7 +484,8 @@ async function previewFor(id: string, request: typeof fetch, translator: typeof 
     return posts.map((item, i) => ({
         post: item,
         title: captions[i]!.title,
-        text: captions[i]!.text,
+        text: plainText(captions[i]!.text),
+        imageText: captions[i]!.text,
         language: captions[i]!.language,
         quoted: i > 0,
     }));
@@ -682,9 +685,76 @@ function discordEmbed([main, quote]: ReturnType<typeof discordPart>[], limit: nu
     };
 }
 
-export async function discordTweetPreview(links: TweetLink[], request = fetch, translator = translate, allowEmbeds = true) {
+// The source line immediately before the original gallery also identifies its
+// owner to replies. Keep links out of the rendered image and out of translation.
+function sourceLine({ post, quoted }: PostPart, postUrl: string) {
+    const source = `[${quoted ? 'View quote' : 'View post'}](${postUrl})`;
+    const destinations = new Set<string>();
+    const card = cardLink(post.card);
+    if (card) destinations.add(card);
+    if (typeof post.text === 'string') {
+        for (const [raw] of post.text.matchAll(/https?:\/\/[^\s<>"`]+/gi)) {
+            // FxTwitter also includes links back to the quote and to attached media.
+            if (/^https?:\/\/(?:(?:www\.|mobile\.)?(?:twitter|x)\.com|t\.co)\//i.test(raw)) continue;
+            let url = raw.replace(/[.,!;:'’”]+$/, '');
+            if (url.endsWith(')') && !url.includes('(')) url = url.slice(0, -1);
+            const link = cardLink({ url });
+            if (link) destinations.add(link);
+        }
+    }
+    return '-# ' + [source, ...destinations].join('  ·  ');
+}
+
+async function captionCards(results: (PostPart[] | null)[], options: CaptionOptions) {
+    const { renderTweetCaption } = await import('./TweetCaption.js');
+    const files: AttachmentBuilder[] = [];
+    const components = [];
+    let length = 0;
+    for (const [index, parts] of results.entries()) {
+        if (!parts) return null;
+        const card = new ContainerBuilder();
+        const rendered = await Promise.all(parts.map(async part => {
+            const { user, name, postUrl, avatar, media } = postDetails(part.post);
+            const image = await renderTweetCaption({
+                name, handle: user === 'i' ? '' : user, avatar, title: part.title,
+                text: part.imageText, quoted: part.quoted,
+            }, options);
+            return { image, media, source: sourceLine(part, postUrl) };
+        }));
+        for (const [i, { image, media, source }] of rendered.entries()) {
+            length += source.length;
+            if (!image || length > 4000) return null;
+            const name = `x-caption-${index}-${i}-${parts[i].post.id}.png`;
+            files.push(new AttachmentBuilder(image.buffer, { name, description: image.alt }));
+            const item = new MediaGalleryItemBuilder().setURL('attachment://' + name).setDescription(image.alt);
+            card.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(item));
+            card.addTextDisplayComponents(new TextDisplayBuilder().setContent(source));
+            if (media.length) {
+                const items = media.map(m => galleryItem(m, !!parts[i].post.possibly_sensitive).entry);
+                card.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(items));
+            }
+        }
+        if (parts.length === 1 && parts[0].post.quote) {
+            const notice = '>>> *Quoted post unavailable*';
+            length += notice.length;
+            if (length > 4000) return null;
+            card.addTextDisplayComponents(new TextDisplayBuilder().setContent(notice));
+        }
+        components.push(card.toJSON());
+    }
+    return { flags: MessageFlags.IsComponentsV2 as const, files, components, allowedMentions: { parse: [] as never[] } };
+}
+
+export async function discordTweetPreview(links: TweetLink[], request = fetch, translator = translate, allowEmbeds = true,
+    captions?: CaptionOptions) {
     const results = await loadPosts(links, request, translator);
     const activeCount = results.filter(Boolean).length;
+    // Four posts with one quote each use at most eight files and 28 components.
+    // On a missing link or a rendering failure reuse the existing results below.
+    if (captions && activeCount && activeCount === links.length) {
+        const message = await captionCards(results, captions).catch(() => null);
+        if (message) return message;
+    }
     const cards = links.map((_, index) => {
         const posts = results[index];
         if (!posts) return null;
