@@ -27,6 +27,7 @@ test('PNG has separate photo areas before and inside the quote in each theme', a
         const png = renderPost({...post,quote},theme);
         assert.equal(png.width,964);
         const pixel = await pixels(png);
+        assert.equal(pixel(2,160),pixel(8,160),theme+' should have a plain left margin');
         assert.equal(pixel(220,160),'ff0000');
         assert.notEqual(pixel(220,380),'ff0000');
         assert.notEqual(pixel(220,380),'0000ff');
