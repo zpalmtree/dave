@@ -855,7 +855,7 @@ test('caps vertical height on multi-line posts, double-spaced broetry, list arti
     assert.ok(trickyCard.embeds[0].description.length <= 1800);
 });
 
-test('renders Twitter external link card images from card_img and resolves them in replies', async () => {
+test('Discord links the external card destination and keeps the X post for media replies', async () => {
     const cardImg = 'https://pbs.twimg.com/card_img/2132557593981616128/LoKhzdvF?format=jpg&name=800x419';
     const linkCard = {
         url: 'https://www.theeagleonline.com/article/2026/12/example',
@@ -871,16 +871,18 @@ test('renders Twitter external link card images from card_img and resolves them 
     });
     assert.equal(result.embeds.length, 1);
     const embed = EmbedBuilder.from(result.embeds[0]).toJSON();
-    assert.equal(embed.description, 'This story from @\u2060TheEagleOnline is weird:');
+    const link = `[www.theeagleonline.com](${linkCard.url})`;
+    assert.equal(embed.description, 'This story from @\u2060TheEagleOnline is weird:\n' + link);
     assert.deepEqual(embed.image, { url: cardImg, description: linkCard.title });
-    assert.doesNotMatch(JSON.stringify(embed), /theeagleonline\.com/);
+    assert.equal(embed.author.url, url);
+    assert.equal(embed.url, url);
 
     // Link-only tweets without body prose fall back to the card headline.
     const urlOnly = await discord({
         lang: 'zxx', text: 'https://www.theeagleonline.com/article/2026/12/example',
         media: {}, card: linkCard,
     });
-    assert.equal(urlOnly.embeds[0].description, linkCard.title);
+    assert.equal(urlOnly.embeds[0].description, linkCard.title + '\n' + link);
     assert.equal(urlOnly.embeds[0].image.url, cardImg);
 
     // Replies resolve card_img and article cover images via twitterPostFromMessage.
@@ -897,5 +899,47 @@ test('renders Twitter external link card images from card_img and resolves them 
             card: { ...linkCard, image: { url: badUrl } },
         });
         assert.equal(untrusted.embeds[0].image, undefined);
+    }
+});
+
+test('Discord links only the card URL, independently of the caption and translation', async () => {
+    const card = { url: 'https://news.example/story_(spring)?q=1&lang=en#top', domain: 'fake.example' };
+    const link = '[news.example](https://news.example/story_%28spring%29?q=1&lang=en#top)';
+    const result = await discord({card, text:'早安！ https://t.co/abc'}, async text => {
+        assert.equal(text, '早安！');
+        return 'Good morning! https://invented.example/';
+    });
+    assert.equal(result.embeds[0].description, 'Good morning!\n' + link);
+    const empty = await discord({card, text:card.url, lang:'zxx'});
+    assert.equal(empty.embeds[0].description, link);
+    for (const url of ['javascript:alert(1)', 'https://', 'https://trusted.test@other.test/',
+        'https://foo.test/\n[click](https://bad.test)', 'https://foo.test/' + 'a'.repeat(2050)]) {
+        const invalid = await discord({card:{url}, lang:'en', text:'Read this.'});
+        assert.equal(invalid.embeds[0].description, 'Read this.');
+    }
+});
+
+test('Discord preserves each external link under its own caption when a batch needs trimming', async () => {
+    const many = tweetLinks([10,11,12,13].map(i => `https://x.com/example/status/${i}`).join(' '));
+    const text = 'Long caption. '.repeat(150);
+    const mainLink = '[main.test](https://main.test/story)';
+    const quoteLink = '[quote.test](https://quote.test/story)';
+    for (const allowEmbeds of [true, false]) {
+        const result = await discordTweetPreview(many, async endpoint => status({
+            id:endpoint.split('/').at(-1), author, lang:'en', text, card:{url:'https://main.test/story'},
+            quote:{...quote, lang:'en', text, media:{}, card:{url:'https://quote.test/story'}},
+        }), undefined, allowEmbeds);
+        if (allowEmbeds) {
+            assert.ok(result.embeds.reduce((sum, e) => sum + EmbedBuilder.from(e).length, 0) <= 6000);
+            for (const embed of result.embeds) {
+                assert.ok(embed.description.includes('…\n' + mainLink + '\n\n' + quoteByline));
+                assert.ok(embed.description.endsWith('…\n' + quoteLink));
+            }
+        } else {
+            const texts = allComponents(result.components).filter(c => c.content).map(c => c.content);
+            assert.equal(texts.length, 8);
+            assert.ok(texts.join('').length <= 4000);
+            texts.forEach((body, i) => assert.ok(body.endsWith('…\n' + (i % 2 ? quoteLink : mainLink))));
+        }
     }
 });

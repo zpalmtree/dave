@@ -602,6 +602,21 @@ function bylineText(value: string) {
     return truncate(plainText(value.replace(/[\[\]\\]/g, '').replace(/\s+/g, ' ')), 100);
 }
 
+// Keep the destination separate from translated and truncated caption text.
+function cardLink(card?: LinkCard): string {
+    const raw = card?.url;
+    if (typeof raw !== 'string' || !/^https?:\/\//i.test(raw) || /[\s\\]/.test(raw)) return '';
+    try {
+        const url = new URL(raw);
+        if (url.username || url.password || !/^[a-z0-9.-]+$/i.test(url.hostname)) return '';
+        // Parentheses can end a Discord masked link early.
+        const href = url.href.replace(/\(/g, '%28').replace(/\)/g, '%29');
+        return href.length <= 2048 ? `[${url.host}](${href})` : '';
+    } catch {
+        return '';
+    }
+}
+
 function discordPart({ post, title, text, quoted }: PostPart, missingQuote: boolean) {
     const { user, name, postUrl, byline, avatar, media } = postDetails(post);
     const items = media.map(item => galleryItem(item, !!post.possibly_sensitive));
@@ -626,7 +641,7 @@ function discordPart({ post, title, text, quoted }: PostPart, missingQuote: bool
     const image = items.length === 1 ? items[0].image : undefined;
     const gallery = items.length ? new MediaGalleryBuilder().addItems(items.map(item => item.entry)) : null;
     const footer = missingQuote ? '>>> *Quoted post unavailable*' : '';
-    return { author, heading, title: cleanTitle, boldTitle, text, gallery, footer, image };
+    return { author, heading, title: cleanTitle, boldTitle, text, link: cardLink(post.card), gallery, footer, image };
 }
 
 // A native embed keeps the author's small icon with one non-spoiler photo or looping GIF.
@@ -639,18 +654,24 @@ function discordEmbed([main, quote]: ReturnType<typeof discordPart>[], limit: nu
     const embedTitle = main.title && owner === main ? main.title : undefined;
     const mainTitle = !embedTitle && main.boldTitle ? main.boldTitle : '';
     const quoteTitle = quote?.boldTitle ?? '';
-    const lead = mainTitle + (mainTitle && main.text ? '\n\n' : '');
+    const formatDescription = (body: string, quoted: string) => [
+        mainTitle,
+        [body, main.link].filter(Boolean).join('\n'),
+        quote?.heading ?? main.footer,
+        quoteTitle,
+        [quoted, quote?.link].filter(Boolean).join('\n'),
+    ].filter(Boolean).join('\n\n');
 
-    // Reserve the full attribution and article titles before shortening either caption.
-    // A short caption leaves the unused space available to the other one.
-    const header = quote?.heading ?? main.footer;
-    const hasMain = Boolean(mainTitle || main.text);
-    const middle = (hasMain && header ? '\n\n' : '') + header
-        + (quoteTitle ? '\n\n' + quoteTitle : '')
-        + (quote?.text ? '\n\n' : '');
-    const available = Math.min(4096, limit - main.author.name.length - (embedTitle?.length ?? 0)) - lead.length - middle.length;
-    const quoteText = truncate(quote?.text ?? '', Math.max(Math.floor(available / 2), available - main.text.length));
-    const description = lead + truncate(main.text, available - quoteText.length) + middle + quoteText;
+    const quoted = quote?.text ?? '';
+    const budget = Math.min(4096, limit - main.author.name.length - (embedTitle?.length ?? 0));
+    let description = formatDescription(main.text, quoted);
+    if (description.length > budget) {
+        // Shorten only the captions, keeping both links and attribution intact.
+        const available = budget - description.length + main.text.length + quoted.length;
+        if (available < 40) return null;
+        const quoteText = truncate(quoted, Math.max(Math.floor(available / 2), available - main.text.length));
+        description = formatDescription(truncate(main.text, available - quoteText.length), quoteText);
+    }
     return {
         color: DISCORD_ACCENT, author: main.author, title: embedTitle, description: description || undefined,
         // Replies use the embed URL to find the post that owns the media.
@@ -691,6 +712,7 @@ export async function discordTweetPreview(links: TweetLink[], request = fetch, t
         if (!parts) remaining -= fallback[index].length + 1;
         else for (const part of parts) {
             remaining -= part.heading.length + (part.boldTitle ? part.boldTitle.length + 2 : 0) + part.footer.length + 2;
+            if (part.link) remaining -= part.link.length + 1;
             if (part.text) bodies++;
         }
     }
@@ -708,7 +730,8 @@ export async function discordTweetPreview(links: TweetLink[], request = fetch, t
         for (const [i, part] of parts.entries()) {
             const title = part.boldTitle ? (i ? '\n\n' : '\n') + part.boldTitle : '';
             const body = part.text ? (title || i ? '\n\n' : '\n') + truncate(part.text, budget) : '';
-            card.addTextDisplayComponents(new TextDisplayBuilder().setContent(part.heading + title + body));
+            const link = part.link ? '\n' + part.link : '';
+            card.addTextDisplayComponents(new TextDisplayBuilder().setContent(part.heading + title + body + link));
             if (part.gallery) card.addMediaGalleryComponents(part.gallery);
             if (part.footer) card.addTextDisplayComponents(new TextDisplayBuilder().setContent(part.footer));
         }
