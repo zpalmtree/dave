@@ -76,8 +76,9 @@ thumbnail when available. Sensitive thumbnails are omitted. Published Community
 Notes appear under the relevant post when supplied by FxTwitter. The original
 message keeps the X link.
 
-Photo grids preserve each image's proportions. Long text and pairs of article
-screenshots can use two independently expandable panels in one message.
+The bot renders the post, photos and quote as one expandable image. Photo
+grids preserve each image's proportions, including pairs of screenshots.
+Very wide pairs stack within the same image.
 Standalone video posts show the caption and native player. When the post
 and quote share a card, Discord text above the player identifies the source.
 Paired clips have numbered credits in post and quote order. A divider separates

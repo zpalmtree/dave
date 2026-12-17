@@ -51,6 +51,15 @@ export async function samples(assets) {
   assets.set('/thread.png',screenshot.buffer);
   const update = renderPost(author(notes,'The new trail map is finally up at the lake. Look for the green marker behind the old sign.',[3]),'light');
   assets.set('/update.png',update.buffer);
+  const notices = [
+    'The bridge is closed for repairs on Saturday.',
+    'The bridge reopened this morning. The riverside path is clear all the way to the lake.',
+  ];
+  const wide = await Promise.all(notices.map(async (text,i)=>{
+    const {buffer} = renderPost(author(notes,text,[]),'light');
+    assets.set('/notice-'+i+'.png',buffer);
+    return loadImage(buffer);
+  }));
   return {
     text:[
       {timelineOnly:true,...example('reply','Reply with its immediate parent',
@@ -109,6 +118,9 @@ export async function samples(assets) {
       {timelineOnly:true,...example('photo-note','Sample Community Note below a quoted photo',
         'We took the north trail this morning.',[1,2],
         'Both approaches to the fire tower have reopened.',[0])},
+      {timelineOnly:true,key:'wide',title:'Two wide screenshots in one card',post:{
+        ...ridge,text:'Good news for tomorrow’s hike.',ids:['notice-0','notice-1'],photos:wide,captions:notices,
+      }},
     ],
     media:[
       {timelineOnly:true,key:'solo',title:'Standalone video',post:author(ridge,'We had company at the trailhead.',[])},

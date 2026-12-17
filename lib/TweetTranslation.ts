@@ -858,31 +858,31 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         }
         const images = whole ? [whole] : await Promise.all(display.map((caption, i) =>
             renderTweetCaption(caption, options, undefined, i === 0 ? before : undefined)));
-        const addPage = (page: {buffer: Buffer; alt: string}, i: number) => {
+        const addCaption = (image: {buffer: Buffer; alt: string}, i: number) => {
             const name = firstName ?? `x-caption-${files.length}-${i}-${parts[i].post.id}.png`;
             firstName = null;
-            const file = new AttachmentBuilder(page.buffer, { name });
+            const file = new AttachmentBuilder(image.buffer, { name });
             const item = new MediaGalleryItemBuilder().setURL('attachment://' + name);
-            if (descriptions && page.alt.length <= 1024) {
-                file.setDescription(page.alt);
-                item.setDescription(page.alt);
+            if (descriptions && image.alt.length <= 1024) {
+                file.setDescription(image.alt);
+                item.setDescription(image.alt);
             }
             files.push(file);
             card.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(item));
         };
         if (separate && previous && context) {
-            const pages = await renderTweetCaption({ ...context.caption, engagement: undefined }, options);
-            if (pages) {
-                for (const page of pages) addPage(page, 0);
+            const image = await renderTweetCaption({ ...context.caption, engagement: undefined }, options);
+            if (image) {
+                addCaption(image, 0);
                 const media = context.media.map(m => galleryItem(m, !!previous.post.possibly_sensitive, descriptions).entry);
                 card.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(media));
             }
         }
-        for (const [indexInPost, pages] of images.entries()) {
-            if (!pages || files.length + pages.length > 10) return null;
+        for (const [indexInPost, image] of images.entries()) {
+            if (!image || files.length >= 10) return null;
             // Replies resolve the media owner from this filename.
             const i = whole ? owner : indexInPost;
-            for (const page of pages) addPage(page, i);
+            addCaption(image, i);
             if (whole && videoPair) {
                 const first = parent.caption.handle, second = quote.caption.handle;
                 const credit = first && second && first.toLowerCase() !== second.toLowerCase()
@@ -938,7 +938,7 @@ export async function discordTweetPreview(links: TweetLink[], request = fetch, t
     captions?: CaptionOptions) {
     const results = await loadPosts(links, request, translator, captions?.theme === 'dark');
     const activeCount = results.filter(Boolean).length;
-    // Caption batches enforce the attachment limit as pages are added.
+    // Caption batches enforce the attachment limit as images are added.
     // On a missing link or a rendering failure reuse the existing results below.
     if (captions && activeCount && activeCount === links.length) {
         const message = await captionCards(results, captions).catch(() => null);

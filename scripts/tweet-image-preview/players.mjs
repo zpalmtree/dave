@@ -42,7 +42,7 @@ export async function playerOptions(assets,sample) {
   const main={...author(post,'122',false),engagement:{replies:18,reposts:49,likes:1320}};
   const nested=author(quote,'125',true);
   const video=url=>({items:[{media:{url},description:'Wildflowers moving in the breeze'}]});
-  const [png]=await renderTweetCaption(main,options,nested);
+  const png=await renderTweetCaption(main,options,nested);
   const url='/current-player.png';
   assets.set(url,png.buffer);
   const samples=[
@@ -63,7 +63,7 @@ export async function playerOptions(assets,sample) {
     const slot=createCanvas(160,90);
     const ctx=slot.getContext('2d');
     ctx.fillStyle='#00ff00';ctx.fillRect(0,0,160,90);
-    const [frame]=await renderTweetCaption(main,options,{...nested,photos:[{image:await loadImage(slot.toBuffer('image/png'))}]});
+    const frame=await renderTweetCaption(main,options,{...nested,photos:[{image:await loadImage(slot.toBuffer('image/png'))}]});
     try {
       assets.set('/inside-post.mp4',await composite(frame.buffer));
       samples.push({title:'One video with the post',note:'The quote stays around the video, even full screen. Each post needs a new encode and upload.',
