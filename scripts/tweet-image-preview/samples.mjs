@@ -111,8 +111,10 @@ export async function samples(assets) {
         'Both approaches to the fire tower have reopened.',[0])},
     ],
     media:[
-      {timelineOnly:true,...example('portrait','Portrait video with a text quote','',[],
+      {timelineOnly:true,...example('portrait','The person quoting posted the video','',[],
         'What was growing along the trail this morning?',[])},
+      {timelineOnly:true,...example('quoted-clip','The quoted author posted the video',
+        'This is why we took the longer route.',[],'Wildflowers on the north trail this morning.',[])},
       {key:'clips',title:'Two videos from the same author',post:{
         ...author(ridge,'A visitor showed up on the trail just after we stopped filming the flowers.',[]),
         quote:author(ridge,'The first flowers opened this morning, just past the bend in the trail.',[]),

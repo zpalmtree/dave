@@ -149,17 +149,27 @@ test('cards too tall for one panel break at a paragraph and preserve both author
     assert.equal(huge.files,undefined);
 });
 
-test('single clips use a compact owner label and all live cards omit attachment and gallery ALT overlays',async()=>{
+test('a quoted video is credited above the player even when Discord ALT descriptions are off',async()=>{
     const fields={likes:22,quote:{...quote,media:{all:[{...video,alt_text:'Trail video'}]}}};
     const visible=await preview(fields,undefined,black);
-    assert.equal(visible.files[0].description,'Ridge @ridge\nThe view at six.\n\nQuoting Notes @notes\nVideo\nMorning!');
+    assert.equal(visible.files[0].description,'Ridge @ridge\nThe view at six.\n\nQuoting Notes @notes\nMorning!');
     assert.equal((await loadImage(visible.files[0].attachment)).height,314);
+    const liveQuote=await preview(fields,undefined,{theme:'dark'});
+    const [caption,credit,player]=playerFrame(liveQuote);
+    assert.equal(caption.items[0].media.url,'attachment://'+liveQuote.files[0].name);
+    assert.deepEqual(credit,{type:ComponentType.TextDisplay,content:'-# Video posted by **@\u2060notes**'});
+    assert.equal(player.items[0].media.url,video.url);
+    const source=await twitterPostFromMessage(timelineMessage(liveQuote),async endpoint=>{
+        assert.ok(endpoint.endsWith('/125'));
+        return response({media:{videos:[video]}});
+    });
+    assert.equal(source.clip.clip_url,video.url);
     for(const data of [fields,{...fields,media:{all:[video]}},{media:{all:[photo]}},{media:{all:[photo]},possibly_sensitive:true}]) {
         const live=await preview(data,undefined,{theme:'dark',photo:()=>swatch('red')});
         assert.ok(live.files.length>0);
         assert.ok(live.files.every(file=>file.description==null));
         const parts=data.quote?playerFrame(live):live.components;
-        assert.ok(parts.flatMap(c=>c.items).every(item=>item.description===undefined));
+        assert.ok(parts.flatMap(c=>c.items??[]).every(item=>item.description===undefined));
     }
 });
 
@@ -726,14 +736,33 @@ test('a video-only post and its text quote share one caption above the native pl
     const result=await preview({text:'',media:{all:[video]},quote},undefined,black);
     const parts=playerFrame(result);
     assert.equal(result.files.length,1);
-    assert.equal(parts.length,2);
-    assert.equal(parts[0].items[0].description,'Ridge @ridge\nVideo\n\nQuoting Notes @notes\nMorning!');
-    assert.equal(parts[1].items[0].media.url,video.url);
+    assert.equal(parts.length,3);
+    assert.equal(parts[0].items[0].description,'Ridge @ridge\n\nQuoting Notes @notes\nMorning!');
+    assert.deepEqual(parts[1],{type:ComponentType.TextDisplay,content:'-# Video posted by **@\u2060ridge**'});
+    assert.equal(parts[2].items[0].media.url,video.url);
     const source=await twitterPostFromMessage(timelineMessage(result),async endpoint=>{
         assert.ok(endpoint.endsWith('/101'));
         return response({media:{videos:[video]}});
     });
     assert.equal(source.clip.clip_url,video.url);
+});
+
+test('video credits distinguish self-quotes, missing handles, replies and standalone clips', async()=>{
+    const film={media:{all:[video]}};
+    for(const quoted of [false,true]) {
+        const self={...quote,author:main.author,...(quoted?film:{})};
+        const result=await preview({quote:self,...(quoted?{}:film)},undefined,black);
+        assert.equal(playerFrame(result)[1].content,
+            '-# Video posted by **@\u2060ridge** · '+(quoted?'quoted post':'linked post'));
+    }
+    const missing=await preview({quote:{...quote,...film,author:{name:'@everyone',screen_name:'bad **name**'}}},undefined,black);
+    assert.equal(playerFrame(missing)[1].content,'-# Video from the quoted post');
+    const reply=await discordTweetPreview(links,async url=>response(url.endsWith('/101')
+        ?{...main,...film,replying_to:{status:'125'}}:quote),undefined,true,black);
+    assert.equal(playerFrame(reply)[1].content,'-# Video posted by **@\u2060ridge**');
+    const solo=await preview(film,undefined,black);
+    assert.equal(playerFrame(solo).length,2);
+    assert.match(solo.files[0].description,/\nVideo\n/);
 });
 
 test('GIFs, multiple attachments and long captions stay with their own galleries',async()=>{

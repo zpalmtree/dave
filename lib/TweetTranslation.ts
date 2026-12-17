@@ -817,13 +817,14 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         }
         const clips = sections.flatMap(s => s.media);
         const compact = black && clips.length === 1 && clips[0].type === 'video';
-        const display = sections.map(s => ({
-            ...s.caption, engagement: compact ? undefined : s.caption.engagement,
-            videoLabel: compact && s.media.length ? 'Video' as const : undefined,
-        }));
         const parent = sections[0], quote = sections[1];
         const previous = parts[0].parent;
         const context = previous && section(previous);
+        const creditPlayer = compact && !!(quote || context);
+        const display = sections.map(s => ({
+            ...s.caption, engagement: compact ? undefined : s.caption.engagement,
+            videoLabel: compact && !creditPlayer && s.media.length ? 'Video' as const : undefined,
+        }));
         const contextPhotos = previous && context && !context.fallback
             ? await photoDetails([previous], [context.media], options).catch(() => null) : null;
         // Keep the linked post as the command source. Parent clips and
@@ -851,8 +852,7 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         if (videoPair) {
             whole = await renderTweetCaption({ ...parent.caption, videoLabel: 'Video 1' }, options, { ...quote.caption, videoLabel: 'Video 2' }, before);
         } else if (!whole && quote && (compact || (!parent.media.length && (black || !quote.media.length)))) {
-            // A single player follows one caption. The video marker stays
-            // beside its owner, even when that author's only content is a clip.
+            // Keep the two authors together, even for a video-only post.
             whole = await renderTweetCaption(display[0], options, display[1], before);
         }
         const images = whole ? [whole] : await Promise.all(display.map((caption, i) =>
@@ -890,6 +890,17 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
                 });
                 card.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(videos));
             } else if (!detail && galleries[i].length) {
+                if (creditPlayer) {
+                    // Attach the credit to the same gallery that supplies the MP4.
+                    // A handle alone is ambiguous when someone quotes themselves.
+                    const { handle, quoted } = sections[i].caption;
+                    const repeated = [context, ...sections].some(other => other && other !== sections[i]
+                        && other.caption.handle.toLowerCase() === handle.toLowerCase());
+                    const role = quoted ? 'quoted post' : context ? 'reply' : 'linked post';
+                    const credit = handle ? `Video posted by **@\u2060${handle}**${repeated ? ' · ' + role : ''}`
+                        : 'Video from the ' + role;
+                    card.addTextDisplayComponents(new TextDisplayBuilder().setContent('-# ' + credit));
+                }
                 card.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(galleries[i]));
             }
         }
