@@ -63,6 +63,8 @@ export type PhotoSize = 'small' | 'medium' | 'large';
 export interface CaptionOptions {
     theme?: keyof typeof colors;
     videoFrame?: boolean;
+    // Only shorten captions when the caller can attach the private reader.
+    fullPostButton?: boolean;
     descriptions?: boolean;
     avatar?: (url: string) => Promise<Image | null>;
     photo?: (url: string, size: PhotoSize) => Promise<Image | null>;
@@ -160,7 +162,10 @@ function excerpt(ctx: SKRSContext2D, text: string, width: number, limit: number)
     rows.length = limit;
     while (rows.length && !rows.at(-1)) rows.pop();
     if (!rows.length) return ['…'];
-    rows[rows.length - 1] = cut(ctx, rows[rows.length - 1] + '…', width);
+    // Prefer a complete thought when the last visible row starts another sentence.
+    const last = rows[rows.length - 1];
+    const sentence = last.match(/^(.+[.!?。！？]["”']?)\s+\S/u);
+    rows[rows.length - 1] = cut(ctx, (sentence ? sentence[1] + ' ' : last) + '…', width);
     return rows;
 }
 
@@ -184,7 +189,8 @@ function innerLayout(ctx: SKRSContext2D, part: NonNullable<Caption['innerQuote']
         body, textX, mediaHeight, note, noteY, height, alt};
 }
 
-function layout(ctx: SKRSContext2D, part: Caption, options: CaptionOptions, thumbnail: boolean, beforeQuote: boolean) {
+function layout(ctx: SKRSContext2D, part: Caption, options: CaptionOptions, thumbnail: boolean, beforeQuote: boolean,
+    maxRows?: number) {
     const timeline = options.theme === 'dark';
     const { quoted } = part;
     const width = timeline ? timelineWidth : compactWidth;
@@ -202,7 +208,8 @@ function layout(ctx: SKRSContext2D, part: Caption, options: CaptionOptions, thum
     ctx.font = font(size);
     // Match Chirp's average text advance with the server's sans-serif font.
     ctx.letterSpacing = timeline ? '0.18px' : '0px';
-    const body = part.innerQuote ? excerpt(ctx, part.text, right - inset, 5) : lines(ctx, part.text, right - inset);
+    const body = maxRows ? excerpt(ctx, part.text.replace(/\n{2,}/g, ' '), right - inset, maxRows)
+        : part.innerQuote ? excerpt(ctx, part.text, right - inset, 5) : lines(ctx, part.text, right - inset);
     ctx.letterSpacing = '0px';
     const lead = timeline ? 20 : size + 4;
     const rowHeight = (line: string) => (timeline || line) ? lead : Math.ceil(lead / 2);
@@ -224,7 +231,8 @@ function layout(ctx: SKRSContext2D, part: Caption, options: CaptionOptions, thum
     const byline = [part.name, part.handle && '@' + part.handle].filter(Boolean).join(' ') || 'X post';
     const labels = photos.map((p, i) => p.alt || (photos.length === 1 ? 'Photo' : 'Photo ' + (i + 1)));
     const attribution = (quoted ? 'Quoting ' : '') + byline;
-    const alt = [attribution, part.videoDescription, translation, part.title, part.text, ...labels, inner?.alt].filter(Boolean).join('\n');
+    const alt = [attribution, part.videoDescription, translation, part.title, maxRows ? body.join('\n') : part.text,
+        ...labels, inner?.alt].filter(Boolean).join('\n');
     return { part, alt, note, inner, contentHeight, translation, inset, size, avatarSize, top, headline, body, rowHeight, gap, start, height, width,
         right, timeline, grid, photoX, photoY, thumbnail, lead };
 }
@@ -464,7 +472,9 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     const timeline = options.theme === 'dark';
     const parts = nested ? [part, nested] : [part];
     if (parent) parts.unshift(parent);
-    if (parts.reduce((n, p) => n + p.text.length + (p.note?.length ?? 0), 0) > (timeline ? 4096 : descriptionLimit)) return null;
+    const reader = timeline && options.fullPostButton;
+    const overflow = parts.reduce((n, p) => n + p.text.length + (p.note?.length ?? 0), 0) > (timeline ? 4096 : descriptionLimit);
+    if (overflow && !reader) return null;
     const width = timeline ? timelineWidth : compactWidth;
     const measure = createCanvas(1, 1).getContext('2d');
     // A full second photograph below a gallery makes Discord shrink the text.
@@ -474,7 +484,30 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     const gap = timeline ? 0 : 8;
     const topPad = timeline && part.quoted ? 12 : 0;
     const bottomPad = timeline && (nested || part.quoted) ? 12 : 0;
-    const blocks = parts.map(p => layout(measure, p, options, p.quoted && quoteThumbnail, !!nested && p === part));
+    // Bound the measurement work for very long posts. The reader uses the
+    // original public text, independent of this drawing budget.
+    const blocks = parts.map(p => {
+        const measured = p.text.length > 4096 ? { ...p, text: p.text.slice(0, 4096) + '…' } : p;
+        return layout(measure, measured, options, p.quoted && quoteThumbnail, !!nested && p === part);
+    });
+    const rows = blocks.reduce((sum, b) => sum + b.body.length, 0);
+    const tallPhoto = rows > 20 && blocks.some(b => b.grid.height) &&
+        blocks.reduce((sum, b) => sum + b.height, 0) > 800;
+    const shortened = !!reader && (overflow || rows > 30 || tallPhoto);
+    if (shortened) {
+        // Share twelve lines between authors. A short post leaves the rest
+        // for its quote. A standalone post has room for fourteen lines.
+        let remaining = blocks.length === 1 ? 14 : 12;
+        const order = blocks.map((b, i) => ({ i, count: b.body.length })).sort((a, b) => a.count - b.count);
+        for (const [index, { i, count }] of order.entries()) {
+            const budget = Math.floor(remaining / (order.length - index));
+            const p = blocks[i].part;
+            const thumb = p.photos?.length === 1 && !!p.text;
+            const limit = count > budget || thumb ? budget : undefined;
+            blocks[i] = layout(measure, p, options, thumb, !!nested && parts[i] === part, limit);
+            remaining -= blocks[i].body.length;
+        }
+    }
     if (parent) {
         blocks[0].alt = 'Parent post · ' + blocks[0].alt;
         blocks[1].alt = 'Reply · ' + blocks[1].alt;
@@ -487,8 +520,8 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
 
     const descriptions: string[] = [];
     let postIndex = 0;
-    for (const block of blocks) {
-        if (block.part === part) postIndex = descriptions.length;
+    for (const [i, block] of blocks.entries()) {
+        if (parts[i] === part) postIndex = descriptions.length;
         descriptions.push(block.alt);
         if (block.note.length) descriptions.push('Community Note\n' + block.part.note);
     }
@@ -527,7 +560,7 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     for (const [i, block] of blocks.entries()) {
         ctx.save();
         draw(ctx, block, avatars[i], c);
-        if (block.part === parent) {
+        if (parts[i] === parent) {
             ctx.fillStyle = c.edge;
             const startY = block.top + block.avatarSize + 4;
             ctx.fillRect(35, startY, 2, block.height + blocks[i + 1].top - 4 - startY);
@@ -539,5 +572,5 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
         drawEngagement(ctx, engagement, c.quiet, column, bottomPad, width - column - rightPad);
     }
     const buffer = await canvas.encode('png');
-    return buffer.length > 8 * 1024 * 1024 ? null : { buffer, alt };
+    return buffer.length > 8 * 1024 * 1024 ? null : { buffer, alt, shortened };
 }

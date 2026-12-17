@@ -28,6 +28,7 @@ import {
 import { restoreTimers } from './Timer.js';
 import { cacheMessageForSummarization } from './Summarize.js';
 import { convertTwitterLinks } from './ConvertTwitterLinks.js';
+import { handleTweetReader } from './TweetReader.js';
 import { convertPumpFunLinks } from './ConvertPumpFunLinks.js';
 import { handleAutoTranscribe } from './OpenAI.js';
 import {
@@ -162,6 +163,12 @@ function createDiscordClient(db: sqlite3.Database, messageContent = true): { cli
     });
 
     client.on('interactionCreate', interaction => {
+        if (interaction.isButton() && interaction.customId.startsWith('tweet:')) {
+            void handleTweetReader(interaction).catch(() => {
+                console.error('[Twitter] Could not show the full post.');
+            });
+            return;
+        }
         void handlePrivacyInteraction(interaction, db).catch(() => {
             console.error('[Privacy] Could not acknowledge a privacy interaction.');
         });

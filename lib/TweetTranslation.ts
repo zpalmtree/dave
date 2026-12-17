@@ -1,6 +1,7 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import {
-    type APIEmbed, AttachmentBuilder, ContainerBuilder, escapeMarkdown, MediaGalleryBuilder, MediaGalleryItemBuilder,
+    type APIEmbed, ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, ContainerBuilder,
+    escapeMarkdown, MediaGalleryBuilder, MediaGalleryItemBuilder,
     MessageFlags, SeparatorBuilder, TextDisplayBuilder,
 } from 'discord.js';
 import fetch from 'node-fetch';
@@ -304,7 +305,7 @@ export function trimVisual(text: string, maxRows: number, maxChars = MAX_CAPTION
     return kept.join('\n');
 }
 
-function articleText(post: Post): { title?: string; text: string } {
+function articleText(post: Post, full = false): { title?: string; text: string } {
     const raw = typeof post.text === 'string' ? cleanText(post.text) : '';
     const article = post.article;
     if (!article) {
@@ -335,6 +336,8 @@ function articleText(post: Post): { title?: string; text: string } {
             prevList = isList;
         }
     }
+    const intro = raw && raw !== title ? raw : '';
+    if (full && blocks.length) return { title: title || undefined, text: [intro, ...blocks].filter(Boolean).join('\n\n') };
     let excerpt = blocks.length ? trimVisual(blocks.join('\n\n'), PRE_TRANSLATE_ROWS, PRE_TRANSLATE_CHARS, false) : '';
     if (!excerpt && typeof article.preview_text === 'string') {
         const preview = cleanText(article.preview_text);
@@ -343,7 +346,6 @@ function articleText(post: Post): { title?: string; text: string } {
             if (excerpt.length >= 180 && !/[.!?…\u3002\uff01\uff1f"'”’)\]]$/.test(excerpt)) excerpt += '…';
         }
     }
-    const intro = raw && raw !== title ? raw : '';
     const joined = [intro, excerpt].filter(Boolean).join('\n\n');
     return { title: title || undefined, text: trimVisual(joined, PRE_TRANSLATE_ROWS, PRE_TRANSLATE_CHARS, false) };
 }
@@ -494,7 +496,7 @@ async function fetchStatus(id: string, request: typeof fetch, timeout = 5000) {
     return { post, thread: Array.isArray(payload.thread) ? payload.thread as Post[] : [] };
 }
 
-async function previewFor(id: string, request: typeof fetch, translator: typeof translate, timeline: boolean): Promise<PostPart[] | null> {
+async function previewFor(id: string, request: typeof fetch, translator: typeof translate | null, timeline: boolean): Promise<PostPart[] | null> {
     const result = await fetchStatus(id, request);
     if (!result) return null;
     const { post, thread } = result;
@@ -505,7 +507,8 @@ async function previewFor(id: string, request: typeof fetch, translator: typeof 
     async function postPart(item: Post, quoted: boolean): Promise<PostPart | null> {
         // Keep the original under its own byline if translation fails.
         // Other captions and media on this timeline card can still render.
-        const body = await caption(item, translator) ?? (timeline ? { ...articleText(item), language: undefined } : null);
+        const translated = translator && await caption(item, translator);
+        const body = translated ?? (timeline ? { ...articleText(item, !translator), language: undefined } : null);
         if (!body) return null;
         return {
             post: item,
@@ -660,6 +663,39 @@ function nativeGalleries(items: MediaGalleryItemBuilder[]) {
 
 function bylineText(value: string) {
     return truncate(plainText(value.replace(/[\[\]\\]/g, '').replace(/\s+/g, ' ')), 100);
+}
+
+// Reopen the public source by ID. No message cache or paid translation is
+// needed when a reader opens an old card or changes pages.
+export async function tweetReaderSections(id: string, request = fetch) {
+    if (!/^\d{1,20}$/.test(id)) return null;
+    const parts = await previewFor(id, request, null, true);
+    if (!parts) return null;
+    const [post, quote] = parts;
+    const sections = [];
+    for (const [part, role] of [
+        [post.parent, 'Parent post'], [post, post.parent ? 'Reply' : ''],
+        [quote, 'Quoted post'], [quote?.innerQuote, 'Nested quote'],
+    ] as const) {
+        if (!part) continue;
+        const { byline, media } = postDetails(part.post);
+        const label = [role, bylineText(byline)].filter(Boolean).join(' · ');
+        const note = part.post.community_note?.text;
+        const body = [part.title && plainText(part.title), part.text,
+            typeof note === 'string' && note.trim() ? '**Community Note**\n' + plainText(note) : '',
+            part === post && post.post.quote && !quote ? '*Quoted post unavailable*' : '',
+        ].filter(Boolean).join('\n\n');
+        const items = media.flatMap(item => {
+            try {
+                return [galleryItem(item, !!part.post.possibly_sensitive, false).entry];
+            } catch {
+                // An unavailable attachment need not hide the rest of the post.
+                return [];
+            }
+        });
+        sections.push({ heading: '**' + label + '**', body, galleries: nativeGalleries(items).map(g => g.toJSON()) });
+    }
+    return sections;
 }
 
 // Keep the destination separate from translated and truncated caption text.
@@ -861,7 +897,7 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         // Decide per link so other cards in the same message retain their theme.
         const player = clips.some(item => item.type === 'video') ||
             (separate && context.media.some(item => item.type === 'video'));
-        const captionOptions = black && player ? { ...options, videoFrame: true } : options;
+        const captionOptions = black ? { ...options, videoFrame: !!player || options.videoFrame, fullPostButton: true } : options;
         const owner = !parent.media.length && quote?.media.length ? 1 : 0;
         const sourceId = parts[owner].post.id;
         // Check the filename budget before downloading an entire album.
@@ -881,15 +917,18 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
             isTwitterVideoUrl(galleries[i][0].data.media?.url ?? ''));
         let whole = detail;
         if (videoPair) {
-            whole = await renderTweetCaption({ ...parent.caption, videoDescription: 'Video 1' }, captionOptions,
-                { ...quote.caption, videoDescription: 'Video 2' }, before);
+            // Give paired clips their own complete captions if they don't fit together.
+            whole = await renderTweetCaption({ ...parent.caption, videoDescription: 'Video 1' },
+                { ...captionOptions, fullPostButton: false }, { ...quote.caption, videoDescription: 'Video 2' }, before);
         } else if (!whole && quote && (compact || (!parent.media.length && (black || !quote.media.length)))) {
             // Keep the two authors together, even for a video-only post.
             whole = await renderTweetCaption(display[0], captionOptions, display[1], before);
         }
         const images = whole ? [whole] : await Promise.all(display.map((caption, i) =>
             renderTweetCaption(caption, captionOptions, undefined, i === 0 ? before : undefined)));
-        const addCaption = (image: {buffer: Buffer; alt: string}, i: number) => {
+        let shortened = false;
+        const addCaption = (image: {buffer: Buffer; alt: string; shortened: boolean}, i: number) => {
+            shortened ||= image.shortened;
             const name = firstName ?? `x-caption-${files.length}-${i}-${parts[i].post.id}.png`;
             firstName = null;
             const file = new AttachmentBuilder(image.buffer, { name });
@@ -959,6 +998,13 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         if (black && index) components.push(new SeparatorBuilder().setDivider(true).toJSON());
         if (black && !player) components.push(...json.components);
         else components.push(json);
+        // The attachment filename tracks the media owner. The reader always
+        // opens the linked post, even when the quote owns the only photo.
+        if (shortened) {
+            const button = new ButtonBuilder().setCustomId('tweet:read:' + parts[0].post.id)
+                .setLabel('Read full post').setStyle(ButtonStyle.Secondary);
+            components.push(new ActionRowBuilder<ButtonBuilder>().addComponents(button).toJSON());
+        }
     }
     return { flags: MessageFlags.IsComponentsV2 as const, files, components, allowedMentions: { parse: [] as never[] } };
 }

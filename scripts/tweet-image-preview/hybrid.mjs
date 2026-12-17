@@ -1,6 +1,7 @@
 import {ComponentType} from 'discord.js';
 import {Response} from 'node-fetch';
 import {discordTweetPreview, tweetLinks} from '../../dist/TweetTranslation.js';
+import {tweetReaderPages} from '../../dist/TweetReader.js';
 import {PreviewError,publicStatus} from './post.mjs';
 
 const prefix = 'https://pbs.twimg.com/media/landscape-';
@@ -84,14 +85,16 @@ export async function hybridCard({sample, status, theme, assets}) {
   }
   // Samples exercise translation with fixed answers. Pasted links stay in their original language.
   const translate = async text => [sample?.post,sample?.post.quote].find(p=>p?.original?.text===text)?.text ?? '';
-  const message = await discordTweetPreview(tweetLinks('https://x.com/i/status/'+status.id),
-    async url=>{
-      const id=url.split('/').at(-1);
-      const post=id===status.id?status:sample?status.parent ?? status.quote:await publicStatus(id);
-      const data=sample?post:{...post,lang:'und',quote:post.quote && {...post.quote,lang:'und',
-        quote:post.quote.quote && {...post.quote.quote,lang:'und'}}};
-      return new Response(JSON.stringify({code:200,status:data}));
-    },translate,true,options);
+  const posts = new Map([[status.id,status]]);
+  const request = async url=>{
+    const id=url.split('/').at(-1);
+    if(!posts.has(id)) posts.set(id,sample?status.parent ?? status.quote:await publicStatus(id));
+    const post=posts.get(id);
+    const data=sample?post:{...post,lang:'und',quote:post.quote && {...post.quote,lang:'und',
+      quote:post.quote.quote && {...post.quote.quote,lang:'und'}}};
+    return new Response(JSON.stringify({code:200,status:data}));
+  };
+  const message = await discordTweetPreview(tweetLinks('https://x.com/i/status/'+status.id),request,translate,true,options);
   if (!message?.files) throw new PreviewError('This post needs the regular Discord layout. Try a shorter post with supported media.');
   const paths = new Map();
   for (const file of message.files) {
@@ -99,8 +102,12 @@ export async function hybridCard({sample, status, theme, assets}) {
     if (sample) assets.set(path,file.attachment);
     paths.set('attachment://'+file.name,path);
   }
-  const first = message.components[0];
-  const components = first.type === ComponentType.Container ? first.components : message.components;
+  const components = message.components.flatMap(c=>c.type===ComponentType.Container?c.components:c);
+  const row = components.find(c=>c.type===ComponentType.ActionRow);
+  if (row) {
+    row.pages = await tweetReaderPages(status.id,request);
+    components.push(...row.pages.flat());
+  }
   for (const part of components) {
     if (part.type !== ComponentType.MediaGallery) continue;
     for (const item of part.items) {

@@ -79,6 +79,15 @@ thumbnail when available. Sensitive thumbnails are omitted. Published Community
 Notes appear under the relevant post when supplied by FxTwitter. The original
 message keeps the X link.
 
+Long posts get a **Read full post** button. Text-only cards keep up to 30
+wrapped lines in full. Cards with photos can switch earlier when they exceed
+20 lines and 800 layout pixels in height. Excerpts show up to 14 lines for
+a single post or share 12 across authors, giving the longer author any
+unused lines. A single photo can appear beside the excerpt as a thumbnail.
+The button opens a private Discord reply with the original-language text
+and expandable media. It reloads the public post by ID, so it also works
+after a bot restart as long as the source is still available.
+
 The bot renders the post, photos and quote as one expandable image. Photo
 grids preserve each image's proportions, including pairs of screenshots.
 Very wide pairs stack within the same image. Albums of five or more photos
