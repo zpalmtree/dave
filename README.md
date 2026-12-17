@@ -76,8 +76,12 @@ A linked reply includes its immediate parent when available. The bot never walks
 the rest of the thread. For a quote, it can look up the quoted post once to find a
 second quote. This appears inside the first quote as a short excerpt with a
 thumbnail when available. Sensitive thumbnails are omitted. Published Community
-Notes appear under the relevant post when supplied by FxTwitter. The original
-message keeps the X link.
+Notes appear under the relevant post when supplied by FxTwitter.
+
+The original message keeps its X link. With Manage Messages permission, the bot
+asks Discord to hide the original embed as soon as it starts the lookup. If
+delivery fails, it asks Discord to restore any embed it hid. The bot leaves
+previously suppressed embeds alone.
 
 Text-only cards show up to 30 wrapped lines before switching to an excerpt.
 Cards with photos can switch earlier when they exceed

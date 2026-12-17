@@ -102,12 +102,12 @@ function discordFixture(allowed = true) {
         author: { id: 'author' }, content: url,
         guild: { id: 'guild', members: { me: { permissionsIn: () => ({ has: () => allowed }) } } },
         channel: { id: 'channel', send: async content => { events.push(content); return sent; } },
-        suppressEmbeds: async () => events.push('suppressed'),
+        suppressEmbeds: async hide => events.push(hide ? 'suppressed' : 'restored'),
     };
     return {msg, events, sent};
 }
 
-test('sends one finished Discord card without a reaction and accepts a manual âŒ only from the sender', async () => {
+test('hides the original during lookup, sends one finished card and accepts a manual âŒ only from the sender', async () => {
     const success = discordFixture();
     const removed = discordFixture();
     const disabled = discordFixture(false);
@@ -115,7 +115,7 @@ test('sends one finished Discord card without a reaction and accepts a manual â
     const pending = Promise.withResolvers();
     const work = [success, removed, disabled].map(({msg}) => convertTwitterLinks(msg, () => pending.promise));
     await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(success.events, []);
+    assert.deepEqual(success.events, ['suppressed']);
     pending.resolve(content);
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(disabled.events, []);
@@ -126,8 +126,59 @@ test('sends one finished Discord card without a reaction and accepts a manual â
     assert.equal(filter({emoji:{name:'âŒ'}}, removed.msg.author), true);
     await removed.sent.collect();
     await Promise.all(work);
-    assert.deepEqual(success.events, [content, 'suppressed', 'suppressed']);
-    assert.deepEqual(removed.events, [content, 'suppressed', 'deleted', 'suppressed']);
+    assert.deepEqual(success.events, ['suppressed', content, 'suppressed']);
+    assert.deepEqual(removed.events, ['suppressed', content, 'deleted', 'suppressed']);
+});
+
+test('a failed card and fallback restore the original even if the first edit finishes late', async () => {
+    const {msg, events} = discordFixture();
+    const edit = Promise.withResolvers();
+    msg.suppressEmbeds = async hide => {
+        events.push(hide ? 'hiding' : 'restored');
+        if (hide) await edit.promise;
+    };
+    msg.channel.send = async payload => {
+        events.push(payload);
+        throw Object.assign(new Error('Rejected'), {code:50035});
+    };
+    const work = convertTwitterLinks(msg, async () => {
+        events.push('lookup');
+        return {content:'card'};
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(events, ['hiding', 'lookup', {content:'card'}, fixed]);
+    edit.resolve();
+    await work;
+    assert.deepEqual(events, ['hiding', 'lookup', {content:'card'}, fixed, 'restored']);
+});
+
+test('leaves an existing suppression alone and never restores a failed edit', async () => {
+    const hidden = discordFixture();
+    hidden.msg.flags = {has: flag => flag === MessageFlags.SuppressEmbeds};
+    const denied = discordFixture();
+    denied.msg.suppressEmbeds = async hide => {
+        denied.events.push(hide);
+        throw new Error('No permission');
+    };
+    for (const {msg,events} of [hidden,denied]) {
+        msg.channel.send = async payload => {
+            events.push(payload);
+            throw new Error('Could not send');
+        };
+        await convertTwitterLinks(msg, async () => null);
+    }
+    assert.deepEqual(hidden.events, [fixed]);
+    assert.deepEqual(denied.events, [true, fixed]);
+});
+
+test('retries a failed early suppression after successful delivery', async () => {
+    const {msg,events} = discordFixture();
+    msg.suppressEmbeds = async hide => {
+        events.push(hide);
+        if (events.length === 1) throw new Error('Temporary error');
+    };
+    await convertTwitterLinks(msg, async () => null);
+    assert.deepEqual(events, [true, fixed, true]);
 });
 
 const photo = { type: 'photo', url: 'https://pbs.twimg.com/media/Example.jpg' };
@@ -729,9 +780,9 @@ test('failed lookups and rejected Discord embed or component payloads keep the r
             return send(payload);
         };
         await convertTwitterLinks(invalid.msg, async () => discord(fields));
-        assert.deepEqual(invalid.events,[fixed, 'suppressed', 'suppressed']);
+        assert.deepEqual(invalid.events,['suppressed', fixed, 'suppressed']);
     })]);
-    assert.deepEqual(lookup.events,[fixed, 'suppressed', 'suppressed']);
+    assert.deepEqual(lookup.events,['suppressed', fixed, 'suppressed']);
 });
 
 const cover = { media_info: { __typename: 'ApiImage', original_img_url: 'https://pbs.twimg.com/media/ArticleCover.jpg' } };
