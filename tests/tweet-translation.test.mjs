@@ -694,8 +694,9 @@ test('only Discord channels in the trial guild with file permission receive rend
             assert.equal(card.accent_color, undefined);
             assert.equal(payload.files.length, 2);
             assert.equal(card.components[0].items[0].media.url, 'attachment://' + payload.files[0].name);
-            assert.equal(card.components[2].items[0].media.url, photo.url);
-            assert.equal(card.components[3].items[0].media.url, 'attachment://' + payload.files[1].name);
+            assert.equal(card.components[1].items[0].media.url, photo.url);
+            assert.equal(card.components[2].items[0].media.url, 'attachment://' + payload.files[1].name);
+            assert.match(card.components[3].content, /View post.*View quote/);
         } else {
             assert.equal(payload.files, undefined);
             assert.equal(card.components[0].type, ComponentType.TextDisplay);

@@ -70,95 +70,116 @@ async function loadAvatar(url: string): Promise<Image | null> {
     return loadImage(await response.buffer());
 }
 
-// Only draw text and profile pictures. Discord receives the original media in a
-// separate gallery so photos open independently and motion stays playable.
-export async function renderTweetCaption(part: Caption, options: CaptionOptions) {
-    const { name, handle, text, title, quoted } = part;
-    const c = colors[options.theme ?? 'discord'];
-    const byline = [name, handle && '@' + handle].filter(Boolean).join(' ') || 'X post';
-    const alt = [(quoted ? 'Quoting ' : '') + byline, title, text].filter(Boolean).join('\n');
-    if (alt.length > 1024) return null;
+// The Discord container already supplies the outer padding and border. Use
+// one line for the byline, and reserve the inset surface for the quote.
+const width = 482;
+const scale = 2;
 
-    const width = 482, pad = 16, available = width - pad * 2;
-    const canvas = createCanvas(width * 2, 2);
-    const ctx = canvas.getContext('2d');
-    const size = quoted ? 18 : 20;
+function layout(ctx: SKRSContext2D, part: Caption) {
+    const inset = part.quoted ? 12 : 5;
+    const available = width - inset * 2;
+    const size = part.quoted ? 14 : 15;
+    const avatarSize = part.quoted ? 21 : 26;
+    const top = part.quoted ? 10 : 4;
     ctx.font = font(size, true);
-    const headline = lines(ctx, title ?? '', available);
+    const headline = lines(ctx, part.title ?? '', available);
     ctx.font = font(size);
-    const body = lines(ctx, text, available);
-    const lead = size + 6;
-    const avatarSize = quoted ? 34 : 42;
-    const header = avatarSize + 24;
-    const height = header + (headline.length + body.length) * lead + (headline.length && body.length ? 5 : 0)
-        + (headline.length || body.length ? 10 : 0);
-    if (height > 640) return null;
+    const body = lines(ctx, part.text, available);
+    const lead = size + 4;
+    const rowHeight = (line: string) => line ? lead : Math.ceil(lead / 2);
+    const rows = [...headline, ...body];
+    const gap = headline.length && body.length ? 4 : 0;
+    const start = top + avatarSize + (rows.length ? 6 : 0);
+    const height = start + rows.reduce((sum, line) => sum + rowHeight(line), 0) + gap + top;
+    const byline = [part.name, part.handle && '@' + part.handle].filter(Boolean).join(' ') || 'X post';
+    const alt = [(part.quoted ? 'Quoting ' : '') + byline, part.title, part.text].filter(Boolean).join('\n');
+    return { part, alt, inset, size, avatarSize, top, headline, body, rowHeight, gap, start, height };
+}
 
-    const avatar = part.avatar && /^https:\/\/pbs\.twimg\.com\/profile_images\/(?:[\w-]+\/)*[\w-][\w.-]*$/.test(part.avatar)
-        ? await (options.avatar ?? loadAvatar)(part.avatar).catch(() => null) : null;
-    canvas.height = height * 2;
-    ctx.scale(2, 2);
-    ctx.beginPath();
-    ctx.roundRect(.5, .5, width - 1, height - 1, 12);
-    ctx.fillStyle = quoted ? c.quote : c.paper;
-    ctx.fill();
-    ctx.strokeStyle = c.edge;
-    ctx.stroke();
-
+function draw(ctx: SKRSContext2D, block: ReturnType<typeof layout>, avatar: Image | null, c: typeof colors.discord) {
+    const { part, inset, size, avatarSize, top, headline, body, rowHeight, gap, start, height } = block;
+    const { quoted, name, handle } = part;
+    if (quoted) {
+        ctx.beginPath();
+        ctx.roundRect(0, 0, width, height, 10);
+        ctx.fillStyle = c.quote;
+        ctx.fill();
+    }
     const r = avatarSize / 2;
+    const center = top + r;
     ctx.save();
     ctx.beginPath();
-    ctx.arc(pad + r, 12 + r, r, 0, Math.PI * 2);
+    ctx.arc(inset + r, center, r, 0, Math.PI * 2);
     ctx.clip();
     if (avatar?.width && avatar.height) {
         const crop = Math.min(avatar.width, avatar.height);
-        ctx.drawImage(avatar, (avatar.width-crop)/2, (avatar.height-crop)/2, crop, crop, pad, 12, avatarSize, avatarSize);
+        ctx.drawImage(avatar, (avatar.width-crop)/2, (avatar.height-crop)/2, crop, crop, inset, top, avatarSize, avatarSize);
     } else {
         ctx.fillStyle = c.edge;
-        ctx.fillRect(pad, 12, avatarSize, avatarSize);
+        ctx.fillRect(inset, top, avatarSize, avatarSize);
         ctx.fillStyle = c.ink;
-        ctx.font = font(17, true);
+        ctx.font = font(12, true);
         ctx.textAlign = 'center';
-        ctx.fillText([...byline][0], pad + r, 12 + r + 6);
+        ctx.fillText([...(name || handle || 'X')][0], inset + r, center + 4);
     }
     ctx.restore();
 
-    const x = pad + avatarSize + 10;
-    const space = width - x - (quoted ? 90 : 58);
-    ctx.font = font(quoted ? 16 : 17, true);
+    const x = inset + avatarSize + 7;
+    const right = width - inset - (quoted ? 0 : 26);
+    const label = name || (handle ? '@' + handle : 'X post');
+    ctx.font = font(quoted ? 13.5 : 14.5, true);
+    const display = cut(ctx, label, right - x - (name && handle ? 125 : 0));
     ctx.fillStyle = c.ink;
-    ctx.fillText(cut(ctx, name || (handle ? '@' + handle : 'X post'), space), x, 12 + r + (name && handle ? -2 : 6));
+    ctx.fillText(display, x, center + 5);
     if (name && handle) {
-        ctx.fillStyle = c.quiet;
-        ctx.font = font(15);
-        ctx.fillText(cut(ctx, '@' + handle, space), x, 12 + r + 15);
+        const next = x + ctx.measureText(display).width + 6;
+        ctx.fillStyle = c === colors.discord ? '#b5b8c1' : c.quiet;
+        ctx.font = font(13);
+        ctx.fillText(cut(ctx, '@' + handle, right - next), next, center + 5);
     }
-    if (quoted) {
-        ctx.font = font(14, true);
-        ctx.fillStyle = c.quiet;
-        ctx.textAlign = 'right';
-        ctx.fillText('Quoting', width - pad, 12 + r + 5);
-        ctx.textAlign = 'left';
-    } else {
+    if (!quoted) {
         ctx.save();
-        ctx.translate(width - pad - 22, 21);
-        ctx.scale(.9, .9);
+        ctx.translate(width - inset - 16, center - 8);
+        ctx.scale(2/3, 2/3);
         ctx.fillStyle = c.ink;
         ctx.fill(mark);
         ctx.restore();
     }
-    ctx.fillStyle = c.body;
-    let y = header + size;
-    ctx.font = font(size, true);
-    for (const line of headline) {
-        ctx.fillText(line, pad, y);
-        y += lead;
+    let y = start + size;
+    ctx.fillStyle = quoted ? c.body : c.ink;
+    for (const rows of [headline, body]) {
+        ctx.font = font(size, rows === headline);
+        for (const line of rows) {
+            ctx.fillText(line, inset, y);
+            y += rowHeight(line);
+        }
+        y += gap;
     }
-    if (headline.length) y += 5;
-    ctx.font = font(size);
-    for (const line of body) {
-        ctx.fillText(line, pad, y);
-        y += lead;
+}
+
+// A text-only quote shares the parent image. When there is media, each
+// caption stays directly above its own native Discord gallery.
+export async function renderTweetCaption(part: Caption, options: CaptionOptions, nested?: Caption) {
+    if (part.text.length + (nested?.text.length ?? 0) > 1024) return null;
+    const canvas = createCanvas(width * scale, 2);
+    const ctx = canvas.getContext('2d');
+    const blocks = (nested ? [part, nested] : [part]).map(p => layout(ctx, p));
+    const alt = blocks.map(b => b.alt).join('\n\n');
+    const gap = 8;
+    const height = blocks.reduce((total, b) => total + b.height, 0) + (nested ? gap : 0);
+    if (alt.length > 1024 || height > 640) return null;
+
+    const avatars = await Promise.all(blocks.map(({ part: { avatar } }) =>
+        avatar && /^https:\/\/pbs\.twimg\.com\/profile_images\/(?:[\w-]+\/)*[\w-][\w.-]*$/.test(avatar)
+            ? (options.avatar ?? loadAvatar)(avatar).catch(() => null) : null));
+    const c = colors[options.theme ?? 'discord'];
+    canvas.height = height * scale;
+    ctx.scale(scale, scale);
+    ctx.fillStyle = c.paper;
+    ctx.fillRect(0, 0, width, height);
+    for (const [index, block] of blocks.entries()) {
+        draw(ctx, block, avatars[index], c);
+        ctx.translate(0, block.height + gap);
     }
     return { buffer: await canvas.encode('png'), alt };
 }
