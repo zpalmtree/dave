@@ -685,8 +685,7 @@ function discordEmbed([main, quote]: ReturnType<typeof discordPart>[], limit: nu
     };
 }
 
-// The source line immediately before the original gallery also identifies its
-// owner to replies. Keep links out of the rendered image and out of translation.
+// Keep clickable links out of both the rendered image and the translation.
 function sourceLine({ post, quoted }: PostPart, postUrl: string) {
     const source = `[${quoted ? 'View quote' : 'View post'}](${postUrl})`;
     const destinations = new Set<string>();
@@ -702,7 +701,7 @@ function sourceLine({ post, quoted }: PostPart, postUrl: string) {
             if (link) destinations.add(link);
         }
     }
-    return '-# ' + [source, ...destinations].join('  ·  ');
+    return [source, ...destinations].join('  ·  ');
 }
 
 async function captionCards(results: (PostPart[] | null)[], options: CaptionOptions) {
@@ -713,22 +712,29 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
     for (const [index, parts] of results.entries()) {
         if (!parts) return null;
         const card = new ContainerBuilder();
-        const rendered = await Promise.all(parts.map(async part => {
+        const sections = parts.map(part => {
             const { user, name, postUrl, avatar, media } = postDetails(part.post);
-            const image = await renderTweetCaption({
+            const caption = {
                 name, handle: user === 'i' ? '' : user, avatar, title: part.title,
                 text: part.imageText, quoted: part.quoted,
-            }, options);
-            return { image, media, source: sourceLine(part, postUrl) };
-        }));
-        for (const [i, { image, media, source }] of rendered.entries()) {
-            length += source.length;
-            if (!image || length > 4000) return null;
+            };
+            return { caption, media, source: sourceLine(part, postUrl) };
+        });
+        const footer = '-# ' + sections.map(section => section.source).join('  ·  ');
+        length += footer.length;
+        if (length > 4000) return null;
+        // Keep two independent captions if a combined image would exceed
+        // Discord's alt text limit, or if either author owns a gallery.
+        const combined = sections.length === 2 && sections.every(s => !s.media.length)
+            ? await renderTweetCaption(sections[0].caption, options, sections[1].caption) : null;
+        const images = combined ? [combined] : await Promise.all(sections.map(s => renderTweetCaption(s.caption, options)));
+        for (const [i, image] of images.entries()) {
+            if (!image) return null;
+            const { media } = sections[i];
             const name = `x-caption-${index}-${i}-${parts[i].post.id}.png`;
             files.push(new AttachmentBuilder(image.buffer, { name, description: image.alt }));
             const item = new MediaGalleryItemBuilder().setURL('attachment://' + name).setDescription(image.alt);
             card.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(item));
-            card.addTextDisplayComponents(new TextDisplayBuilder().setContent(source));
             if (media.length) {
                 const items = media.map(m => galleryItem(m, !!parts[i].post.possibly_sensitive).entry);
                 card.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(items));
@@ -740,6 +746,7 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
             if (length > 4000) return null;
             card.addTextDisplayComponents(new TextDisplayBuilder().setContent(notice));
         }
+        card.addTextDisplayComponents(new TextDisplayBuilder().setContent(footer));
         components.push(card.toJSON());
     }
     return { flags: MessageFlags.IsComponentsV2 as const, files, components, allowedMentions: { parse: [] as never[] } };
@@ -749,7 +756,7 @@ export async function discordTweetPreview(links: TweetLink[], request = fetch, t
     captions?: CaptionOptions) {
     const results = await loadPosts(links, request, translator);
     const activeCount = results.filter(Boolean).length;
-    // Four posts with one quote each use at most eight files and 28 components.
+    // Four posts with one quote each use at most eight files and 24 components.
     // On a missing link or a rendering failure reuse the existing results below.
     if (captions && activeCount && activeCount === links.length) {
         const message = await captionCards(results, captions).catch(() => null);

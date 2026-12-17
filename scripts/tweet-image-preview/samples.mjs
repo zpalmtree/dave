@@ -47,6 +47,14 @@ export async function samples(assets) {
     key,title,post:{...author(ridge,body,own),quote:author(notes,reply,quoted)},
   });
   return {
+    text:[
+      example('long','Two paragraphs in the quote',
+        'We nearly turned around at the old bridge. Twenty minutes later the fog broke, and we could see the whole valley from the trail.',[],
+        'There’s a stretch of trail just past the bridge where the trees grow so close together that you can’t see the sky.\n\nKeep going until you reach the first bend. The view opens up all at once, and on a clear morning you can see the lake in the distance.',[]),
+      example('short','Short reply',
+        'The old fire tower. Worth every step.',[],
+        'If you had one morning here, where would you go?',[]),
+    ],
     photos:[
       example('above','Photo above the quote','The view at six.',[0],'Did anyone catch the sunrise?',[]),
       example('inside','Photo inside the quote','This is why we got up at five.',[],translated,[0]),

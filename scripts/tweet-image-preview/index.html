@@ -56,14 +56,15 @@ form p{margin-top:10px;font-size:14px}
   main{grid-template-columns:minmax(0,482px);justify-content:center;gap:25px}
   .fields button{flex:auto}footer{align-items:baseline}
 }
-.message{background:#2e2f35;border:1px solid #24252a;border-radius:14px;padding:11px;display:grid;gap:9px}
-.message.dark{background:#161719;border-color:#080808}.message.light{background:#fff;border-color:#cdd3d5}
+.message{background:#393a41;border:1px solid #45464d;border-radius:12px;padding:12px;display:grid;gap:9px}
+.message.dark{background:#000;border-color:#080808}.message.light{background:#fff;border-color:#cdd3d5}
 .message a{color:#96c6ff;text-decoration:none}
 .message.light a{color:#215f96}
 .message a:hover{text-decoration:underline}
 .message .caption{display:block;border-radius:11px;overflow:hidden;cursor:zoom-in}
 .caption img{width:100%}
-.message .attribution{font-size:13px;padding:0 3px 2px;display:flex;flex-wrap:wrap;gap:5px 15px}
+.message .attribution{font-size:13px;padding:0 3px 2px;display:flex;flex-wrap:wrap;gap:5px 8px}
+.attribution a+a::before{content:'·';color:#a4a9b1;margin-right:8px}
 .attribution a{font-size:13px;overflow-wrap:anywhere}
 .gallery{display:grid;gap:3px;border-radius:10px;overflow:hidden}
 .gallery.multiple{grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:1fr}
@@ -85,7 +86,10 @@ dialog .arrows span{font-size:13px}
 #source p{white-space:pre-wrap;overflow-wrap:anywhere;padding:14px 10px}
 #source img{max-height:50vh;object-fit:contain}
 #source .gallery{background:#2e2f35}
-main.single{grid-template-columns:minmax(0,482px)}
+main.single{grid-template-columns:minmax(0,624px)}
+main.text{grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr))}
+main.text figure{max-width:624px}
+@media(max-width:480px){.options .button:last-child:nth-child(odd){grid-column:1/-1}}
 @media(max-width:480px){dialog>div{padding:8px}dialog .arrows{gap:4px}dialog .arrows button{padding:0 7px}.options{display:grid;grid-template-columns:1fr 1fr}.message{padding:8px}.message .attribution{padding:0 3px}}
 </style>
 <header><small>DAVE &amp; SLUGLICIOUS</small><a id="layout" href="?view=png">Compare single PNGs →</a></header>
@@ -117,8 +121,8 @@ const {themes,sets}=%%DATA%%;
 const find = selector=>document.querySelector(selector);
 const params = new URLSearchParams(location.search);
 const flat = params.get('view')==='png' || params.has('compare');
-const tabs = flat ? {photos:'Single photos',galleries:'Galleries',link:'Try a link'}
-  : {photos:'Photos',galleries:'Galleries',media:'Video & links',link:'Try a link'};
+const tabs = flat ? {text:'Text',photos:'Single photos',galleries:'Galleries',link:'Try a link'}
+  : {text:'Text',photos:'Photos',galleries:'Galleries',media:'Video & links',link:'Try a link'};
 const group = Object.hasOwn(tabs,params.get('set')) ? params.get('set') : 'photos';
 const theme = Object.hasOwn(themes,params.get('theme')) ? params.get('theme') : 'discord';
 const comparison = flat && sets[group]?.find(sample=>sample.key===params.get('compare'));
@@ -275,9 +279,12 @@ function hybrid(title,components,sample) {
         if(!mock) a.target='_blank';
         if(mock) a.onclick=event=>{
           event.preventDefault();
-          find('#source b').textContent=label==='View post'?'Sample post':'Sample quote';
-          find('#source p').textContent=components[i-1].items[0].description;
-          const media=components[i+1]?.items;
+          const author=label==='View post'?0:1;
+          find('#source b').textContent=author?'Sample quote':'Sample post';
+          find('#source p').textContent=sample.sources[author];
+          const captions=components.filter(c=>c.items?.[0].caption);
+          const at=components.indexOf(captions[author]);
+          const media=at>=0 && components[at+1]?.items;
           if(media && !media[0].caption) gallery(find('#source section'),media);
           source.showModal();
         };
@@ -306,6 +313,11 @@ if (!flat) {
     :'Open a photo on its own. The captions are PNGs, and each author keeps their own media.';
   find('#credit').textContent='Discord component preview · Sample posts open locally · Photos from Unsplash';
 }
+if(group==='text' && !comparison) {
+  find('main').className='text';
+  find('#intro').textContent=flat?'Select a card to enlarge the whole PNG.':'Open a caption to zoom in, or use the links below it to read each post separately.';
+  find('#credit').textContent='Local preview · Sample posts open locally';
+}
 if(comparison) {
   find('#intro').textContent='Compare the same post in Discord, black and light themes.';
   link(find('.control'),'← Back to examples',pathFor(group,theme));
@@ -318,7 +330,7 @@ if(comparison) {
   }
   for(const sample of sets[group]) {
     if(flat) show(sample.title,sample.versions[theme],sample.key);
-    else hybrid(sample.title,sample.hybrid[theme],true);
+    else hybrid(sample.title,sample.hybrid[theme],sample);
   }
 } else {
   find('#intro').textContent=flat?'Preview a text or photo post in all three themes.':'Preview an X post with clickable links, full photos and playable media.';
