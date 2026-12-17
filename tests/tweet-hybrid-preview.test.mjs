@@ -250,6 +250,27 @@ test('only the translated byline gets a label, even when Discord ALT description
     }
 });
 
+test('a failed quote translation keeps the original quote, video credit and native player',async()=>{
+    const original='山道上有兔子吗？';
+    const fields={media:{all:[video]},quote:{...quote,lang:'zh',text:original+' https://t.co/example'}};
+    const expected=await preview({...fields,quote:{...quote,text:original}},undefined,black);
+    for (const translator of [async()=>'',async text=>text,async()=>{throw new Error('fixture timeout');}]) {
+        const result=await preview(fields,translator,black);
+        assert.equal(result.files.length,1);
+        assert.ok(result.files[0].attachment.equals(expected.files[0].attachment));
+        assert.equal(result.files[0].description,main.author.name+' @ridge\n'+main.text+'\n\nQuoting Notes @notes\n'+original);
+        const [,credit,player]=playerFrame(result);
+        assert.equal(credit.content,'-# Video posted by **@\u2060ridge**');
+        assert.equal(player.items[0].media.url,video.url);
+    }
+});
+
+test('timeline posts keep successful translations when another author needs the original text',async()=>{
+    const fields={lang:'es',text:'¿Hay conejos?',quote:{...quote,lang:'fr',text:'Oui.'}};
+    const result=await preview(fields,async text=>text===fields.text?'':'Yes.',black);
+    assert.equal(result.files[0].description,'Ridge @ridge\n¿Hay conejos?\n\nQuoting Notes @notes\nTranslated from French\nYes.');
+});
+
 test('timeline bylines can display a dingbat after a name, and organization avatars have square corners',async()=>{
     const glyph=s=>{
         const c=createCanvas(64,64);
@@ -880,7 +901,8 @@ test('video captions match the Discord frame with a small inset and legible seco
     const pixel=(x,y)=>Buffer.from(ctx.getImageData(x,y,1,1).data).toString('hex');
     for(const x of [0,png.width-1]) for(const y of [0,png.height-1]) assert.equal(pixel(x,y),'393a41ff');
     assert.equal(pixel(12,50),'5e606bff');
-    assert.ok(Buffer.from(ctx.getImageData(185,10,140,40).data).includes(Buffer.from('b5b8c1ff','hex')));
+    assert.ok(Buffer.from(ctx.getImageData(185,10,140,40).data).includes(Buffer.from('c0c2cbff','hex')));
+    assert.ok(Buffer.from(ctx.getImageData(104,54,350,40).data).includes(Buffer.from('f3f4f6ff','hex')));
     assert.equal(playerFrame(result)[1].items[0].media.url,video.url);
 });
 

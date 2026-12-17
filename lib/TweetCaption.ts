@@ -11,7 +11,10 @@ export const colors = {
 };
 // Match the dark Discord container while keeping light text legible when
 // the attachment is opened separately or viewed on a lighter theme.
-const videoColors = { ...colors.dark, paper: colors.discord.paper, quiet:'#b5b8c1', edge:'#5e606b', accent:'#76aff6' };
+const videoColors = {
+    ...colors.dark, paper: colors.discord.paper, ink:'#f3f4f6', body:'#f3f4f6',
+    quiet:'#c0c2cb', edge:'#5e606b', accent:'#76aff6',
+};
 // X mark from Simple Icons 13.21.0, icons/x.svg
 export const mark = new Path2D('M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z');
 const Segmenter = (Intl as unknown as {
@@ -181,7 +184,8 @@ function innerLayout(ctx: SKRSContext2D, part: NonNullable<Caption['innerQuote']
         body, textX, mediaHeight, note, noteY, height, alt};
 }
 
-function layout(ctx: SKRSContext2D, part: Caption, timeline: boolean, thumbnail: boolean, beforeQuote: boolean) {
+function layout(ctx: SKRSContext2D, part: Caption, options: CaptionOptions, thumbnail: boolean, beforeQuote: boolean) {
+    const timeline = options.theme === 'dark';
     const { quoted } = part;
     const width = timeline ? timelineWidth : compactWidth;
     const inset = timeline ? (quoted ? column + 13 : column) : (quoted ? 12 : 5);
@@ -189,7 +193,8 @@ function layout(ctx: SKRSContext2D, part: Caption, timeline: boolean, thumbnail:
     const photos = part.photos ?? [];
     const grid = photoGrid(photos.map(p => p.image), edge - inset, thumbnail);
     const right = edge - (thumbnail ? grid.width + 12 : 0);
-    const size = timeline || !quoted ? 15 : 14;
+    // Discord scales the caption down inside the native player's margins.
+    const size = timeline ? (options.videoFrame ? 16 : 15) : (quoted ? 14 : 15);
     const avatarSize = timeline ? (quoted ? 24 : 40) : (quoted ? 21 : 26);
     const top = timeline ? 13 : (quoted ? 10 : 4);
     ctx.font = font(size, true);
@@ -469,7 +474,7 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     const gap = timeline ? 0 : 8;
     const topPad = timeline && part.quoted ? 12 : 0;
     const bottomPad = timeline && (nested || part.quoted) ? 12 : 0;
-    const blocks = parts.map(p => layout(measure, p, timeline, p.quoted && quoteThumbnail, !!nested && p === part));
+    const blocks = parts.map(p => layout(measure, p, options, p.quoted && quoteThumbnail, !!nested && p === part));
     if (parent) {
         blocks[0].alt = 'Parent post · ' + blocks[0].alt;
         blocks[1].alt = 'Reply · ' + blocks[1].alt;

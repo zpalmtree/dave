@@ -47,8 +47,9 @@ function fixture(sample) {
     main.media.all = [{type:'video',url:portrait,alt_text:'A flower in the breeze'}];
   } else if (sample.key === 'quoted-clip') {
     main.quote.media.all = [{type:'video',url:flower,alt_text:'Wildflowers moving in the breeze'}];
-  } else if (sample.key === 'solo') {
+  } else if (sample.key === 'solo' || sample.key === 'untranslated') {
     main.media.all = [{type:'video',url:rabbit,alt_text:'A rabbit in the grass'}];
+    if (sample.key === 'untranslated') main.quote.lang='zh';
   } else if (sample.key === 'clips' || sample.key === 'two-authors') {
     main.media.all = [{type:'video',url:rabbit,alt_text:'A rabbit in the grass'}];
     main.quote.media.all = [{type:'video',url:flower,alt_text:'A flower in the breeze'}];
