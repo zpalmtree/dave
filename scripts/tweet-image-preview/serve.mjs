@@ -33,7 +33,7 @@ for (const name of ['flower.mp4','rabbit.mp4']) {
 }
 assets.set('/marmot.gif',file('../../images/hog.gif'));
 const sets = await samples(assets);
-const players = await playerOptions(assets,sets.media.find(s=>s.key==='film').post);
+const players = await playerOptions(assets,sets.media.find(s=>s.key==='quoted-clip'));
 for (const sample of Object.values(sets).flat()) {
   sample.versions = {};
   sample.hybrid = {};

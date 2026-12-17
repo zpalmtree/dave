@@ -45,6 +45,8 @@ function fixture(sample) {
     main.quote.quote.created_timestamp = main.quote.created_timestamp - 3600;
   } else if (sample.key === 'portrait') {
     main.media.all = [{type:'video',url:portrait,alt_text:'A flower in the breeze'}];
+  } else if (sample.key === 'quoted-clip') {
+    main.quote.media.all = [{type:'video',url:flower,alt_text:'Wildflowers moving in the breeze'}];
   } else if (sample.key === 'clips') {
     main.media.all = [{type:'video',url:rabbit,alt_text:'A rabbit in the grass'}];
     main.quote.media.all = [{type:'video',url:flower,alt_text:'A flower in the breeze'}];

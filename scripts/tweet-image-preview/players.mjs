@@ -3,6 +3,7 @@ import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {createCanvas,loadImage} from 'canvas';
 import {renderTweetCaption} from '../../dist/TweetCaption.js';
+import {hybridCard} from './hybrid.mjs';
 
 // The frame comes from the actual renderer. Find the video slot in it so
 // changes in wrapping or padding also move the footage in the sample MP4.
@@ -28,7 +29,8 @@ async function composite(frame) {
     '-f','mp4','pipe:1'],{input:ctx.canvas.toBuffer('image/png'),maxBuffer:12*1024*1024,timeout:15000});
 }
 
-export async function playerOptions(assets,post) {
+export async function playerOptions(assets,sample) {
+  const {post}=sample;
   const {quote}=post;
   const source=assets.has('/flower.mp4')?'/flower.mp4':'https://developer.mozilla.org/shared-assets/videos/flower.mp4';
   const options={theme:'dark',avatar:async url=>url.includes('/122/')?post.avatar:quote.avatar};
@@ -40,16 +42,15 @@ export async function playerOptions(assets,post) {
   const main={...author(post,'122',false),engagement:{replies:18,reposts:49,likes:1320}};
   const nested=author(quote,'125',true);
   const video=url=>({items:[{media:{url},description:'Wildflowers moving in the breeze'}]});
-  const samples=[];
-  for(const compact of [false,true]) {
-    const [png]=await renderTweetCaption(compact?{...main,engagement:undefined}:main,options,
-      compact?{...nested,videoLabel:'Video'}:nested);
-    const url=compact?'/compact-player.png':'/current-player.png';
-    assets.set(url,png.buffer);
-    samples.push({title:compact?'Compact caption · live':'Full caption',
-      note:compact?'The video label identifies the source. The original clip opens full screen.':'The action row sits between the quote and the original clip.',
-      components:[{type:17,components:[{items:[{caption:true,media:{url},description:png.alt}]},video(source)]}]});
-  }
+  const [png]=await renderTweetCaption(main,options,nested);
+  const url='/current-player.png';
+  assets.set(url,png.buffer);
+  const samples=[
+    {title:'Full caption',note:'The action row sits between the quote and the original clip.',
+      components:[{type:17,components:[{items:[{caption:true,media:{url},description:png.alt}]},video(source)]}]},
+    {title:'Compact caption · live',note:'The line above the player names the account that posted the video.',
+      components:await hybridCard({sample,theme:'dark',assets})},
+  ];
   if (assets.has('/flower.mp4')) {
     try {
       const clip=fileURLToPath(new URL('../../artifacts/tweet-options/flower.mp4',import.meta.url));
