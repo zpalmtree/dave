@@ -29,7 +29,7 @@ test('black timeline uses an avatar column, outlined quote and one footer withou
     assert.equal(result.files.length,1);
     const png=await loadImage(result.files[0].attachment);
     // Two one-line posts at 2x. Quote starts after the parent's 12px bottom gap.
-    assert.deepEqual([png.width,png.height],[1196,368]);
+    assert.deepEqual([png.width,png.height],[1196,376]);
     const ctx=createCanvas(png.width,png.height).getContext('2d');
     ctx.drawImage(png,0,0);
     const pixel=(x,y)=>Buffer.from(ctx.getImageData(x*2,y*2,1,1).data).toString('hex').slice(0,6);
@@ -38,8 +38,8 @@ test('black timeline uses an avatar column, outlined quote and one footer withou
     assert.equal(pixel(35,60),'000000');
     assert.equal(pixel(64,105),'2f3336');
     assert.equal(pixel(65,105),'000000');
-    assert.equal(pixel(140,66),'2f3336');
-    assert.equal(pixel(140,139),'2f3336');
+    assert.equal(pixel(140,68),'2f3336');
+    assert.equal(pixel(140,143),'2f3336');
     const blue=p=>{let n=0;for(let i=0;i<p.length;i+=4)if(p[i+2]>200&&p[i]<80)n++;return n;};
     assert.ok(blue(ctx.getImageData(125,22,500,42).data)>0);
     const unverified=await preview({...fields,author:main.author},undefined,black);
@@ -73,15 +73,30 @@ async function cardPixels(result) {
     return {png,pixel:(x,y)=>Buffer.from(ctx.getImageData(2*x,2*y,1,1).data).toString('hex').slice(0,6)};
 }
 
+test('larger black post and quote text wrap while preserving card and photo widths',async()=>{
+    const text='We left before sunrise and still had to walk the last few miles in the rain.';
+    const pair=await preview({text,quote:{...quote,text}},undefined,black);
+    const {png}=await cardPixels(pair);
+    // The post and its quote each need one more 22px line at this width.
+    assert.deepEqual([png.width,png.height],[1196,376+2*22*2]);
+    const detail=await preview({text,created_timestamp:1142974214,media:{all:[photo]}},
+        undefined,{...black,photo:()=>swatch('red')});
+    const {png:card,pixel}=await cardPixels(detail);
+    // The photo post needs one more 25px line without changing the image width.
+    assert.deepEqual([card.width,card.height],[1196,968+2*25]);
+    assert.equal(pixel(20,140),'ff0000');
+    assert.equal(pixel(578,140),'ff0000');
+});
+
 test('single photos fill the post below the caption, with a timestamp, actions and an original image link',async()=>{
     const result=await preview({media:{all:[photo]},created_timestamp:1142974214,views:7451,bookmarks:73},
         undefined,{...black,photo:()=>swatch('red')});
     const {png,pixel}=await cardPixels(result);
-    assert.deepEqual([png.width,png.height],[1196,966]);
+    assert.deepEqual([png.width,png.height],[1196,968]);
     assert.equal(pixel(8,180),'000000');
     assert.equal(pixel(20,180),'ff0000');
     assert.equal(pixel(580,180),'ff0000');
-    assert.equal(pixel(20,435),'2f3336');
+    assert.equal(pixel(20,436),'2f3336');
     assert.equal(result.files[0].description,'Ridge @ridge\nThe view at six.\nAt dawn');
     assert.equal(result.components[1].content,'-# [View post](https://x.com/ridge/status/101)  ·  [Open image]('+photo.url+'?name=orig)');
     assert.deepEqual(getImageURLsFromMessage(timelineMessage(result)),[photo.url+'?name=orig']);
@@ -94,7 +109,7 @@ test('a photo stays with its author inside the post or quote and replies select 
         const result=await preview({media:{all:own?[photo]:[]},
             quote:{...quote,media:{all:quoted?[second]:[]}}},undefined,options);
         const {pixel}=await cardPixels(result);
-        const quoteTop=own?395:100;
+        const quoteTop=own?396:101;
         if(own) assert.equal(pixel(20,180),'ff0000');
         assert.equal(pixel(16,quoteTop+40),'2f3336');
         if(quoted) {
