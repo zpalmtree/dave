@@ -84,7 +84,7 @@ export async function hybridCard({sample, status, theme, assets}) {
       if (paths.has(url)) {
         item.media.url = paths.get(url);
         item.caption = true;
-        item.owner = url.includes('x-caption-0-1-') ? 1 : 0;
+        item.owner = /x-caption-\d+-1-/.test(url) ? 1 : 0;
       } else if (sample) {
         if (url.startsWith('https://pbs.twimg.com/media/')) item.media.url = '/'+url.split('/').at(-1);
         else if (url === flower || url === rabbit) {
