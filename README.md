@@ -78,10 +78,10 @@ message keeps the X link.
 
 Photo grids preserve each image's proportions. Long text and pairs of article
 screenshots can use two independently expandable panels in one message.
-For a single video, the post and quote share a compact card. A line of Discord
-text above the player names the account that posted the video. Paired clips
-are numbered in post and quote order. The card and native player share one frame. A divider
-separates independent X links in the same message.
+Standalone video posts show the caption and native player. When the post
+and quote share a card, Discord text above the player identifies the source.
+Paired clips have numbered credits in post and quote order. A divider separates
+independent X links in the same message.
 Videos, GIFs and spoilers keep Discord's controls. The bot omits media
 descriptions on these Discord cards to avoid the mobile ALT overlay.
 If a photo cannot load or the post is too tall, the bot can use native galleries.

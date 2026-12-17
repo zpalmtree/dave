@@ -3,7 +3,7 @@ import test from 'node:test';
 import {ComponentType, ContainerComponent, MediaGalleryComponent, MessageFlags, TextDisplayComponent} from 'discord.js';
 import {Response} from 'node-fetch';
 import {createCanvas, loadImage} from 'canvas';
-import {font} from '../dist/TweetCaption.js';
+import {font, renderTweetCaption} from '../dist/TweetCaption.js';
 import {timelineDate} from '../dist/TweetTimeline.js';
 import {discordTweetPreview, tweetLinks} from '../dist/TweetTranslation.js';
 import {twitterPostFromMessage} from '../dist/TwitterVideo.js';
@@ -666,15 +666,18 @@ test('older black cards with link footers still resolve their original images an
     assert.equal(source.image.url,second.url);
 });
 
-test('two videos share one numbered quote card and one playable gallery even for the same author',async()=>{
+test('two videos from the same author use role credits above the gallery and no labels in the PNG',async()=>{
     const clip={...video,alt_text:'A flower opening'};
     const other={type:'video',formats:[{bitrate:100,url:'https://video.twimg.com/ext_tw_video/456/vid/grass.mp4'}]};
     const fields={media:{all:[clip]},quote:{...quote,author:main.author,media:{all:[other]}}};
     const payload=await preview(fields,undefined,black);
     assert.equal(payload.files.length,1);
     const parts=playerFrame(payload);
-    assert.deepEqual(parts.map(c=>c.type),[ComponentType.MediaGallery,ComponentType.MediaGallery]);
-    const [card,gallery]=parts;
+    assert.deepEqual(parts.map(c=>c.type),[ComponentType.MediaGallery,ComponentType.TextDisplay,ComponentType.MediaGallery]);
+    const [card,credit,gallery]=parts;
+    assert.equal(credit.content,'-# **1** Linked post  ·  **2** Quoted post');
+    const plain=await preview({quote:{...quote,author:main.author}},undefined,black);
+    assert.ok(plain.files[0].attachment.equals(payload.files[0].attachment));
     assert.equal(card.items[0].description,'Ridge @ridge\nVideo 1\nThe view at six.\n\nQuoting Ridge @ridge\nVideo 2\nMorning!');
     assert.deepEqual(gallery.items.map(i=>i.media.url),[clip.url,other.formats[0].url]);
     assert.deepEqual(gallery.items.map(i=>i.description),['Video 1 · Post\nA flower opening','Video 2 · Quote']);
@@ -686,7 +689,7 @@ test('two videos share one numbered quote card and one playable gallery even for
     });
     assert.equal(source.clip.clip_url,clip.url);
     const hidden=await preview({...fields,quote:{...fields.quote,possibly_sensitive:true}},undefined,black);
-    assert.deepEqual(playerFrame(hidden)[1].items.map(i=>i.spoiler),[false,true]);
+    assert.deepEqual(playerFrame(hidden)[2].items.map(i=>i.spoiler),[false,true]);
     const original=await preview(fields);
     assert.equal(original.files.length,2);
     assert.deepEqual(original.components[0].components.map(c=>c.items?.length),[1,1,1,1,undefined]);
@@ -698,7 +701,8 @@ test('paired clips show the outer post timestamp and counts once, with no extra 
         views:7451,replies:18,reposts:49,likes:1320,bookmarks:73,
         quote:{...quote,media:{all:[other]},views:99999,likes:9000}};
     const result=await preview(fields,undefined,black);
-    const [card,gallery]=playerFrame(result);
+    const [card,credit,gallery]=playerFrame(result);
+    assert.equal(credit.content,'-# **1** @\u2060ridge  ·  **2** @\u2060notes');
     assert.equal(result.files.length,1);
     const png=await loadImage(result.files[0].attachment);
     assert.equal(png.height,378);
@@ -706,7 +710,7 @@ test('paired clips show the outer post timestamp and counts once, with no extra 
         '3:50 PM · Mar 21, 2006 · 7,451 views · Replies 18 · Reposts 49 · Likes 1,320 · Bookmarks 73\n\n'+
         'Quoting Notes @notes\nVideo 2\nMorning!');
     assert.deepEqual(gallery.items.map(i=>i.media.url),[video.url,other.url]);
-    assert.equal(playerFrame(result).length,2);
+    assert.equal(playerFrame(result).length,3);
     const ctx=createCanvas(png.width,png.height).getContext('2d');
     ctx.drawImage(png,0,0);
     // Inline date and six action icons under the quoted post.
@@ -725,7 +729,7 @@ test('long video posts keep both clips together when the full footer would force
         const text=Array(count).fill('Six at dawn.').join('\n');
         const result=await preview({text,quote:quoted,media:{all:[video]},views:412},undefined,black);
         assert.equal(result.files.length,1);
-        assert.equal(playerFrame(result)[1].items.length,2);
+        assert.equal(playerFrame(result)[2].items.length,2);
         assert.ok(result.files[0].description.includes(text+'\n412 views'));
         assert.match(result.files[0].description,/Quoting Notes @notes\nVideo 2/);
         assert.ok((await loadImage(result.files[0].attachment)).height<=1280);
@@ -763,6 +767,9 @@ test('video credits distinguish self-quotes, missing handles, replies and standa
     const solo=await preview(film,undefined,black);
     assert.equal(playerFrame(solo).length,2);
     assert.match(solo.files[0].description,/\nVideo\n/);
+    // The accessible demo transcript can name the video without painting that word on the byline.
+    const [plain]=await renderTweetCaption({name:'Ridge',handle:'ridge',text:main.text,quoted:false},black);
+    assert.ok(solo.files[0].attachment.equals(plain.buffer));
 });
 
 test('GIFs, multiple attachments and long captions stay with their own galleries',async()=>{

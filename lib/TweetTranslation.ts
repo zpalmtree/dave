@@ -823,7 +823,7 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         const creditPlayer = compact && !!(quote || context);
         const display = sections.map(s => ({
             ...s.caption, engagement: compact ? undefined : s.caption.engagement,
-            videoLabel: compact && !creditPlayer && s.media.length ? 'Video' as const : undefined,
+            videoDescription: compact && !creditPlayer && s.media.length ? 'Video' as const : undefined,
         }));
         const contextPhotos = previous && context && !context.fallback
             ? await photoDetails([previous], [context.media], options).catch(() => null) : null;
@@ -850,7 +850,8 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
             isTwitterVideoUrl(galleries[i][0].data.media?.url ?? ''));
         let whole = detail;
         if (videoPair) {
-            whole = await renderTweetCaption({ ...parent.caption, videoLabel: 'Video 1' }, options, { ...quote.caption, videoLabel: 'Video 2' }, before);
+            whole = await renderTweetCaption({ ...parent.caption, videoDescription: 'Video 1' }, options,
+                { ...quote.caption, videoDescription: 'Video 2' }, before);
         } else if (!whole && quote && (compact || (!parent.media.length && (black || !quote.media.length)))) {
             // Keep the two authors together, even for a video-only post.
             whole = await renderTweetCaption(display[0], options, display[1], before);
@@ -883,6 +884,11 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
             const i = whole ? owner : indexInPost;
             for (const page of pages) addPage(page, i);
             if (whole && videoPair) {
+                const first = parent.caption.handle, second = quote.caption.handle;
+                const credit = first && second && first.toLowerCase() !== second.toLowerCase()
+                    ? `**1** @\u2060${first}  ·  **2** @\u2060${second}`
+                    : '**1** Linked post  ·  **2** Quoted post';
+                card.addTextDisplayComponents(new TextDisplayBuilder().setContent('-# ' + credit));
                 const videos = galleries.map(([entry], index) => {
                     if (!descriptions) return entry;
                     const label = index === 0 ? 'Video 1 · Post' : 'Video 2 · Quote';
