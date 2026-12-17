@@ -63,8 +63,7 @@ export type PhotoSize = 'small' | 'medium' | 'large';
 export interface CaptionOptions {
     theme?: keyof typeof colors;
     videoFrame?: boolean;
-    // Only shorten captions when the caller can attach the private reader.
-    fullPostButton?: boolean;
+    allowExcerpt?: boolean;
     descriptions?: boolean;
     avatar?: (url: string) => Promise<Image | null>;
     photo?: (url: string, size: PhotoSize) => Promise<Image | null>;
@@ -472,9 +471,9 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     const timeline = options.theme === 'dark';
     const parts = nested ? [part, nested] : [part];
     if (parent) parts.unshift(parent);
-    const reader = timeline && options.fullPostButton;
+    const allowExcerpt = timeline && options.allowExcerpt;
     const overflow = parts.reduce((n, p) => n + p.text.length + (p.note?.length ?? 0), 0) > (timeline ? 4096 : descriptionLimit);
-    if (overflow && !reader) return null;
+    if (overflow && !allowExcerpt) return null;
     const width = timeline ? timelineWidth : compactWidth;
     const measure = createCanvas(1, 1).getContext('2d');
     // A full second photograph below a gallery makes Discord shrink the text.
@@ -484,8 +483,7 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     const gap = timeline ? 0 : 8;
     const topPad = timeline && part.quoted ? 12 : 0;
     const bottomPad = timeline && (nested || part.quoted) ? 12 : 0;
-    // Bound the measurement work for very long posts. The reader uses the
-    // original public text, independent of this drawing budget.
+    // Bound the measurement work for very long posts.
     const blocks = parts.map(p => {
         const measured = p.text.length > 4096 ? { ...p, text: p.text.slice(0, 4096) + '…' } : p;
         return layout(measure, measured, options, p.quoted && quoteThumbnail, !!nested && p === part);
@@ -493,8 +491,7 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     const rows = blocks.reduce((sum, b) => sum + b.body.length, 0);
     const tallPhoto = rows > 20 && blocks.some(b => b.grid.height) &&
         blocks.reduce((sum, b) => sum + b.height, 0) > 800;
-    const shortened = !!reader && (overflow || rows > 30 || tallPhoto);
-    if (shortened) {
+    if (allowExcerpt && (overflow || rows > 30 || tallPhoto)) {
         // Share twelve lines between authors. A short post leaves the rest
         // for its quote. A standalone post has room for fourteen lines.
         let remaining = blocks.length === 1 ? 14 : 12;
@@ -572,5 +569,5 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
         drawEngagement(ctx, engagement, c.quiet, column, bottomPad, width - column - rightPad);
     }
     const buffer = await canvas.encode('png');
-    return buffer.length > 8 * 1024 * 1024 ? null : { buffer, alt, shortened };
+    return buffer.length > 8 * 1024 * 1024 ? null : { buffer, alt };
 }

@@ -1,7 +1,6 @@
 import {ComponentType} from 'discord.js';
 import {Response} from 'node-fetch';
 import {discordTweetPreview, tweetLinks} from '../../dist/TweetTranslation.js';
-import {tweetReaderPages} from '../../dist/TweetReader.js';
 import {PreviewError,publicStatus} from './post.mjs';
 
 const prefix = 'https://pbs.twimg.com/media/landscape-';
@@ -103,11 +102,6 @@ export async function hybridCard({sample, status, theme, assets}) {
     paths.set('attachment://'+file.name,path);
   }
   const components = message.components.flatMap(c=>c.type===ComponentType.Container?c.components:c);
-  const row = components.find(c=>c.type===ComponentType.ActionRow);
-  if (row) {
-    row.pages = await tweetReaderPages(status.id,request);
-    components.push(...row.pages.flat());
-  }
   for (const part of components) {
     if (part.type !== ComponentType.MediaGallery) continue;
     for (const item of part.items) {

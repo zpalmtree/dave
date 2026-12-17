@@ -95,14 +95,6 @@ dialog .arrows span{font-size:13px}
 #source p{white-space:pre-wrap;overflow-wrap:anywhere;padding:14px 10px}
 #source img{max-height:50vh;object-fit:contain}
 #source .gallery{background:#2e2f35}
-#reader{width:min(600px,94vw);background:#313338;color:#e7e9ea}
-#reader>div{background:#2b2d31;font-size:14px}
-#reader article{display:grid;gap:14px;padding:16px;font:16px/1.42 "Segoe UI",system-ui,sans-serif}
-#reader p,#reader small{color:inherit;white-space:pre-wrap;overflow-wrap:anywhere}
-#reader hr{width:100%;border:0;border-top:1px solid #494b52;margin:0}
-#reader nav{display:flex;gap:8px}
-#reader button,.message .read-post{justify-self:start;min-height:34px;background:#4e5058;border:0;color:#fff}
-#reader button:hover,.message .read-post:hover{background:#60636c}
 main.single{grid-template-columns:minmax(0,624px)}
 main.text{grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr))}
 main.text figure{max-width:624px}
@@ -129,7 +121,6 @@ main.text:has(.message.dark) figure{max-width:598px}
 <div class="sources" hidden></div>
 <main></main>
 <dialog id="source" aria-label="Sample source"><div><b></b><button type="button">Close</button></div><p></p><section></section></dialog>
-<dialog id="reader" aria-label="Full post"><div><b>Only you can see this reply</b><button type="button">Close</button></div><article></article></dialog>
 <dialog id="viewer" aria-label="Full size image">
   <div><a download target="_blank" rel="noreferrer">Download PNG</a><div class="arrows"><button id="prev" aria-label="Previous photo">←</button><span></span><button id="next" aria-label="Next photo">→</button></div><button class="close" type="button">Close</button></div>
   <img alt="">
@@ -153,10 +144,7 @@ switcher.textContent = flat?'Interactive media →':'Compare single PNGs →';
 const close = find('#viewer .close');
 close.onclick=()=>viewer.close();
 find('#source button').onclick=()=>source.close();
-const reader=find('#reader');
-find('#reader button').onclick=()=>reader.close();
-reader.onclose=()=>find('#reader article').replaceChildren();
-for (const dialog of [viewer,source,reader]) dialog.onclick = event=>{if(event.target===dialog) dialog.close()};
+for (const dialog of [viewer,source]) dialog.onclick = event=>{if(event.target===dialog) dialog.close()};
 source.onclose = ()=>{if(!source.open) find('#source section').replaceChildren()};
 let current = [], index = 0;
 viewer.onclose=()=>{
@@ -280,34 +268,6 @@ function gallery(parent,items) {
     }
   }
 }
-function showReader(pages,page=0) {
-  const article=find('#reader article');
-  article.replaceChildren();
-  for (const part of pages[page]) {
-    if (part.items) gallery(article,part.items);
-    else if (part.type===14) article.append(document.createElement('hr'));
-    else if (part.type===1) {
-      const nav=document.createElement('nav');
-      for (const action of part.components) {
-        const button=document.createElement('button');
-        button.textContent=action.label;
-        button.onclick=()=>showReader(pages,Number(action.custom_id.split(':').at(-1)));
-        nav.append(button);
-      }
-      article.append(nav);
-    } else {
-      const paragraph=document.createElement('p');
-      const [header,...text]=part.content.split('\n');
-      const label=document.createElement(header.startsWith('-# ')?'small':'strong');
-      label.textContent=header.replace(/^-# |^\*\*|\*\*$/g,'').replace(/\\(.)/g,'$1');
-      paragraph.append(label);
-      if(text.length) paragraph.append('\n'+text.join('\n').replace(/\\(.)/g,'$1'));
-      article.append(paragraph);
-    }
-  }
-  if (!reader.open) reader.showModal();
-  reader.scrollTo(0,0);
-}
 function hybrid(title,components,sample) {
   const fig=figure(title);
   const card=document.createElement('section');
@@ -324,12 +284,6 @@ function hybrid(title,components,sample) {
       clickable(card,entry,'caption',()=>openImage([entry],0));
     } else if(part.items) {
       gallery(card,part.items);
-    } else if(part.type===1) {
-      const button=document.createElement('button');
-      button.className='read-post';
-      button.textContent=part.components[0].label;
-      button.onclick=()=>showReader(part.pages);
-      card.append(button);
     } else if(part.content.startsWith('-# Video ') || part.content.startsWith('-# **1** ')) {
       const line=document.createElement('div');
       line.className='video-credit';

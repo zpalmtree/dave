@@ -141,19 +141,17 @@ test('a 1,023-character quote still renders completely on one card without a Dis
     assert.equal(source.text,main.text);
 });
 
-test('very long posts keep the authors together with an excerpt and a reader',async()=>{
+test('very long posts show only the excerpt card, with no button row',async()=>{
     const first=Array(15).fill('Up the ridge.').join('\n');
     const last=Array(15).fill('On the way down.').join('\n');
     const result=await preview({text:'Look here. '.repeat(16),quote:{...quote,text:first+'\n\n'+last}},undefined,black);
-    assert.deepEqual(result.components.map(c=>c.type),[ComponentType.MediaGallery,ComponentType.ActionRow]);
-    const png=await loadImage(result.files[0].attachment);
+    const {png}=await cardPixels(result);
     assert.ok(png.height<=800);
     assert.match(result.files[0].description,/Quoting Notes @notes\n(Up the ridge\.\n){8}Up the ridge\.…$/);
-    assert.equal(result.components.at(-1).components[0].custom_id,'tweet:read:101');
     const huge=await preview({text:'a'.repeat(5000)},undefined,black);
     assert.equal(huge.files.length,1);
     assert.equal(huge.files[0].description.split('\n').length,15);
-    assert.equal(huge.components.at(-1).components[0].custom_id,'tweet:read:101');
+    assert.deepEqual(huge.components.map(c=>c.type),[ComponentType.MediaGallery]);
 });
 
 test('a quoted video is credited above the player even when Discord ALT descriptions are off',async()=>{

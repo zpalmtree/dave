@@ -66,7 +66,7 @@ export async function samples(assets) {
   const albumCaptions = badges.map(id=>'Trail badge '+id);
   return {
     text:[
-      {timelineOnly:true,...example('reader','Long quote with a private reader',
+      {timelineOnly:true,...example('excerpt','Long quote with a photo thumbnail',
         'This is the report I was looking for. If you take the lake trail this weekend, read the part about the return trip before you head out.',[],
         [
           'The old lakeside trail is open again. We walked the loop on Sunday with a notebook and marked the turns that gave us trouble last spring.',
