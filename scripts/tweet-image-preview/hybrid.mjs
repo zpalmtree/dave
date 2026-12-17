@@ -54,8 +54,9 @@ function fixture(sample) {
     main.media.all = [{type:'video',url:rabbit,alt_text:'A rabbit in the grass'}];
     main.quote.media.all = [{type:'video',url:flower,alt_text:'A flower in the breeze'}];
     main.quote.author.verification = main.author.verification;
-  } else if (sample.key === 'film' || sample.key === 'highlights') {
+  } else if (['film','highlights','silent','translated-video','long-video'].includes(sample.key)) {
     if (sample.key === 'film') main.card = {url:'https://example.org/?trail=wildflowers'};
+    if (sample.key === 'translated-video') main.community_note={text:'Only the north trail has reopened. The bridge is still closed.'};
     main.media.all = [{type:'video',url:flower,alt_text:'A flower in the breeze'}];
   } else if (sample.key === 'motion') {
     main.quote.media.all = [{type:'gif',url:gif,alt_text:'A marmot at the lookout'}];

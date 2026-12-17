@@ -841,6 +841,34 @@ async function quoteThumbnail(post: Post, options: CaptionOptions) {
     return (await (options.photo ?? loadPostPhoto)(url, 'medium')) ?? undefined;
 }
 
+// Keep Discord's regular text size and wrapping between the image byline and
+// player. The body is already escaped in previewFor. Only introduce our own
+// list markers, never let a post turn into a Discord quote or small print.
+function videoTextBlocks(part: PostPart, note: string | undefined, cardCount: number) {
+    const literal = (text: string) => text.replace(/</g, '<\u2060').replace(/^([ \t]*)(?=>|-#\s)/gm, '$1\\');
+    const budget = Math.floor(4000 / cardCount);
+    const title = part.title ? trimVisual(literal(plainText(part.title)), 3, 200) : '';
+    const context = note ? trimVisual(literal(plainText(note)), 10, Math.floor(budget / 2)) : '';
+    const heading = title && '**' + title + '**';
+    const footer = context && '**Community Note**\n' + context;
+    const available = Math.min(MAX_CAPTION_CHARS, budget - heading.length - footer.length);
+    const text = literal(part.text)
+        .replace(/^(?:[→•▪]|\\\*)[ \t]+(?=\S)/gmu, '- ')
+        .replace(/\n\n(?=- \S)/g, '\n');
+    // Keep the standalone player's previous 26-line threshold and 14-line
+    // excerpt, estimating rows in the same way as other Discord text cards.
+    const body = trimVisual(text, visualRows(text) > 26 ? 14 : 26, available);
+    const paragraphs = body ? body.split('\n\n') : [];
+    // Four links share 40 components. Reserve the container, byline, player
+    // and inter-post divider per link. Group excess paragraphs without loss.
+    const slots = 6 - (heading ? 1 : 0) - (footer ? 1 : 0);
+    if (paragraphs.length > slots) {
+        const tail = paragraphs.splice(slots - 1);
+        paragraphs.push(tail.join('\n\n'));
+    }
+    return [heading, ...paragraphs, footer].filter(Boolean);
+}
+
 async function captionCards(results: (PostPart[] | null)[], options: CaptionOptions) {
     const { renderTweetCaption } = await import('./TweetCaption.js');
     const files: AttachmentBuilder[] = [];
@@ -852,6 +880,10 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
     for (const [index, parts] of results.entries()) {
         if (!parts) return null;
         const card = new ContainerBuilder();
+        const addText = (content: string) => {
+            length += content.length;
+            card.addTextDisplayComponents(new TextDisplayBuilder().setContent(content));
+        };
         const section = (part: PostPart) => {
             const { user, name, postUrl, avatar, media, fallback } = postDetails(part.post);
             const { replies, reposts, likes, bookmarks, views } = part.post;
@@ -883,10 +915,6 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         const previous = parts[0].parent;
         const context = previous && section(previous);
         const creditPlayer = compact && !!(quote || context);
-        const display = sections.map(s => ({
-            ...s.caption, engagement: compact ? undefined : s.caption.engagement,
-            videoDescription: compact && !creditPlayer && s.media.length ? 'Video' as const : undefined,
-        }));
         const contextPhotos = previous && context && !context.fallback
             ? await photoDetails([previous], [context.media], options).catch(() => null) : null;
         // Keep the linked post as the command source. Parent clips and
@@ -908,10 +936,20 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
             ...parent.caption, photos: photos[0],
         }, captionOptions, quote && { ...quote.caption, photos: photos[1] }, before).catch(() => null);
         let firstName = black ? (detail ? photoName : tweetPostFilename(index, sourceId, [])) : null;
-        // Two playable clips can share a native gallery in post/quote order.
         // Check the resolved URL too, since a GIF can arrive as an MP4.
         const galleries = sections.map(({ media }, i) =>
             media.map(m => galleryItem(m, !!parts[i].post.possibly_sensitive, descriptions).entry));
+        // A missing quote or parent is still a conversation. Keep those cards
+        // and MP4-backed looping GIFs on their existing timeline layout.
+        const standalone = compact && !parts[0].post.quote && !parts[0].post.replying_to?.status
+            && isTwitterVideoUrl(galleries[0][0].data.media?.url ?? '');
+        const display: Caption[] = sections.map(({caption, media}) => ({
+            ...caption,
+            ...(standalone ? { text: '', title: undefined, note: undefined } : {}),
+            engagement: compact ? undefined : caption.engagement,
+            videoDescription: compact && !creditPlayer && media.length ? 'Video' : undefined,
+        }));
+        // Two playable clips can share a native gallery in post/quote order.
         const videoPair = black && !!quote && sections.every(({ media, fallback }, i) =>
             !fallback && media.length === 1 && media[0].type === 'video' &&
             isTwitterVideoUrl(galleries[i][0].data.media?.url ?? ''));
@@ -951,12 +989,13 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
             // Replies resolve the media owner from this filename.
             const i = whole ? owner : indexInPost;
             addCaption(image, i);
+            if (standalone) videoTextBlocks(parts[0], parent.caption.note, results.length).forEach(addText);
             if (whole && videoPair) {
                 const first = parent.caption.handle, second = quote.caption.handle;
                 const credit = first && second && first.toLowerCase() !== second.toLowerCase()
                     ? `**1** @\u2060${first}  ·  **2** @\u2060${second}`
                     : '**1** Linked post  ·  **2** Quoted post';
-                card.addTextDisplayComponents(new TextDisplayBuilder().setContent('-# ' + credit));
+                addText('-# ' + credit);
                 const videos = galleries.map(([entry], index) => {
                     if (!descriptions) return entry;
                     const label = index === 0 ? 'Video 1 · Post' : 'Video 2 · Quote';
@@ -973,23 +1012,18 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
                     const role = quoted ? 'quoted post' : context ? 'reply' : 'linked post';
                     const credit = handle ? `Video posted by **@\u2060${handle}**${repeated ? ' · ' + role : ''}`
                         : 'Video from the ' + role;
-                    card.addTextDisplayComponents(new TextDisplayBuilder().setContent('-# ' + credit));
+                    addText('-# ' + credit);
                 }
                 card.addMediaGalleryComponents(...nativeGalleries(galleries[i]));
             }
         }
         if (parts.length === 1 && parts[0].post.quote) {
-            const notice = '>>> *Quoted post unavailable*';
-            length += notice.length;
-            if (length > 4000) return null;
-            card.addTextDisplayComponents(new TextDisplayBuilder().setContent(notice));
+            addText('>>> *Quoted post unavailable*');
         }
         if (!black) {
-            const footer = '-# ' + sections.map((s, i) => sourceLine(parts[i], s.postUrl)).join('  ·  ');
-            length += footer.length;
-            if (length > 4000) return null;
-            card.addTextDisplayComponents(new TextDisplayBuilder().setContent(footer));
+            addText('-# ' + sections.map((s, i) => sourceLine(parts[i], s.postUrl)).join('  ·  '));
         }
+        if (length > 4000) return null;
         // Keep native players and their captions in one unaccented Discord
         // frame. A divider separates independent links, never parts of a post.
         const json = card.toJSON();
