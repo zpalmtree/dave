@@ -108,7 +108,8 @@ text goes directly below the header.
 Replies, quotes and mixed media retain their image captions. The bot draws
 video headers and captions at 1,024 pixels wide to reduce blur. Captions with
 photos keep their higher resolution for zooming.
-When the post and quote share a card, Discord text above the player identifies the source.
+When a quote or reply shares a caption with another post, a small video icon
+marks the author who supplied the clip. The player follows the caption directly.
 Paired clips have numbered credits in post and quote order. A divider separates
 independent X links in the same message.
 Videos, GIFs and spoilers keep Discord's controls. The bot omits media
