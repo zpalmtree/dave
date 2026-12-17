@@ -294,10 +294,12 @@ function hybrid(title,components,sample) {
           const author=label==='View post'?0:1;
           find('#source b').textContent=author?'Sample quote':'Sample post';
           find('#source p').textContent=sample.sources[author];
+          const section=find('#source section');
+          section.replaceChildren();
           const at=components.findIndex(c=>c.items?.[0].owner===author);
           const media=at>=0 && components[at+1]?.items;
-          if(part.originals?.[author]) gallery(find('#source section'),[part.originals[author]]);
-          else if(media && !media[0].caption) gallery(find('#source section'),media);
+          if(part.originals?.[author]) gallery(section,[part.originals[author]]);
+          else if(media && !media[0].caption) gallery(section,media);
           source.showModal();
         };
       }
