@@ -5,10 +5,13 @@ import {
 } from './TweetTimeline.js';
 
 export const colors = {
-    discord: {paper:'#393a41', quote:'#323339', ink:'#f2f3f5', body:'#e2e3e7', quiet:'#76aff6', edge:'#505158'},
-    dark:  {paper:'#000000', quote:'#000000', body:'#e7e9ea', ink:'#e7e9ea', quiet:'#71767b', edge:'#2f3336'},
-    light: {paper:'#ffffff', quote:'#f6f8fa', body:'#0f1419', ink:'#0f1419', quiet:'#536471', edge:'#cfd9de'},
+    discord: {paper:'#393a41', quote:'#323339', ink:'#f2f3f5', body:'#e2e3e7', quiet:'#76aff6', edge:'#505158', accent:'#1d9bf0'},
+    dark:  {paper:'#000000', quote:'#000000', body:'#e7e9ea', ink:'#e7e9ea', quiet:'#71767b', edge:'#2f3336', accent:'#1d9bf0'},
+    light: {paper:'#ffffff', quote:'#f6f8fa', body:'#0f1419', ink:'#0f1419', quiet:'#536471', edge:'#cfd9de', accent:'#1d9bf0'},
 };
+// Match the dark Discord container while keeping light text legible when
+// the attachment is opened separately or viewed on a lighter theme.
+const videoColors = { ...colors.dark, paper: colors.discord.paper, quiet:'#b5b8c1', edge:'#5e606b', accent:'#76aff6' };
 // X mark from Simple Icons 13.21.0, icons/x.svg
 export const mark = new Path2D('M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z');
 const Segmenter = (Intl as unknown as {
@@ -56,6 +59,7 @@ export function cut(ctx: SKRSContext2D, text: string, width: number) {
 export type PhotoSize = 'small' | 'medium' | 'large';
 export interface CaptionOptions {
     theme?: keyof typeof colors;
+    videoFrame?: boolean;
     descriptions?: boolean;
     avatar?: (url: string) => Promise<Image | null>;
     photo?: (url: string, size: PhotoSize) => Promise<Image | null>;
@@ -265,7 +269,7 @@ function drawPhotos(ctx: SKRSContext2D, block: ReturnType<typeof layout>, border
 
 const translationIcon = new Path2D('M1 3.5h8M5 1v2.5M7.5 3.5Q6.5 8 1 11M2.5 5.5Q4 8 6.5 9.5M7 14l3.5-8 3.5 8M8.2 11.3h4.6');
 
-function timelineByline(ctx: SKRSContext2D, block: ReturnType<typeof layout> | ReturnType<typeof innerLayout>) {
+function timelineByline(ctx: SKRSContext2D, block: ReturnType<typeof layout> | ReturnType<typeof innerLayout>, c: typeof colors.dark) {
     const { part, inset, right, top } = block;
     const { name, handle, quoted, verification } = part;
     const x = quoted ? inset + ('left' in block ? 24 : 28) : inset;
@@ -280,7 +284,7 @@ function timelineByline(ctx: SKRSContext2D, block: ReturnType<typeof layout> | R
     const dateWidth = ctx.measureText(suffix).width;
     const reserve = Math.min(ctx.measureText(user).width, 150) + dateWidth + (verified ? 21 : 0) + 4;
     ctx.font = font(block.size, true);
-    ctx.fillStyle = colors.dark.ink;
+    ctx.fillStyle = c.ink;
     const display = cut(ctx, name || (handle ? '@' + handle : 'X post'), end - x - reserve);
     ctx.fillText(display, x, baseline);
     let next = x + ctx.measureText(display).width;
@@ -289,7 +293,7 @@ function timelineByline(ctx: SKRSContext2D, block: ReturnType<typeof layout> | R
         next += 21;
     }
     ctx.font = font(block.size);
-    ctx.fillStyle = colors.dark.quiet;
+    ctx.fillStyle = c.quiet;
     if (user) next += 4;
     ctx.fillText(cut(ctx, user, end - next - dateWidth) + suffix, next, baseline);
     if (block.translation) {
@@ -342,7 +346,7 @@ function drawNote(ctx: SKRSContext2D, note: string[], inset: number, right: numb
     ctx.letterSpacing = '0px';
     ctx.fillStyle = c.edge;
     ctx.fillRect(inset, y, right - inset, 1);
-    ctx.fillStyle = '#1d9bf0';
+    ctx.fillStyle = c.accent;
     ctx.font = font(14, true);
     ctx.fillText('Community Note', inset, y + 23);
     ctx.fillStyle = c.body;
@@ -350,14 +354,13 @@ function drawNote(ctx: SKRSContext2D, note: string[], inset: number, right: numb
     note.forEach((line, i) => ctx.fillText(line, inset, y + 43 + 19 * i));
 }
 
-function drawInnerQuote(ctx: SKRSContext2D, inner: ReturnType<typeof innerLayout>, avatar: Image | null) {
+function drawInnerQuote(ctx: SKRSContext2D, inner: ReturnType<typeof innerLayout>, avatar: Image | null, c: typeof colors.dark) {
     const { part, left, inset, right, start, mediaHeight, textX, body, height, note, noteY } = inner;
-    const c = colors.dark;
     ctx.letterSpacing = '0px';
     ctx.fillStyle = c.edge;
     ctx.fillRect(left, 0, 3, height);
     drawAvatar(ctx, part, avatar, c, true, inset, 2, 20);
-    timelineByline(ctx, inner);
+    timelineByline(ctx, inner, c);
     const thumb = part.thumbnail;
     if (thumb?.width && thumb.height) {
         ctx.save();
@@ -394,7 +397,7 @@ function draw(ctx: SKRSContext2D, block: ReturnType<typeof layout>, [avatar, inn
     drawAvatar(ctx, part, avatar, c, timeline, avatarX, top, avatarSize);
 
     if (timeline) {
-        timelineByline(ctx, block);
+        timelineByline(ctx, block, c);
     } else {
         const x = inset + avatarSize + 7;
         const right = width - inset - (quoted ? 0 : 26);
@@ -427,7 +430,7 @@ function draw(ctx: SKRSContext2D, block: ReturnType<typeof layout>, [avatar, inn
             if (timeline && /[@#]/.test(line)) {
                 let x = inset;
                 for (const token of line.split(/((?<![\w@#])(?:@\w{1,30}\b|#[\p{L}\p{N}_]+))/u)) {
-                    ctx.fillStyle = /^[@#]/.test(token) ? '#1d9bf0' : c.body;
+                    ctx.fillStyle = /^[@#]/.test(token) ? c.accent : c.body;
                     ctx.fillText(token, x, y);
                     x += ctx.measureText(token).width;
                 }
@@ -443,7 +446,7 @@ function draw(ctx: SKRSContext2D, block: ReturnType<typeof layout>, [avatar, inn
     if (block.inner) {
         ctx.save();
         ctx.translate(0, block.contentHeight - 5);
-        drawInnerQuote(ctx, block.inner, innerAvatar);
+        drawInnerQuote(ctx, block.inner, innerAvatar, c);
         ctx.restore();
     }
     drawNote(ctx, block.note, inset, width - rightPad - (quoted ? 13 : 0),
@@ -496,17 +499,21 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
             ? (options.avatar ?? loadAvatar)(avatar).catch(() => null) : null;
     const avatars = await Promise.all(blocks.map(({part}) =>
         Promise.all([getAvatar(part.avatar), getAvatar(part.innerQuote?.avatar)])));
-    const c = colors[options.theme ?? 'discord'];
+    const framed = timeline && options.videoFrame;
+    const c = framed ? videoColors : colors[options.theme ?? 'discord'];
     // Keep extra detail for zooming into small tiles, within the same canvas
     // pixel budget as a full-height 2x card.
     const detailed = blocks.some(b => b.grid.tiles.length > 1 && b.grid.tiles.some(t => t.image.width > t.w * 2));
     const scale = detailed && height * 9 <= maxHeight * 4 ? 3 : 2;
-    const canvas = createCanvas(width * scale, height * scale);
+    // The native player container already provides outer padding. Remove
+    // the redundant margins without changing line wrapping or quote indents.
+    const trimX = framed ? 12 : 0, trimY = framed ? 8 : 0;
+    const canvas = createCanvas((width - 2 * trimX) * scale, (height - 2 * trimY) * scale);
     const ctx = canvas.getContext('2d');
     ctx.scale(scale, scale);
     ctx.fillStyle = c.paper;
     ctx.fillRect(0, 0, width, height);
-    ctx.translate(0, topPad);
+    ctx.translate(-trimX, topPad - trimY);
     for (const [i, block] of blocks.entries()) {
         ctx.save();
         draw(ctx, block, avatars[i], c);

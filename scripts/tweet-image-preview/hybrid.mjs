@@ -43,7 +43,7 @@ function fixture(sample) {
   if (sample.key === 'depth') {
     main.quote.quote = status(sample.post.quote.quote,'130');
     main.quote.quote.created_timestamp = main.quote.created_timestamp - 3600;
-  } else if (sample.key === 'portrait') {
+  } else if (sample.key === 'portrait' || sample.key === 'vertical') {
     main.media.all = [{type:'video',url:portrait,alt_text:'A flower in the breeze'}];
   } else if (sample.key === 'quoted-clip') {
     main.quote.media.all = [{type:'video',url:flower,alt_text:'Wildflowers moving in the breeze'}];

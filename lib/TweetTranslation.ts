@@ -850,6 +850,11 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         // sensitive attachments stay native, directly below their own byline.
         const separate = context && context.media.length > 0 && !contextPhotos;
         const before = context && !separate ? { ...context.caption, photos: contextPhotos?.[0] } : undefined;
+        // Every caption in this container shares its video player's background.
+        // Decide per link so other cards in the same message retain their theme.
+        const player = clips.some(item => item.type === 'video') ||
+            (separate && context.media.some(item => item.type === 'video'));
+        const captionOptions = black && player ? { ...options, videoFrame: true } : options;
         const owner = !parent.media.length && quote?.media.length ? 1 : 0;
         const sourceId = parts[owner].post.id;
         // Check the filename budget before downloading an entire album.
@@ -858,7 +863,7 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         const photos = photoName ? await photoDetails(parts, sections.map(s => s.media), options).catch(() => null) : null;
         const detail = photos && await renderTweetCaption({
             ...parent.caption, photos: photos[0],
-        }, options, quote && { ...quote.caption, photos: photos[1] }, before).catch(() => null);
+        }, captionOptions, quote && { ...quote.caption, photos: photos[1] }, before).catch(() => null);
         let firstName = black ? (detail ? photoName : tweetPostFilename(index, sourceId, [])) : null;
         // Two playable clips can share a native gallery in post/quote order.
         // Check the resolved URL too, since a GIF can arrive as an MP4.
@@ -869,14 +874,14 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
             isTwitterVideoUrl(galleries[i][0].data.media?.url ?? ''));
         let whole = detail;
         if (videoPair) {
-            whole = await renderTweetCaption({ ...parent.caption, videoDescription: 'Video 1' }, options,
+            whole = await renderTweetCaption({ ...parent.caption, videoDescription: 'Video 1' }, captionOptions,
                 { ...quote.caption, videoDescription: 'Video 2' }, before);
         } else if (!whole && quote && (compact || (!parent.media.length && (black || !quote.media.length)))) {
             // Keep the two authors together, even for a video-only post.
-            whole = await renderTweetCaption(display[0], options, display[1], before);
+            whole = await renderTweetCaption(display[0], captionOptions, display[1], before);
         }
         const images = whole ? [whole] : await Promise.all(display.map((caption, i) =>
-            renderTweetCaption(caption, options, undefined, i === 0 ? before : undefined)));
+            renderTweetCaption(caption, captionOptions, undefined, i === 0 ? before : undefined)));
         const addCaption = (image: {buffer: Buffer; alt: string}, i: number) => {
             const name = firstName ?? `x-caption-${files.length}-${i}-${parts[i].post.id}.png`;
             firstName = null;
@@ -890,7 +895,7 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
             card.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(item));
         };
         if (separate && previous && context) {
-            const image = await renderTweetCaption({ ...context.caption, engagement: undefined }, options);
+            const image = await renderTweetCaption({ ...context.caption, engagement: undefined }, captionOptions);
             if (image) {
                 addCaption(image, 0);
                 const media = context.media.map(m => galleryItem(m, !!previous.post.possibly_sensitive, descriptions).entry);
@@ -945,8 +950,6 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         // frame. A divider separates independent links, never parts of a post.
         const json = card.toJSON();
         if (black && index) components.push(new SeparatorBuilder().setDivider(true).toJSON());
-        const player = clips.some(item => item.type === 'video') ||
-            (separate && context.media.some(item => item.type === 'video'));
         if (black && !player) components.push(...json.components);
         else components.push(json);
     }
