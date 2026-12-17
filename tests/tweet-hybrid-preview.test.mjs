@@ -172,6 +172,45 @@ test('black cards close each post at its own footer when batched and keep spoile
     await assert.rejects(twitterPostFromMessage(message,async()=>assert.fail()),/exactly one/);
 });
 
+test('two videos share one numbered quote card and one playable gallery even for the same author',async()=>{
+    const clip={...video,alt_text:'A flower opening'};
+    const other={type:'video',formats:[{bitrate:100,url:'https://video.twimg.com/ext_tw_video/456/vid/grass.mp4'}]};
+    const fields={media:{all:[clip]},quote:{...quote,author:main.author,media:{all:[other]}}};
+    const payload=await preview(fields,undefined,black);
+    assert.equal(payload.files.length,1);
+    assert.deepEqual(payload.components.map(c=>c.type),[ComponentType.MediaGallery,ComponentType.MediaGallery,ComponentType.TextDisplay]);
+    const [card,gallery,links]=payload.components;
+    assert.equal(card.items[0].description,'Ridge @ridge\nVideo 1\nThe view at six.\n\nQuoting Ridge @ridge\nVideo 2\nMorning!');
+    assert.deepEqual(gallery.items.map(i=>i.media.url),[clip.url,other.formats[0].url]);
+    assert.deepEqual(gallery.items.map(i=>i.description),['Video 1 · Post\nA flower opening','Video 2 · Quote']);
+    assert.match(links.content,/View post.*status\/101.*View quote.*status\/125/);
+    const message=timelineMessage(payload);
+    assert.deepEqual(getImageURLsFromMessage(message),[]);
+    const source=await twitterPostFromMessage(message,async endpoint=>{
+        assert.equal(endpoint,'https://api.fxtwitter.com/2/status/101');
+        return response({media:{videos:[clip]}});
+    });
+    assert.equal(source.clip.clip_url,clip.url);
+    const hidden=await preview({...fields,quote:{...fields.quote,possibly_sensitive:true}},undefined,black);
+    assert.deepEqual(hidden.components[1].items.map(i=>i.spoiler),[false,true]);
+    const original=await preview(fields);
+    assert.equal(original.files.length,2);
+    assert.deepEqual(original.components[0].components.map(c=>c.items?.length),[1,1,1,1,undefined]);
+});
+
+test('unpaired clips, GIFs, multiple attachments and long captions stay with their own galleries',async()=>{
+    const other={...video,url:'https://video.twimg.com/ext_tw_video/456/vid/grass.mp4'};
+    for(const [text,items] of [[main.text,[]],[main.text,[{...gif,type:'video'}]],
+        [main.text,[photo,other]],['Over the hills. '.repeat(35),[other]]]) {
+        const quoted={...quote,text,media:{all:items}};
+        const result=await preview({text,media:{all:[video]},quote:quoted},undefined,black);
+        assert.equal(result.files.length,2);
+        assert.equal(result.components[1].items[0].media.url,video.url);
+        assert.equal(result.components[3].items?.length??0,items.length);
+        for(const file of result.files) assert.doesNotMatch(file.description,/Video [12]/);
+    }
+});
+
 test('text-only quotes share a compact PNG with a single source footer',async()=>{
     const result=await preview({quote});
     const [card]=result.components;

@@ -5,6 +5,7 @@ import {PreviewError} from './post.mjs';
 
 const prefix = 'https://pbs.twimg.com/media/landscape-';
 const flower = 'https://video.twimg.com/demo/flower.mp4';
+const rabbit = 'https://video.twimg.com/demo/rabbit.mp4';
 const gif = 'https://video.twimg.com/tweet_video/marmot.mp4';
 
 function fixture(sample) {
@@ -25,7 +26,11 @@ function fixture(sample) {
     main.quote.author.verification = {verified:true,type:'organization'};
     Object.assign(main,{replies:4,reposts:0,likes:71});
   }
-  if (sample.key === 'film') {
+  if (sample.key === 'clips') {
+    main.media.all = [{type:'video',url:rabbit,alt_text:'A rabbit in the grass'}];
+    main.quote.media.all = [{type:'video',url:flower,alt_text:'A flower in the breeze'}];
+    main.quote.author.verification = main.author.verification;
+  } else if (sample.key === 'film') {
     main.card = {url:'https://example.org/?trail=wildflowers'};
     main.media.all = [{type:'video',url:flower,alt_text:'A flower in the breeze'}];
   } else if (sample.key === 'motion') {
@@ -80,8 +85,13 @@ export async function hybridCard({sample, status, theme, assets}) {
         item.owner = url.includes('x-caption-0-1-') ? 1 : 0;
       } else if (sample) {
         if (url.startsWith(prefix) || url.endsWith('/thread.png')) item.media.url = '/'+url.split('/').at(-1);
-        else if (url === flower) item.media.url = assets.has('/flower.mp4') ? '/flower.mp4'
-          : 'https://developer.mozilla.org/shared-assets/videos/flower.mp4';
+        else if (url === flower || url === rabbit) {
+          const path = new URL(url).pathname.slice('/demo'.length);
+          item.media.url = assets.has(path) ? path : url === flower
+            ? 'https://developer.mozilla.org/shared-assets/videos/flower.mp4'
+            : 'https://www.w3schools.com/html/mov_bbb.mp4';
+          item.owner = status.media.all.some(m=>m.url===url) ? 0 : 1;
+        }
         else if (url === 'https://gif.fxtwitter.com/tweet_video/marmot.webp') item.media.url = '/marmot.gif';
         else throw new Error('Unexpected fixture media');
       }

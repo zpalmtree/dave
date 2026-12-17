@@ -79,6 +79,10 @@ export async function samples(assets) {
       example('sets','Two sets of photos','Sunrise and sunset from camp.',[0,4],'Four stops on the way there.',[1,2,5,3]),
     ],
     media:[
+      {key:'clips',title:'Two videos from the same author',post:{
+        ...author(ridge,'A visitor showed up on the trail just after we stopped filming the flowers.',[]),
+        quote:author(ridge,'The first flowers opened this morning, just past the bend in the trail.',[]),
+      }},
       example('film','Video and link','The first blooms on the trail.',[],'Where should we look this week?',[]),
       example('motion','GIF inside the quote','Found my new alarm clock.',[],'Good morning from the lookout.',[]),
       example('hidden','Spoiler and quoted photo','A surprise behind the trees.',[1],'Just past the boathouse.',[3]),
