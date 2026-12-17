@@ -18,6 +18,7 @@ import {
 } from './Utilities.js';
 import { startGitHubCommitWatch } from './GitHubCommitWatch.js';
 import { startCodexResetWatch } from './CodexResetWatch.js';
+import { startStreamWatch } from './StreamWatch.js';
 import { getDiscordLoginRetryDelay, isDisallowedIntentsError } from './DiscordRetry.js';
 
 import {
@@ -159,6 +160,7 @@ function createDiscordClient(db: sqlite3.Database, messageContent = true): { cli
         startQwenImageService(client);
         startGitHubCommitWatch(client);
         startCodexResetWatch(client);
+        startStreamWatch(client, config.god);
 
     });
 
