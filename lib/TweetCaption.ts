@@ -1,9 +1,10 @@
 import { createCanvas, loadImage, Path2D, type Image, type SKRSContext2D } from 'canvas';
 import fetch from 'node-fetch';
+import { badge, drawEngagement, timelineDate, type Verification, type Engagement } from './TweetTimeline.js';
 
 export const colors = {
     discord: {paper:'#393a41', quote:'#323339', ink:'#f2f3f5', body:'#e2e3e7', quiet:'#76aff6', edge:'#505158'},
-    dark:  {paper:'#000000', quote:'#101214', body:'#e7e9ea', ink:'#e7e9ea', quiet:'#90989f', edge:'#2f3336'},
+    dark:  {paper:'#000000', quote:'#000000', body:'#e7e9ea', ink:'#e7e9ea', quiet:'#71767b', edge:'#2f3336'},
     light: {paper:'#ffffff', quote:'#f6f8fa', body:'#0f1419', ink:'#0f1419', quiet:'#536471', edge:'#cfd9de'},
 };
 // X mark from Simple Icons 13.21.0, icons/x.svg
@@ -62,6 +63,9 @@ interface Caption {
     title?: string;
     text: string;
     quoted: boolean;
+    created?: number;
+    verification?: Verification;
+    engagement?: Engagement;
 }
 
 async function loadAvatar(url: string): Promise<Image | null> {
@@ -70,103 +74,170 @@ async function loadAvatar(url: string): Promise<Image | null> {
     return loadImage(await response.buffer());
 }
 
-// The Discord container already supplies the outer padding and border. Use
-// one line for the byline, and reserve the inset surface for the quote.
-const width = 482;
-const scale = 2;
+// Logical CSS pixels, measured on the desktop timeline. The outer avatar
+// has its own column. A quoted post shares the body column and wraps a
+// smaller avatar and byline inside a 1px outline.
+const timelineWidth = 598, compactWidth = 482, column = 64, rightPad = 16, scale = 2;
 
-function layout(ctx: SKRSContext2D, part: Caption) {
-    const inset = part.quoted ? 12 : 5;
-    const available = width - inset * 2;
-    const size = part.quoted ? 14 : 15;
-    const avatarSize = part.quoted ? 21 : 26;
-    const top = part.quoted ? 10 : 4;
+function layout(ctx: SKRSContext2D, part: Caption, timeline: boolean) {
+    const { quoted } = part;
+    const width = timeline ? timelineWidth : compactWidth;
+    const inset = timeline ? (quoted ? column + 13 : column) : (quoted ? 12 : 5);
+    const right = width - (timeline ? rightPad + (quoted ? 13 : 0) : inset);
+    const size = timeline || !quoted ? 15 : 14;
+    const avatarSize = timeline ? (quoted ? 24 : 40) : (quoted ? 21 : 26);
+    const top = timeline ? (quoted ? 13 : 12) : (quoted ? 10 : 4);
     ctx.font = font(size, true);
-    const headline = lines(ctx, part.title ?? '', available);
+    const headline = lines(ctx, part.title ?? '', right - inset);
     ctx.font = font(size);
-    const body = lines(ctx, part.text, available);
-    const lead = size + 4;
-    const rowHeight = (line: string) => line ? lead : Math.ceil(lead / 2);
+    // Match Chirp's average text advance with the server's sans-serif font.
+    ctx.letterSpacing = timeline ? '0.18px' : '0px';
+    const body = lines(ctx, part.text, right - inset);
+    ctx.letterSpacing = '0px';
+    const lead = timeline ? 20 : size + 4;
+    const rowHeight = (line: string) => (timeline || line) ? lead : Math.ceil(lead / 2);
     const rows = [...headline, ...body];
     const gap = headline.length && body.length ? 4 : 0;
-    const start = top + avatarSize + (rows.length ? 6 : 0);
-    const height = start + rows.reduce((sum, line) => sum + rowHeight(line), 0) + gap + top;
+    const start = timeline ? (quoted ? top + avatarSize + 4 : top + 22) : top + avatarSize + (rows.length ? 6 : 0);
+    const bottom = rows.length ? start + rows.reduce((sum, line) => sum + rowHeight(line), 0) + gap : top + avatarSize;
+    const height = Math.max(top + avatarSize, bottom) + top;
     const byline = [part.name, part.handle && '@' + part.handle].filter(Boolean).join(' ') || 'X post';
-    const alt = [(part.quoted ? 'Quoting ' : '') + byline, part.title, part.text].filter(Boolean).join('\n');
-    return { part, alt, inset, size, avatarSize, top, headline, body, rowHeight, gap, start, height };
+    const alt = [(quoted ? 'Quoting ' : '') + byline, part.title, part.text].filter(Boolean).join('\n');
+    return { part, alt, inset, size, avatarSize, top, headline, body, rowHeight, gap, start, height, width, right, timeline };
+}
+
+function timelineByline(ctx: SKRSContext2D, block: ReturnType<typeof layout>) {
+    const { part, inset, right, top } = block;
+    const { name, handle, quoted, verification } = part;
+    const x = quoted ? inset + 28 : inset;
+    const center = top + (quoted ? 12 : 10);
+    const date = timelineDate(part.created);
+    const suffix = date ? ' · ' + date : '';
+    const verified = verification?.verified === true;
+    const user = name && handle ? '@' + handle : '';
+    ctx.font = font(15);
+    const end = right - (quoted ? 0 : 28);
+    const dateWidth = ctx.measureText(suffix).width;
+    const reserve = Math.min(ctx.measureText(user).width, 150) + dateWidth + (verified ? 21 : 0) + 4;
+    ctx.font = font(15, true);
+    ctx.fillStyle = colors.dark.ink;
+    const display = cut(ctx, name || (handle ? '@' + handle : 'X post'), end - x - reserve);
+    ctx.fillText(display, x, center + 5);
+    let next = x + ctx.measureText(display).width;
+    if (verified) {
+        badge(ctx, next + 2, center, verification.type);
+        next += 21;
+    }
+    ctx.font = font(15);
+    ctx.fillStyle = colors.dark.quiet;
+    if (user) next += 4;
+    ctx.fillText(cut(ctx, user, end - next - dateWidth) + suffix, next, center + 5);
+    if (!quoted) {
+        for (const offset of [4, 9.5, 15]) {
+            ctx.beginPath();
+            ctx.arc(right - offset, center, 1.55, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    }
 }
 
 function draw(ctx: SKRSContext2D, block: ReturnType<typeof layout>, avatar: Image | null, c: typeof colors.discord) {
-    const { part, inset, size, avatarSize, top, headline, body, rowHeight, gap, start, height } = block;
+    const { part, inset, size, avatarSize, top, headline, body, rowHeight, gap, start, height, width, timeline } = block;
     const { quoted, name, handle } = part;
-    if (quoted) {
+    if (quoted && timeline) {
+        ctx.beginPath();
+        ctx.roundRect(column + .5, .5, width - column - rightPad - 1, height - 1, 16);
+        ctx.strokeStyle = c.edge;
+        ctx.stroke();
+    } else if (quoted) {
         ctx.beginPath();
         ctx.roundRect(0, 0, width, height, 10);
         ctx.fillStyle = c.quote;
         ctx.fill();
     }
+    const avatarX = timeline && !quoted ? 16 : inset;
     const r = avatarSize / 2;
     const center = top + r;
     ctx.save();
     ctx.beginPath();
-    ctx.arc(inset + r, center, r, 0, Math.PI * 2);
+    ctx.arc(avatarX + r, center, r, 0, Math.PI * 2);
     ctx.clip();
     if (avatar?.width && avatar.height) {
         const crop = Math.min(avatar.width, avatar.height);
-        ctx.drawImage(avatar, (avatar.width-crop)/2, (avatar.height-crop)/2, crop, crop, inset, top, avatarSize, avatarSize);
+        ctx.drawImage(avatar, (avatar.width-crop)/2, (avatar.height-crop)/2, crop, crop, avatarX, top, avatarSize, avatarSize);
     } else {
         ctx.fillStyle = c.edge;
-        ctx.fillRect(inset, top, avatarSize, avatarSize);
+        ctx.fillRect(avatarX, top, avatarSize, avatarSize);
         ctx.fillStyle = c.ink;
         ctx.font = font(12, true);
         ctx.textAlign = 'center';
-        ctx.fillText([...(name || handle || 'X')][0], inset + r, center + 4);
+        ctx.fillText([...(name || handle || 'X')][0], avatarX + r, center + 4);
     }
     ctx.restore();
 
-    const x = inset + avatarSize + 7;
-    const right = width - inset - (quoted ? 0 : 26);
-    const label = name || (handle ? '@' + handle : 'X post');
-    ctx.font = font(quoted ? 13.5 : 14.5, true);
-    const display = cut(ctx, label, right - x - (name && handle ? 125 : 0));
-    ctx.fillStyle = c.ink;
-    ctx.fillText(display, x, center + 5);
-    if (name && handle) {
-        const next = x + ctx.measureText(display).width + 6;
-        ctx.fillStyle = c === colors.discord ? '#b5b8c1' : c.quiet;
-        ctx.font = font(13);
-        ctx.fillText(cut(ctx, '@' + handle, right - next), next, center + 5);
-    }
-    if (!quoted) {
-        ctx.save();
-        ctx.translate(width - inset - 16, center - 8);
-        ctx.scale(2/3, 2/3);
+    if (timeline) {
+        timelineByline(ctx, block);
+    } else {
+        const x = inset + avatarSize + 7;
+        const right = width - inset - (quoted ? 0 : 26);
+        const label = name || (handle ? '@' + handle : 'X post');
+        ctx.font = font(quoted ? 13.5 : 14.5, true);
+        const display = cut(ctx, label, right - x - (name && handle ? 125 : 0));
         ctx.fillStyle = c.ink;
-        ctx.fill(mark);
-        ctx.restore();
+        ctx.fillText(display, x, center + 5);
+        if (name && handle) {
+            const next = x + ctx.measureText(display).width + 6;
+            ctx.fillStyle = c === colors.discord ? '#b5b8c1' : c.quiet;
+            ctx.font = font(13);
+            ctx.fillText(cut(ctx, '@' + handle, right - next), next, center + 5);
+        }
+        if (!quoted) {
+            ctx.save();
+            ctx.translate(width - inset - 16, center - 8);
+            ctx.scale(2/3, 2/3);
+            ctx.fillStyle = c.ink;
+            ctx.fill(mark);
+            ctx.restore();
+        }
     }
     let y = start + size;
     ctx.fillStyle = quoted ? c.body : c.ink;
     for (const rows of [headline, body]) {
         ctx.font = font(size, rows === headline);
+        ctx.letterSpacing = timeline && rows === body ? '0.18px' : '0px';
         for (const line of rows) {
-            ctx.fillText(line, inset, y);
+            if (timeline && /[@#]/.test(line)) {
+                let x = inset;
+                for (const token of line.split(/((?<![\w@#])(?:@\w{1,30}\b|#[\p{L}\p{N}_]+))/u)) {
+                    ctx.fillStyle = /^[@#]/.test(token) ? '#1d9bf0' : c.body;
+                    ctx.fillText(token, x, y);
+                    x += ctx.measureText(token).width;
+                }
+                ctx.fillStyle = c.body;
+            } else {
+                ctx.fillText(line, inset, y);
+            }
             y += rowHeight(line);
         }
         y += gap;
     }
 }
 
-// A text-only quote shares the parent image. When there is media, each
-// caption stays directly above its own native Discord gallery.
+// Merge consecutive bylines where possible. Native media always follows
+// its owner's text, whether the quote is nested or in a separate caption.
 export async function renderTweetCaption(part: Caption, options: CaptionOptions, nested?: Caption) {
     if (part.text.length + (nested?.text.length ?? 0) > 1024) return null;
+    const timeline = options.theme === 'dark';
+    const width = timeline ? timelineWidth : compactWidth;
     const canvas = createCanvas(width * scale, 2);
     const ctx = canvas.getContext('2d');
-    const blocks = (nested ? [part, nested] : [part]).map(p => layout(ctx, p));
+    const blocks = (nested ? [part, nested] : [part]).map(p => layout(ctx, p, timeline));
     const alt = blocks.map(b => b.alt).join('\n\n');
-    const gap = 8;
-    const height = blocks.reduce((total, b) => total + b.height, 0) + (nested ? gap : 0);
+    const gap = timeline ? 0 : 8;
+    const footer = timeline && part.engagement;
+    const topPad = timeline && part.quoted ? 12 : 0;
+    const height = blocks.reduce((total, b) => total + b.height, topPad) + (nested ? gap : 0)
+        + (timeline && (nested || part.quoted) ? 12 : 0) + (footer ? 32 : 0);
     if (alt.length > 1024 || height > 640) return null;
 
     const avatars = await Promise.all(blocks.map(({ part: { avatar } }) =>
@@ -177,9 +248,13 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     ctx.scale(scale, scale);
     ctx.fillStyle = c.paper;
     ctx.fillRect(0, 0, width, height);
+    ctx.translate(0, topPad);
     for (const [index, block] of blocks.entries()) {
+        ctx.save();
         draw(ctx, block, avatars[index], c);
+        ctx.restore();
         ctx.translate(0, block.height + gap);
     }
+    if (footer) drawEngagement(ctx, footer, c.quiet, column, nested ? 12 : 0, width - column - rightPad);
     return { buffer: await canvas.encode('png'), alt };
 }

@@ -15,6 +15,15 @@ function fixture(sample) {
   }
   const main = status(sample.post,'122');
   main.quote = status(sample.post.quote,'125');
+  main.created_timestamp = Date.parse('2026-09-12T16:00:00Z')/1000;
+  main.quote.created_timestamp = main.created_timestamp - 86400;
+  main.author.verification = {verified:true,type:'individual'};
+  Object.assign(main,{replies:18,reposts:49,likes:1320});
+  if (sample.key==='short') {
+    delete main.author.verification;
+    main.quote.author.verification = {verified:true,type:'organization'};
+    Object.assign(main,{replies:4,reposts:0,likes:71});
+  }
   if (sample.key === 'film') {
     main.card = {url:'https://example.org/?trail=wildflowers'};
     main.media.all = [{type:'video',url:flower,alt_text:'A flower in the breeze'}];
@@ -45,14 +54,16 @@ export async function hybridCard({sample, status, theme, assets}) {
     if (sample) assets.set(path,file.attachment);
     paths.set('attachment://'+file.name,path);
   }
-  const card = message.components[0];
-  for (const part of card.components) {
+  const first = message.components[0];
+  const components = first.type === ComponentType.Container ? first.components : message.components;
+  for (const part of components) {
     if (part.type !== ComponentType.MediaGallery) continue;
     for (const item of part.items) {
       const url = item.media.url;
       if (paths.has(url)) {
         item.media.url = paths.get(url);
         item.caption = true;
+        item.owner = url.includes('x-caption-0-1-') ? 1 : 0;
       } else if (sample) {
         if (url.startsWith(prefix)) item.media.url = '/'+url.split('/').at(-1);
         else if (url === flower) item.media.url = assets.has('/flower.mp4') ? '/flower.mp4'
@@ -62,5 +73,5 @@ export async function hybridCard({sample, status, theme, assets}) {
       }
     }
   }
-  return card.components;
+  return components;
 }

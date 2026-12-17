@@ -11,6 +11,7 @@ import { isTwitterGifVideoUrl } from './GifVideo.js';
 import { recordTokenSpend } from './TokenSpend.js';
 import { isTwitterImageUrl, isTwitterVideoUrl } from './TwitterVideo.js';
 import type { CaptionOptions } from './TweetCaption.js';
+import type { Verification } from './TweetTimeline.js';
 
 export interface TweetLink {
     id: string;
@@ -104,7 +105,7 @@ interface Post {
     id: string;
     text?: string;
     lang?: string | null;
-    author?: { name?: string; screen_name?: string; avatar_url?: string };
+    author?: { name?: string; screen_name?: string; avatar_url?: string; verification?: Verification };
     replies?: number;
     reposts?: number;
     likes?: number;
@@ -717,19 +718,29 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
             const caption = {
                 name, handle: user === 'i' ? '' : user, avatar, title: part.title,
                 text: part.imageText, quoted: part.quoted,
+                created: part.post.created_timestamp, verification: part.post.author?.verification,
             };
             return { caption, media, source: sourceLine(part, postUrl) };
         });
         const footer = '-# ' + sections.map(section => section.source).join('  ·  ');
         length += footer.length;
         if (length > 4000) return null;
-        // Keep two independent captions if a combined image would exceed
-        // Discord's alt text limit, or if either author owns a gallery.
-        const combined = sections.length === 2 && sections.every(s => !s.media.length)
-            ? await renderTweetCaption(sections[0].caption, options, sections[1].caption) : null;
-        const images = combined ? [combined] : await Promise.all(sections.map(s => renderTweetCaption(s.caption, options)));
-        for (const [i, image] of images.entries()) {
+        // A gallery from the parent must sit between the two authors. When
+        // only the quote has media, its gallery can follow one timeline image.
+        const parent = sections[0], quote = sections[1];
+        const combine = quote && !parent.media.length && (options.theme === 'dark' || !quote.media.length);
+        const { replies, reposts, likes } = parts[0].post;
+        // The interaction row belongs below the entire post, never above a gallery.
+        const engagement = !parent.media.length && !quote?.media.length ? { replies, reposts, likes } : undefined;
+        const whole = combine
+            ? await renderTweetCaption({ ...parent.caption, engagement }, options, quote.caption) : null;
+        const images = whole ? [whole] : await Promise.all(sections.map(s => renderTweetCaption({
+            ...s.caption, engagement: parts[0].post.quote ? undefined : engagement,
+        }, options)));
+        for (const [indexInPost, image] of images.entries()) {
             if (!image) return null;
+            // Replies resolve the media owner from this filename.
+            const i = whole && quote.media.length ? 1 : indexInPost;
             const { media } = sections[i];
             const name = `x-caption-${index}-${i}-${parts[i].post.id}.png`;
             files.push(new AttachmentBuilder(image.buffer, { name, description: image.alt }));
@@ -747,7 +758,10 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
             card.addTextDisplayComponents(new TextDisplayBuilder().setContent(notice));
         }
         card.addTextDisplayComponents(new TextDisplayBuilder().setContent(footer));
-        components.push(card.toJSON());
+        // Top-level galleries avoid a grey Discord container around the black timeline.
+        const json = card.toJSON();
+        if (options.theme === 'dark') components.push(...json.components);
+        else components.push(json);
     }
     return { flags: MessageFlags.IsComponentsV2 as const, files, components, allowedMentions: { parse: [] as never[] } };
 }

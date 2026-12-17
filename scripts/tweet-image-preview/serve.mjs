@@ -11,7 +11,7 @@ import {samples} from './samples.mjs';
 const file = path => readFileSync(new URL(path,import.meta.url));
 const rev = execFileSync('git',['rev-parse','--short','HEAD'],{cwd:new URL('.',import.meta.url),encoding:'utf8'}).trim();
 const hash = createHash('sha256');
-for (const path of ['../../dist/TweetCaption.js','../../dist/TweetTranslation.js','hybrid.mjs','render.mjs','post.mjs','samples.mjs','serve.mjs','index.html']) hash.update(file(path));
+for (const path of ['../../dist/TweetCaption.js','../../dist/TweetTimeline.js','../../dist/TweetTranslation.js','hybrid.mjs','render.mjs','post.mjs','samples.mjs','serve.mjs','index.html']) hash.update(file(path));
 const build = rev+' · '+hash.digest('hex').slice(0,8);
 const themes = {discord:'Discord',dark:'Black',light:'Light'};
 

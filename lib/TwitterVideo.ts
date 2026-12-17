@@ -56,13 +56,14 @@ export function isTweetCaption(message: MessageWithLinks, name?: string | null) 
 
 // The caption filename carries the owner's post ID. This works with both the
 // single footer and earlier messages that placed links between galleries.
-function captionSources(card: ContainerComponent) {
-    const galleries = card.components.flatMap(part => {
+type PreviewPart = ContainerComponent['components'][number] | Message['components'][number];
+function captionSources(parts: readonly PreviewPart[]) {
+    const galleries = parts.flatMap(part => {
         if (part.type !== ComponentType.MediaGallery) return [];
         const caption = /\/x-caption-\d+-[01]-(\d{1,20})\.png(?:\?|$)/.exec(part.items[0]?.media.url);
         return [{ captionId: caption?.[1], items: part.items }];
     });
-    return card.components.flatMap(part => {
+    return parts.flatMap(part => {
         if (part.type !== ComponentType.TextDisplay || !/^-# \[View (post|quote)\]\(/.test(part.content)) return [];
         const sources = part.content.matchAll(/\[View (?:post|quote)\]\((https:\/\/x\.com\/\w+\/status\/\d+)\)/g);
         return [...sources].flatMap(([, url]) => {
@@ -76,9 +77,28 @@ function captionSources(card: ContainerComponent) {
     });
 }
 
+// Black timeline cards use top-level galleries. Each footer ends one post,
+// including its quote, even when several links were pasted together.
+function previewCards(message: MessageWithLinks) {
+    const cards: (readonly PreviewPart[])[] = [];
+    let pending: PreviewPart[] = [];
+    for (const part of message.components ?? []) {
+        if (part.type === ComponentType.Container) {
+            cards.push(part.components);
+            pending = [];
+        } else if (part.type === ComponentType.MediaGallery) {
+            pending.push(part);
+        } else if (part.type === ComponentType.TextDisplay && part.content.startsWith('-# [View post](') && pending.length) {
+            cards.push([...pending, part]);
+            pending = [];
+        }
+    }
+    return cards;
+}
+
 export function tweetPreviewImages(message: MessageWithLinks) {
     if (!message.author?.id || message.author.id !== message.client?.user?.id) return [];
-    return (message.components ?? []).flatMap(card => card.type !== ComponentType.Container ? [] :
+    return previewCards(message).flatMap(card =>
         captionSources(card).flatMap(({items}) => items.filter(item => !item.spoiler && isTwitterImageUrl(item.media.url))
             .map(item => item.media.url)));
 }
@@ -88,8 +108,7 @@ export function tweetPreviewImages(message: MessageWithLinks) {
 function previewLinks(message: MessageWithLinks): TwitterPostLink[] {
     if (!message.author?.id || message.author.id !== message.client?.user?.id) return [];
     const links: TwitterPostLink[] = [];
-    for (const card of message.components ?? []) {
-        if (card.type !== ComponentType.Container) continue;
+    for (const card of previewCards(message)) {
         const sources = captionSources(card);
         if (sources.length) {
             links.push((sources.find(source => source.items.length) ?? sources[0]).link);
@@ -97,8 +116,8 @@ function previewLinks(message: MessageWithLinks): TwitterPostLink[] {
         }
         // In both the old divided cards and the new block quotes, the caption
         // immediately before the first gallery identifies its owner.
-        const gallery = card.components.findIndex(c => c.type === ComponentType.MediaGallery);
-        let heading = card.components[Math.max(0, gallery - 1)];
+        const gallery = card.findIndex(c => c.type === ComponentType.MediaGallery);
+        let heading = card[Math.max(0, gallery - 1)];
         // Cards with an avatar wrap the same byline in a section.
         if (heading?.type === ComponentType.Section) heading = heading.components[0];
         if (heading?.type !== ComponentType.TextDisplay) continue;
