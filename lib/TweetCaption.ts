@@ -94,16 +94,50 @@ export async function loadPostPhoto(url: string, size: 'medium' | 'large' = 'lar
 // smaller avatar and byline inside a 1px outline.
 const timelineWidth = 598, compactWidth = 482, column = 64, rightPad = 16, scale = 2;
 const tileGap = 2;
+const pagePad = 12;
 
-function photoGrid(images: Image[], available: number, thumbnail: boolean) {
+// Look for repeated lines of high-contrast strokes separated by plain rows.
+// Sampling a small copy keeps this local and independent of language or OCR.
+function hasTextRows({ image }: { image: Image }) {
+    const ratio = Math.min(1, 640 / Math.max(image.width, image.height));
+    const w = Math.round(image.width * ratio), h = Math.round(image.height * ratio);
+    if (w < 120 || h < 60) return false;
+    const ctx = createCanvas(w, h).getContext('2d');
+    ctx.drawImage(image, 0, 0, w, h);
+    const { data } = ctx.getImageData(0, 0, w, h);
+    let lines = 0, run = 0, gaps = 0;
+    for (let y = 0; y < h; y++) {
+        let dark = 0, light = 0, edges = 0, last = 0;
+        for (let x = 0; x < w; x++) {
+            const i = (y * w + x) * 4;
+            const value = (data[i] + 2 * data[i + 1] + data[i + 2]) / 4;
+            if (value > 225) light++;
+            else if (value < 45) dark++;
+            const tone = value > 185 ? 1 : value < 125 ? -1 : 0;
+            if (tone && last && tone !== last) edges++;
+            if (tone) last = tone;
+        }
+        const background = Math.max(light, dark) / w;
+        if (background > .75 && edges < 6) gaps++;
+        run = background > .4 && edges >= Math.max(12, w / 20) ? run + 1 : 0;
+        if (run === 2) lines++;
+        if (lines >= 3 && gaps >= h * .1) return true;
+    }
+    return false;
+}
+
+function photoGrid(images: Image[], available: number, thumbnail: boolean, stacked: boolean) {
     const [first, second] = images.map(image => image.width / image.height);
     const width = thumbnail ? Math.max(1, Math.round(Math.min(148, 112 * first))) : available;
-    let height = 0;
+    let height = 0, pageBreak = 0;
     let split = Math.floor((width - tileGap) / 2);
     if (images.length === 1) {
         height = Math.max(1, Math.round(width / first));
+    } else if (images.length === 2 && stacked) {
+        pageBreak = Math.max(1, Math.round(width / first)) + pagePad;
+        height = pageBreak + pagePad + Math.max(1, Math.round(width / second));
     } else if (images.length === 2) {
-        // Use proportional columns for screenshots. Bound extreme aspect ratios
+        // Use proportional columns for photos. Bound extreme aspect ratios
         // so a panorama or a tall scan cannot squeeze the other photo out.
         const fraction = Math.max(.3, Math.min(.7, first / (first + second)));
         split = Math.round((width - tileGap) * fraction);
@@ -111,17 +145,17 @@ function photoGrid(images: Image[], available: number, thumbnail: boolean) {
     } else if (images.length) {
         height = Math.round(width * 9 / 16);
     }
-    return { images, width, height, split };
+    return { images, width, height, split, pageBreak };
 }
 
-function layout(ctx: SKRSContext2D, part: Caption, timeline: boolean, detail: boolean, thumbnail: boolean) {
+function layout(ctx: SKRSContext2D, part: Caption, timeline: boolean, detail: boolean, thumbnail: boolean, stacked: boolean) {
     const { quoted } = part;
     const width = timeline ? timelineWidth : compactWidth;
     const left = detail ? 16 : column;
     const inset = timeline ? (quoted ? left + 13 : left) : (quoted ? 12 : 5);
     const edge = width - (timeline ? rightPad + (quoted ? 13 : 0) : inset);
     const photos = part.photos ?? [];
-    const grid = photoGrid(photos.map(p => p.image), edge - inset, thumbnail);
+    const grid = photoGrid(photos.map(p => p.image), edge - inset, thumbnail, stacked);
     const right = edge - (thumbnail ? grid.width + 12 : 0);
     // Discord fits the whole PNG to the chat. Enlarge the type relative to
     // the card so it stays legible at the same displayed width.
@@ -150,19 +184,28 @@ function layout(ctx: SKRSContext2D, part: Caption, timeline: boolean, detail: bo
     const byline = [part.name, part.handle && '@' + part.handle].filter(Boolean).join(' ') || 'X post';
     const video = part.videoNumber ? 'Video ' + part.videoNumber : '';
     const labels = photos.map((p, i) => p.alt || (photos.length === 1 ? 'Photo' : 'Photo ' + (i + 1)));
-    const alt = [(quoted ? 'Quoting ' : '') + byline, video, part.title, part.text, ...labels].filter(Boolean).join('\n');
+    const attribution = (quoted ? 'Quoting ' : '') + byline;
+    const continuedAlt = grid.pageBreak ? [attribution, labels.pop()].join('\n') : '';
+    const alt = [attribution, video, part.title, part.text, ...labels].filter(Boolean).join('\n');
     return { part, alt, inset, size, avatarSize, top, headline, body, rowHeight, gap, start, height, width,
-        right, timeline, detail, left, grid, photoX, photoY, video };
+        right, timeline, detail, left, grid, photoX, photoY, video, continuedAlt };
 }
 
 function drawPhotos(ctx: SKRSContext2D, block: ReturnType<typeof layout>, border: string) {
-    const { images, width, height, split } = block.grid;
+    const { images, width, height, split, pageBreak } = block.grid;
     ctx.save();
     ctx.translate(block.photoX, block.photoY);
+    ctx.imageSmoothingQuality = 'high';
+    if (pageBreak) {
+        // All four edges of a screenshot can carry text. No clip, stroke or source crop.
+        ctx.drawImage(images[0], 0, 0, width, pageBreak - pagePad);
+        ctx.drawImage(images[1], 0, pageBreak + pagePad, width, height - pageBreak - pagePad);
+        ctx.restore();
+        return;
+    }
     ctx.beginPath();
     ctx.roundRect(0, 0, width, height, 16);
     ctx.clip();
-    ctx.imageSmoothingQuality = 'high';
     const row = Math.floor((height - tileGap) / 2);
     for (const [i, image] of images.entries()) {
         if (images.length === 1) {
@@ -174,8 +217,14 @@ function drawPhotos(ctx: SKRSContext2D, block: ReturnType<typeof layout>, border
         const x = right ? split + tileGap : 0, y = i >= 2 ? row + tileGap : 0;
         const w = right ? width - x : split;
         const h = full || y > 0 ? height - y : row;
-        const s = Math.min(image.width / w, image.height / h);
-        ctx.drawImage(image, (image.width - w*s)/2, (image.height - h*s)/2, w*s, h*s, x, y, w, h);
+        if (images.length === 2) {
+            const fit = Math.min(w / image.width, h / image.height);
+            const dw = image.width * fit, dh = image.height * fit;
+            ctx.drawImage(image, x + (w - dw)/2, y + (h - dh)/2, dw, dh);
+        } else {
+            const s = Math.min(image.width / w, image.height / h);
+            ctx.drawImage(image, (image.width - w*s)/2, (image.height - h*s)/2, w*s, h*s, x, y, w, h);
+        }
     }
     ctx.strokeStyle = border;
     ctx.lineWidth = 2;
@@ -320,10 +369,12 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     if (part.text.length + (nested?.text.length ?? 0) > 1024) return null;
     const timeline = options.theme === 'dark';
     const width = timeline ? timelineWidth : compactWidth;
-    const canvas = createCanvas(width * scale, 2);
-    const ctx = canvas.getContext('2d');
+    const ctx = createCanvas(1, 1).getContext('2d');
     const parts = nested ? [part, nested] : [part];
     const hasPhoto = parts.some(p => p.photos?.length);
+    // One break keeps the existing two-attachment budget per link. Discord
+    // can scale each panel independently instead of shrinking a very tall PNG.
+    const stacked = timeline ? parts.find(p => p.photos?.length === 2 && p.photos.some(hasTextRows)) : undefined;
     // A full second photograph below a gallery makes Discord shrink the text.
     const quoteThumbnail = (part.photos?.length ?? 0) > 1 && nested?.photos?.length === 1 && !!nested.text;
     const maxHeight = hasPhoto ? 1500 : 640;
@@ -332,46 +383,64 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     const topPad = timeline && part.quoted ? 12 : 0;
     const bottomPad = timeline && (nested || part.quoted) ? 12 : 0;
     const measure = (detail: boolean) => {
-        const blocks = parts.map(p => layout(ctx, p, timeline, detail, p.quoted && quoteThumbnail));
-        const content = blocks.reduce((total, b) => total + b.height, topPad + bottomPad + (nested ? gap : 0));
+        const blocks = parts.map(p => layout(ctx, p, timeline, detail, p.quoted && quoteThumbnail, p === stacked));
+        let content = topPad, pageBreak = 0;
+        for (const block of blocks) {
+            if (block.grid.pageBreak) pageBreak = content + block.photoY + block.grid.pageBreak;
+            content += block.height;
+        }
+        content += bottomPad + (nested ? gap : 0);
         const footerHeight = detail ? footer?.height ?? 0 : 32;
-        const visibleFooter = content + footerHeight <= maxHeight ? footer : undefined;
-        return { blocks, height: content + (visibleFooter ? footerHeight : 0), detail, visibleFooter };
+        const visibleFooter = content - pageBreak + footerHeight <= maxHeight ? footer : undefined;
+        return { blocks, height: content + (visibleFooter ? footerHeight : 0), detail, visibleFooter, pageBreak };
     };
     // Keep the stats in the same PNG as the post, even when Discord plays a
     // video below it. Long captions can still use the compact timeline layout.
     let measured = measure(timeline);
     if (footer && !hasPhoto && !measured.visibleFooter) measured = measure(false);
-    const { blocks, height, detail, visibleFooter } = measured;
-    const descriptions = blocks.map(b => b.alt);
-    const length = descriptions.join('\n\n').length;
-    if (length > 1024 || height > maxHeight) return null;
-    if (footer?.description && length + 1 + footer.description.length <= 1024) {
-        descriptions[0] += '\n' + footer.description;
+    const { blocks, height, detail, visibleFooter, pageBreak } = measured;
+    if (pageBreak > maxHeight || height - pageBreak > maxHeight) return null;
+    const descriptions: string[][] = [[]];
+    for (const block of blocks) {
+        descriptions[descriptions.length - 1].push(block.alt);
+        if (block.continuedAlt) descriptions.push([block.continuedAlt]);
     }
-    const alt = descriptions.join('\n\n');
+    if (footer?.description && descriptions[0].join('\n\n').length + 1 + footer.description.length <= 1024) {
+        descriptions[0][0] += '\n' + footer.description;
+    }
+    const labels = descriptions.map(lines => lines.join('\n\n'));
+    if (labels.some(s => s.length > 1024)) return null;
 
     const avatars = await Promise.all(blocks.map(({ part: { avatar } }) =>
         avatar && /^https:\/\/pbs\.twimg\.com\/profile_images\/(?:[\w-]+\/)*[\w-][\w.-]*$/.test(avatar)
             ? (options.avatar ?? loadAvatar)(avatar).catch(() => null) : null));
     const c = colors[options.theme ?? 'discord'];
-    canvas.height = height * scale;
-    ctx.scale(scale, scale);
-    ctx.fillStyle = c.paper;
-    ctx.fillRect(0, 0, width, height);
-    ctx.translate(0, topPad);
-    for (const [index, block] of blocks.entries()) {
-        ctx.save();
-        draw(ctx, block, avatars[index], c);
-        ctx.restore();
-        ctx.translate(0, block.height + gap);
+    const pages = [];
+    let start = 0;
+    for (const [index, alt] of labels.entries()) {
+        const end = index === 0 && pageBreak ? pageBreak : height;
+        const canvas = createCanvas(width * scale, (end - start) * scale);
+        const ctx = canvas.getContext('2d');
+        ctx.scale(scale, scale);
+        ctx.fillStyle = c.paper;
+        ctx.fillRect(0, 0, width, end - start);
+        ctx.translate(0, topPad - start);
+        for (const [i, block] of blocks.entries()) {
+            ctx.save();
+            draw(ctx, block, avatars[i], c);
+            ctx.restore();
+            ctx.translate(0, block.height + gap);
+        }
+        if (visibleFooter && detail) {
+            ctx.translate(0, bottomPad);
+            drawPostFooter(ctx, visibleFooter, 16, width - 32);
+        } else if (visibleFooter && part.engagement) {
+            drawEngagement(ctx, part.engagement, c.quiet, column, bottomPad, width - column - rightPad);
+        }
+        const buffer = await canvas.encode('png');
+        if (buffer.length > 8 * 1024 * 1024) return null;
+        pages.push({ buffer, alt });
+        start = end;
     }
-    if (visibleFooter && detail) {
-        ctx.translate(0, bottomPad);
-        drawPostFooter(ctx, visibleFooter, 16, width - 32);
-    } else if (visibleFooter && part.engagement) {
-        drawEngagement(ctx, part.engagement, c.quiet, column, bottomPad, width - column - rightPad);
-    }
-    const buffer = await canvas.encode('png');
-    return buffer.length <= 8 * 1024 * 1024 ? { buffer, alt } : null;
+    return pages;
 }

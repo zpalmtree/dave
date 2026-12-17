@@ -742,7 +742,7 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
     const files: AttachmentBuilder[] = [];
     const components = [];
     let length = 0;
-    for (const [index, parts] of results.entries()) {
+    for (const parts of results) {
         if (!parts) return null;
         const card = new ContainerBuilder();
         const sections = parts.map(part => {
@@ -781,14 +781,16 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
             whole = await renderTweetCaption(parent.caption, options, quote.caption);
         }
         const images = whole ? [whole] : await Promise.all(sections.map(s => renderTweetCaption(s.caption, options)));
-        for (const [indexInPost, image] of images.entries()) {
-            if (!image) return null;
+        for (const [indexInPost, pages] of images.entries()) {
+            if (!pages) return null;
             // Replies resolve the media owner from this filename.
             const i = whole && !parent.media.length && quote?.media.length ? 1 : indexInPost;
-            const name = `x-caption-${index}-${i}-${parts[i].post.id}.png`;
-            files.push(new AttachmentBuilder(image.buffer, { name, description: image.alt }));
-            const item = new MediaGalleryItemBuilder().setURL('attachment://' + name).setDescription(image.alt);
-            card.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(item));
+            for (const page of pages) {
+                const name = `x-caption-${files.length}-${i}-${parts[i].post.id}.png`;
+                files.push(new AttachmentBuilder(page.buffer, { name, description: page.alt }));
+                const item = new MediaGalleryItemBuilder().setURL('attachment://' + name).setDescription(page.alt);
+                card.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(item));
+            }
             if (whole && videoPair) {
                 const videos = galleries.map(([entry], index) => {
                     const label = index === 0 ? 'Video 1 · Post' : 'Video 2 · Quote';

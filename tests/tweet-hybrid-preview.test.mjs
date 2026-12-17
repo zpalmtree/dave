@@ -69,7 +69,11 @@ async function swatch(color,height=16) {
 async function cardPixels(result) {
     assert.equal(result.files.length,1);
     assert.deepEqual(result.components.map(c=>c.type),[ComponentType.MediaGallery,ComponentType.TextDisplay]);
-    const png=await loadImage(result.files[0].attachment);
+    return filePixels(result.files[0]);
+}
+
+async function filePixels(file) {
+    const png=await loadImage(file.attachment);
     const ctx=createCanvas(png.width,png.height).getContext('2d');
     ctx.drawImage(png,0,0);
     return {png,pixel:(x,y)=>Buffer.from(ctx.getImageData(2*x,2*y,1,1).data).toString('hex').slice(0,6)};
@@ -132,7 +136,7 @@ test('a photo stays with its author inside the post or quote and replies select 
     }
 });
 
-test('two screenshots stay above a quoted thumbnail and all originals are accessible in order',async()=>{
+test('two photos stay side by side above a quoted thumbnail with all originals accessible in order',async()=>{
     const third={...photo,url:'https://pbs.twimg.com/media/Third.png?name=orig',alt_text:'Trail map'};
     const urls=[photo.url+'?name=orig',second.url+'?name=orig',third.url];
     const images=await Promise.all([swatch('red',32),swatch('blue',32),swatch('lime')]);
@@ -151,6 +155,72 @@ test('two screenshots stay above a quoted thumbnail and all originals are access
     assert.match(result.files[0].description,/林晓东 @ridge.*321 views.*Quoting Notes.*Trail map/s);
     assert.match(result.components[1].content,/View post.*Image 1.*Image 2.*View quote.*Open quoted image.*example.org/);
     assert.deepEqual(getImageURLsFromMessage(timelineMessage(result)),urls);
+});
+
+async function article(edge,dark=false,height=400) {
+    const canvas=createCanvas(400,height);
+    const ctx=canvas.getContext('2d');
+    ctx.fillStyle=edge;
+    ctx.fillRect(0,0,400,height);
+    ctx.fillStyle=dark?'black':'white';
+    ctx.fillRect(4,4,392,height-8);
+    ctx.fillStyle=dark?'white':'black';
+    ctx.font='16px "Liberation Sans"';
+    for(let y=32;y<height-12;y+=28) ctx.fillText('A new walking route connects the two trails.',16,y);
+    return loadImage(canvas.toBuffer('image/png'));
+}
+
+test('article images use two full-width panels before the quote, including all four corners of each article',async()=>{
+    const next={...second,alt_text:'Update'};
+    const third={...photo,url:'https://pbs.twimg.com/media/Map.jpg',alt_text:'Trail map'};
+    const urls=[photo,next,third].map(p=>p.url+'?name=orig');
+    const images=await Promise.all([article('red'),article('blue'),swatch('lime')]);
+    const result=await preview({media:{all:[photo,next]},quote:{...quote,media:{all:[third]}}},undefined,
+        {...black,photo:async url=>images[urls.indexOf(url)]});
+    assert.deepEqual(result.components.map(c=>c.type),[ComponentType.MediaGallery,ComponentType.MediaGallery,ComponentType.TextDisplay]);
+    assert.deepEqual(result.files.map(f=>f.name),['x-caption-0-0-101.png','x-caption-1-0-101.png']);
+    const [a,b]=await Promise.all(result.files.map(filePixels));
+    for(const [panel,top,color] of [[a,101,'ff0000'],[b,12,'0000ff']]) {
+        assert.equal(panel.png.width,1196);
+        for(const x of [16,581]) for(const y of [top,top+565]) assert.equal(panel.pixel(x,y),color);
+    }
+    assert.equal(a.png.height,1358);
+    assert.equal(b.pixel(16,620),'2f3336');
+    assert.equal(b.pixel(500,630),'00ff00');
+    assert.match(result.files[0].description,/Ridge @ridge.*At dawn/s);
+    assert.doesNotMatch(result.files[0].description,/Update|Quoting/);
+    assert.match(result.files[1].description,/Ridge @ridge\nUpdate\n\nQuoting Notes.*Trail map/s);
+    assert.match(result.components[2].content,/View post.*Image 1.*Image 2.*View quote.*Open quoted image/);
+    assert.deepEqual(getImageURLsFromMessage(timelineMessage(result)),urls);
+});
+
+test('a dark screenshot in the second position splits a quoted pair and preserves its owner',async()=>{
+    const result=await preview({quote:{...quote,media:{all:[photo,second]}}},undefined,
+        {...black,photo:async url=>url.startsWith(photo.url)?swatch('red',32):article('blue',true)});
+    assert.deepEqual(result.files.map(f=>f.name),['x-caption-0-1-125.png','x-caption-1-1-125.png']);
+    assert.match(result.files[1].description,/^Quoting Notes @notes\nAt dawn/);
+    const msg=timelineMessage(result);
+    assert.deepEqual(getImageURLsFromMessage(msg),[photo.url+'?name=orig',second.url+'?name=orig']);
+    await assert.rejects(twitterPostFromMessage(msg,async endpoint=>{
+        assert.ok(endpoint.endsWith('/125'));
+        return response({media:{photos:[photo,second]}});
+    }),/multiple photos/);
+});
+
+test('different aspect ratios fit inside a photo pair and oversized articles keep the native gallery',async()=>{
+    const canvas=createCanvas(32,128);
+    const ctx=canvas.getContext('2d');
+    ctx.fillStyle='red';
+    ctx.fillRect(0,0,32,128);
+    ctx.fillStyle='blue';
+    ctx.fillRect(0,8,32,112);
+    const tall=await loadImage(canvas.toBuffer('image/png'));
+    const pair=first=>preview({media:{all:[photo,second]}},undefined,
+        {...black,photo:async url=>url.startsWith(photo.url)?first:swatch('lime')});
+    const {pixel}=await cardPixels(await pair(tall));
+    assert.deepEqual([104,210,348].map(y=>pixel(100,y)),['ff0000','0000ff','ff0000']);
+    const result=await pair(await article('red',false,1400));
+    assert.deepEqual(result.components[1].items.map(i=>i.media.url),[photo.url,second.url]);
 });
 
 test('three and four image grids keep their tile and reply order inside a quote',async()=>{
