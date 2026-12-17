@@ -23,6 +23,8 @@ function fixture(sample) {
   Object.assign(main,{replies:18,reposts:49,likes:1320,bookmarks:73,views:7451});
   if (sample.key==='short') {
     delete main.author.verification;
+    delete main.views;
+    delete main.bookmarks;
     main.quote.author.verification = {verified:true,type:'organization'};
     Object.assign(main,{replies:4,reposts:0,likes:71});
   }

@@ -20,7 +20,7 @@ const response = status => new Response(JSON.stringify({code:200,status}));
 const preview = (fields,translate,options={}) => discordTweetPreview(links,async()=>response({...main,...fields}),translate,true,options);
 
 const black = {theme:'dark',photo:async()=>null};
-test('black timeline uses an avatar column, outlined quote and one footer without a Discord frame',async()=>{
+test('black post details use a stacked byline, full-width quote and one footer without a Discord frame',async()=>{
     const fields={quote,author:{...main.author,verification:{verified:true,type:'individual'}},
         created_timestamp:1142974214,replies:9,reposts:28,likes:1350};
     const result=await preview(fields,undefined,black);
@@ -28,18 +28,20 @@ test('black timeline uses an avatar column, outlined quote and one footer withou
     assert.match(result.components[1].content,/View post.*View quote/);
     assert.equal(result.files.length,1);
     const png=await loadImage(result.files[0].attachment);
-    // Two one-line posts at 2x. Quote starts after the parent's 12px bottom gap.
-    assert.deepEqual([png.width,png.height],[1196,376]);
+    // Two one-line posts, 12px gap, 40px timestamp row and 48px interaction row, at 2x.
+    assert.deepEqual([png.width,png.height],[1196,554]);
     const ctx=createCanvas(png.width,png.height).getContext('2d');
     ctx.drawImage(png,0,0);
     const pixel=(x,y)=>Buffer.from(ctx.getImageData(x*2,y*2,1,1).data).toString('hex').slice(0,6);
     assert.equal(pixel(0,0),'000000');
     assert.equal(pixel(36,18),'2f3336');
     assert.equal(pixel(35,60),'000000');
-    assert.equal(pixel(64,105),'2f3336');
-    assert.equal(pixel(65,105),'000000');
-    assert.equal(pixel(140,68),'2f3336');
-    assert.equal(pixel(140,143),'2f3336');
+    assert.equal(pixel(16,140),'2f3336');
+    assert.equal(pixel(17,140),'000000');
+    assert.equal(pixel(140,101),'2f3336');
+    assert.equal(pixel(140,176),'2f3336');
+    assert.equal(pixel(140,229),'2f3336');
+    assert.match(result.files[0].description,/Replies 9 · Reposts 28 · Likes 1,350\n\nQuoting/);
     const blue=p=>{let n=0;for(let i=0;i<p.length;i+=4)if(p[i+2]>200&&p[i]<80)n++;return n;};
     assert.ok(blue(ctx.getImageData(125,22,500,42).data)>0);
     const unverified=await preview({...fields,author:main.author},undefined,black);
@@ -77,8 +79,8 @@ test('larger black post and quote text wrap while preserving card and photo widt
     const text='We left before sunrise and still had to walk the last few miles in the rain.';
     const pair=await preview({text,quote:{...quote,text}},undefined,black);
     const {png}=await cardPixels(pair);
-    // The post and its quote each need one more 22px line at this width.
-    assert.deepEqual([png.width,png.height],[1196,376+2*22*2]);
+    // The post and quote each wrap once, with no timestamp when unavailable.
+    assert.deepEqual([png.width,png.height],[1196,554+2*(25+22-40)]);
     const detail=await preview({text,created_timestamp:1142974214,media:{all:[photo]}},
         undefined,{...black,photo:()=>swatch('red')});
     const {png:card,pixel}=await cardPixels(detail);
@@ -97,7 +99,7 @@ test('single photos fill the post below the caption, with a timestamp, actions a
     assert.equal(pixel(20,180),'ff0000');
     assert.equal(pixel(580,180),'ff0000');
     assert.equal(pixel(20,436),'2f3336');
-    assert.equal(result.files[0].description,'Ridge @ridge\nThe view at six.\nAt dawn');
+    assert.equal(result.files[0].description,'Ridge @ridge\nThe view at six.\nAt dawn\n3:50 PM · Mar 21, 2006 · 7,451 views · Bookmarks 73');
     assert.equal(result.components[1].content,'-# [View post](https://x.com/ridge/status/101)  ·  [Open image]('+photo.url+'?name=orig)');
     assert.deepEqual(getImageURLsFromMessage(timelineMessage(result)),[photo.url+'?name=orig']);
 });
@@ -196,6 +198,47 @@ test('two videos share one numbered quote card and one playable gallery even for
     const original=await preview(fields);
     assert.equal(original.files.length,2);
     assert.deepEqual(original.components[0].components.map(c=>c.items?.length),[1,1,1,1,undefined]);
+});
+
+test('paired clips show the outer post timestamp and counts once, with no extra Discord attachment',async()=>{
+    const other={...video,url:'https://video.twimg.com/ext_tw_video/456/vid/grass.mp4'};
+    const fields={media:{all:[video]},created_timestamp:1142974214,
+        views:7451,replies:18,reposts:49,likes:1320,bookmarks:73,
+        quote:{...quote,media:{all:[other]},views:99999,likes:9000}};
+    const result=await preview(fields,undefined,black);
+    const [card,gallery,links]=result.components;
+    assert.equal(result.files.length,1);
+    const png=await loadImage(result.files[0].attachment);
+    assert.equal(png.height,554);
+    assert.equal(card.items[0].description,'Ridge @ridge\nVideo 1\nThe view at six.\n'+
+        '3:50 PM · Mar 21, 2006 · 7,451 views · Replies 18 · Reposts 49 · Likes 1,320 · Bookmarks 73\n\n'+
+        'Quoting Notes @notes\nVideo 2\nMorning!');
+    assert.deepEqual(gallery.items.map(i=>i.media.url),[video.url,other.url]);
+    assert.match(links.content,/View post.*View quote/);
+    const ctx=createCanvas(png.width,png.height).getContext('2d');
+    ctx.drawImage(png,0,0);
+    // Date, view count, then five icons on one line under the divider.
+    const ink=(x,y,w,h)=>ctx.getImageData(2*x,2*y,2*w,2*h).data.some((v,i)=>i%4===0&&v>75);
+    assert.ok(ink(16,189,140,27));
+    assert.ok(ink(222,189,146,27));
+    for(const x of [16,152,288,424,560]) assert.ok(ink(x,241,22,24));
+    const missing=await preview({...fields,views:-1,bookmarks:null,reposts:1.5,created_timestamp:1142974214000},undefined,black);
+    assert.equal((await loadImage(missing.files[0].attachment)).height,474);
+    assert.doesNotMatch(missing.files[0].description,/views|Bookmarks|Reposts|2006/);
+    assert.match(missing.files[0].description,/Replies 18 · Likes 1,320/);
+});
+
+test('long video posts keep both clips together when the full footer would force a split',async()=>{
+    const quoted={...quote,media:{all:[{...video,url:'https://video.twimg.com/ext_tw_video/456/vid/grass.mp4'}]}};
+    for(const count of [20,22]) {
+        const text=Array(count).fill('Six at dawn.').join('\n');
+        const result=await preview({text,quote:quoted,media:{all:[video]},views:412},undefined,black);
+        assert.equal(result.files.length,1);
+        assert.equal(result.components[1].items.length,2);
+        assert.ok(result.files[0].description.includes(text+'\n412 views'));
+        assert.match(result.files[0].description,/Quoting Notes @notes\nVideo 2/);
+        assert.ok((await loadImage(result.files[0].attachment)).height<=1280);
+    }
 });
 
 test('unpaired clips, GIFs, multiple attachments and long captions stay with their own galleries',async()=>{
