@@ -17,7 +17,7 @@ const Segmenter = (Intl as unknown as {
     };
 }).Segmenter;
 const graphemes = new Segmenter('en', {granularity:'grapheme'});
-export const font = (px: number, bold = false) => (bold ? 'bold ' : '') + px + 'px "Liberation Sans", "Noto Color Emoji", "IPAGothic"';
+export const font = (px: number, bold = false) => (bold ? 'bold ' : '') + px + 'px "Liberation Sans", "Noto Color Emoji", "IPAGothic", "WenQuanYi Zen Hei"';
 
 export function lines(ctx: SKRSContext2D, text: string, width: number) {
     if (!text) return [];
@@ -56,7 +56,7 @@ export function cut(ctx: SKRSContext2D, text: string, width: number) {
 export interface CaptionOptions {
     theme?: keyof typeof colors;
     avatar?: (url: string) => Promise<Image | null>;
-    photo?: (url: string) => Promise<Image | null>;
+    photo?: (url: string, size: 'medium' | 'large') => Promise<Image | null>;
 }
 
 interface Caption {
@@ -69,7 +69,7 @@ interface Caption {
     created?: number;
     verification?: Verification;
     engagement?: Engagement;
-    photo?: { image: Image; alt?: string };
+    photos?: { image: Image; alt?: string }[];
     videoNumber?: 1 | 2;
 }
 
@@ -80,10 +80,10 @@ async function loadAvatar(url: string): Promise<Image | null> {
 }
 
 // The caller validates the original pbs.twimg.com media URL before loading.
-// Ask for the bounded large rendition, leaving the original URL for the link.
-export async function loadPostPhoto(url: string): Promise<Image | null> {
+// Use a bounded rendition for the preview, leaving the original URL for the link.
+export async function loadPostPhoto(url: string, size: 'medium' | 'large' = 'large'): Promise<Image | null> {
     const src = new URL(url);
-    src.searchParams.set('name', 'large');
+    src.searchParams.set('name', size);
     const response = await fetch(src.href, { redirect: 'error', size: 5 * 1024 * 1024, signal: AbortSignal.timeout(4000) });
     if (!response.ok || !/^image\/(png|jpeg|webp)\b/i.test(response.headers.get('content-type') || '')) return null;
     return loadImage(await response.buffer());
@@ -93,13 +93,36 @@ export async function loadPostPhoto(url: string): Promise<Image | null> {
 // has its own column. A quoted post shares the body column and wraps a
 // smaller avatar and byline inside a 1px outline.
 const timelineWidth = 598, compactWidth = 482, column = 64, rightPad = 16, scale = 2;
+const tileGap = 2;
 
-function layout(ctx: SKRSContext2D, part: Caption, timeline: boolean, detail: boolean) {
+function photoGrid(images: Image[], available: number, thumbnail: boolean) {
+    const [first, second] = images.map(image => image.width / image.height);
+    const width = thumbnail ? Math.max(1, Math.round(Math.min(148, 112 * first))) : available;
+    let height = 0;
+    let split = Math.floor((width - tileGap) / 2);
+    if (images.length === 1) {
+        height = Math.max(1, Math.round(width / first));
+    } else if (images.length === 2) {
+        // Use proportional columns for screenshots. Bound extreme aspect ratios
+        // so a panorama or a tall scan cannot squeeze the other photo out.
+        const fraction = Math.max(.3, Math.min(.7, first / (first + second)));
+        split = Math.round((width - tileGap) * fraction);
+        height = Math.round(Math.max(width / 4, Math.min(width * .62, (width - tileGap) / (first + second))));
+    } else if (images.length) {
+        height = Math.round(width * 9 / 16);
+    }
+    return { images, width, height, split };
+}
+
+function layout(ctx: SKRSContext2D, part: Caption, timeline: boolean, detail: boolean, thumbnail: boolean) {
     const { quoted } = part;
     const width = timeline ? timelineWidth : compactWidth;
     const left = detail ? 16 : column;
     const inset = timeline ? (quoted ? left + 13 : left) : (quoted ? 12 : 5);
-    const right = width - (timeline ? rightPad + (quoted ? 13 : 0) : inset);
+    const edge = width - (timeline ? rightPad + (quoted ? 13 : 0) : inset);
+    const photos = part.photos ?? [];
+    const grid = photoGrid(photos.map(p => p.image), edge - inset, thumbnail);
+    const right = edge - (thumbnail ? grid.width + 12 : 0);
     // Discord fits the whole PNG to the chat. Enlarge the type relative to
     // the card so it stays legible at the same displayed width.
     const size = timeline ? (detail && !quoted ? 19 : 17) : (quoted ? 14 : 15);
@@ -119,15 +142,45 @@ function layout(ctx: SKRSContext2D, part: Caption, timeline: boolean, detail: bo
     const start = detail && !quoted ? top + avatarSize + 12 :
         timeline ? (quoted ? top + avatarSize + 4 : top + 22) : top + avatarSize + (rows.length ? 6 : 0);
     const bottom = rows.length ? start + rows.reduce((sum, line) => sum + rowHeight(line), 0) + gap : top + avatarSize;
-    const photoY = Math.max(top + avatarSize, bottom) + 12;
-    const image = part.photo?.image;
-    const photoHeight = image ? Math.round((right - inset) * image.height / image.width) : 0;
-    const height = image ? photoY + photoHeight + top : Math.max(top + avatarSize, bottom) + top;
+    const textEnd = Math.max(top + avatarSize, bottom);
+    const height = thumbnail ? Math.max(textEnd, top + grid.height) + top
+        : textEnd + (grid.height ? 12 + grid.height : 0) + top;
+    const photoY = thumbnail ? Math.round((height - grid.height) / 2) : textEnd + 12;
+    const photoX = thumbnail ? edge - grid.width : inset;
     const byline = [part.name, part.handle && '@' + part.handle].filter(Boolean).join(' ') || 'X post';
     const video = part.videoNumber ? 'Video ' + part.videoNumber : '';
-    const alt = [(quoted ? 'Quoting ' : '') + byline, video, part.title, part.text, image && (part.photo?.alt || 'Photo')].filter(Boolean).join('\n');
+    const labels = photos.map((p, i) => p.alt || (photos.length === 1 ? 'Photo' : 'Photo ' + (i + 1)));
+    const alt = [(quoted ? 'Quoting ' : '') + byline, video, part.title, part.text, ...labels].filter(Boolean).join('\n');
     return { part, alt, inset, size, avatarSize, top, headline, body, rowHeight, gap, start, height, width,
-        right, timeline, detail, left, photoY, photoHeight, video };
+        right, timeline, detail, left, grid, photoX, photoY, video };
+}
+
+function drawPhotos(ctx: SKRSContext2D, block: ReturnType<typeof layout>, border: string) {
+    const { images, width, height, split } = block.grid;
+    ctx.save();
+    ctx.translate(block.photoX, block.photoY);
+    ctx.beginPath();
+    ctx.roundRect(0, 0, width, height, 16);
+    ctx.clip();
+    ctx.imageSmoothingQuality = 'high';
+    const row = Math.floor((height - tileGap) / 2);
+    for (const [i, image] of images.entries()) {
+        if (images.length === 1) {
+            ctx.drawImage(image, 0, 0, width, height);
+            break;
+        }
+        const right = images.length === 3 ? i > 0 : i % 2 === 1;
+        const full = images.length === 2 || (images.length === 3 && i === 0);
+        const x = right ? split + tileGap : 0, y = i >= 2 ? row + tileGap : 0;
+        const w = right ? width - x : split;
+        const h = full || y > 0 ? height - y : row;
+        const s = Math.min(image.width / w, image.height / h);
+        ctx.drawImage(image, (image.width - w*s)/2, (image.height - h*s)/2, w*s, h*s, x, y, w, h);
+    }
+    ctx.strokeStyle = border;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
 }
 
 function timelineByline(ctx: SKRSContext2D, block: ReturnType<typeof layout>) {
@@ -258,19 +311,7 @@ function draw(ctx: SKRSContext2D, block: ReturnType<typeof layout>, avatar: Imag
         }
         y += gap;
     }
-    if (part.photo) {
-        const w = block.right - inset;
-        ctx.save();
-        ctx.beginPath();
-        ctx.roundRect(inset, block.photoY, w, block.photoHeight, 16);
-        ctx.clip();
-        ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(part.photo.image, inset, block.photoY, w, block.photoHeight);
-        ctx.strokeStyle = c.edge;
-        ctx.lineWidth = 2;
-        ctx.stroke();
-        ctx.restore();
-    }
+    if (block.grid.height) drawPhotos(ctx, block, c.edge);
 }
 
 // Merge consecutive bylines where possible. Native media always follows
@@ -282,14 +323,16 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     const canvas = createCanvas(width * scale, 2);
     const ctx = canvas.getContext('2d');
     const parts = nested ? [part, nested] : [part];
-    const hasPhoto = parts.some(p => p.photo);
+    const hasPhoto = parts.some(p => p.photos?.length);
+    // A full second photograph below a gallery makes Discord shrink the text.
+    const quoteThumbnail = (part.photos?.length ?? 0) > 1 && nested?.photos?.length === 1 && !!nested.text;
     const maxHeight = hasPhoto ? 1500 : 640;
     const footer = timeline && part.engagement ? postFooter(part.engagement, part.created) : undefined;
     const gap = timeline ? 0 : 8;
     const topPad = timeline && part.quoted ? 12 : 0;
     const bottomPad = timeline && (nested || part.quoted) ? 12 : 0;
     const measure = (detail: boolean) => {
-        const blocks = parts.map(p => layout(ctx, p, timeline, detail));
+        const blocks = parts.map(p => layout(ctx, p, timeline, detail, p.quoted && quoteThumbnail));
         const content = blocks.reduce((total, b) => total + b.height, topPad + bottomPad + (nested ? gap : 0));
         const footerHeight = detail ? footer?.height ?? 0 : 32;
         const visibleFooter = content + footerHeight <= maxHeight ? footer : undefined;

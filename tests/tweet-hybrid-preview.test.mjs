@@ -132,10 +132,58 @@ test('a photo stays with its author inside the post or quote and replies select 
     }
 });
 
-test('spoilers, galleries and mixed media skip photo downloads, and tall images fall back intact',async()=>{
+test('two screenshots stay above a quoted thumbnail and all originals are accessible in order',async()=>{
+    const third={...photo,url:'https://pbs.twimg.com/media/Third.png?name=orig',alt_text:'Trail map'};
+    const urls=[photo.url+'?name=orig',second.url+'?name=orig',third.url];
+    const images=await Promise.all([swatch('red',32),swatch('blue',32),swatch('lime')]);
+    const sizes=[];
+    const result=await preview({author:{name:'林晓东',screen_name:'ridge'},media:{all:[photo,second]},
+        quote:{...quote,media:{all:[third]},card:{url:'https://example.org/map'}},
+        created_timestamp:1142974214,views:321},undefined,
+        {...black,photo:async(url,size)=>{sizes.push(size);return images[urls.indexOf(url)]}});
+    const {png,pixel}=await cardPixels(result);
+    assert.deepEqual(sizes,['medium','medium','large']);
+    assert.equal(pixel(100,170),'ff0000');
+    assert.equal(pixel(490,170),'0000ff');
+    assert.equal(pixel(16,430),'2f3336');
+    assert.equal(pixel(500,440),'00ff00');
+    assert.equal(pixel(20,png.height/2-48),'2f3336');
+    assert.match(result.files[0].description,/林晓东 @ridge.*321 views.*Quoting Notes.*Trail map/s);
+    assert.match(result.components[1].content,/View post.*Image 1.*Image 2.*View quote.*Open quoted image.*example.org/);
+    assert.deepEqual(getImageURLsFromMessage(timelineMessage(result)),urls);
+});
+
+test('three and four image grids keep their tile and reply order inside a quote',async()=>{
+    const tiles=await Promise.all(['red','blue','lime','yellow'].map(c=>swatch(c)));
+    for(const count of [3,4]) {
+        const items=Array.from({length:count},(_,i)=>({...photo,url:'https://pbs.twimg.com/media/Tile'+i+'.jpg'}));
+        const result=await preview({quote:{...quote,media:{all:items}}},undefined,
+            {...black,photo:async url=>tiles[items.findIndex(item=>url.startsWith(item.url))]});
+        const {pixel}=await cardPixels(result);
+        assert.deepEqual([pixel(150,230),pixel(470,230),pixel(150,400),pixel(470,400)],count===3
+            ? ['ff0000','0000ff','ff0000','00ff00'] : ['ff0000','0000ff','00ff00','ffff00']);
+        assert.match(result.components[1].content,/View post.*View quote.*Quoted image 1.*Quoted image 3/);
+        const msg=timelineMessage(result);
+        assert.deepEqual(getImageURLsFromMessage(msg),items.map(i=>i.url+'?name=orig'));
+        await assert.rejects(twitterPostFromMessage(msg,async endpoint=>{
+            assert.ok(endpoint.endsWith('/125'));
+            return response({media:{photos:items}});
+        }),/multiple photos/);
+    }
+});
+
+test('one failed tile preserves the entire native gallery without broken image links',async()=>{
+    const result=await preview({media:{all:[photo,second]},quote},undefined,
+        {...black,photo:async url=>url.startsWith(photo.url)?swatch('red'):null});
+    assert.equal(result.files.length,2);
+    assert.deepEqual(result.components[1].items.map(i=>i.media.url),[photo.url,second.url]);
+    assert.doesNotMatch(result.components.at(-1).content,/Image 1|Image 2/);
+});
+
+test('spoilers and mixed media skip photo downloads, and tall images fall back intact',async()=>{
     let calls=0;
     const options={...black,photo:()=>{calls++;return swatch('red',128);}};
-    for(const fields of [{possibly_sensitive:true},{media:{all:[photo,second]}},{quote:{...quote,media:{all:[video]}}},
+    for(const fields of [{possibly_sensitive:true},{media:{all:[photo,second,gif]}},{quote:{...quote,media:{all:[video]}}},
         {quote:{...quote,possibly_sensitive:true,media:{all:[second]}}}]) {
         const result=await preview({media:{all:[photo]},...fields},undefined,options);
         assert.equal(result.components[1].items[0].media.url,photo.url);

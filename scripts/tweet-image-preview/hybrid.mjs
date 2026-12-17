@@ -13,7 +13,7 @@ function fixture(sample) {
     return {type:'status', id, text:p.text, lang:'en',
       author:{name:p.name,screen_name:p.handle,avatar_url:'https://pbs.twimg.com/profile_images/'+id+'/avatar.png'},
       media:{all:p.ids.map((i,j)=>({type:'photo',alt_text:p.captions[j],
-        url:i==='thread'?'https://pbs.twimg.com/media/thread.png':prefix+i+'.jpg'}))}};
+        url:typeof i==='string'?'https://pbs.twimg.com/media/'+i+'.png':prefix+i+'.jpg'}))}};
   }
   const main = status(sample.post,'122');
   if (sample.post.quote) main.quote = status(sample.post.quote,'125');
@@ -52,10 +52,12 @@ export async function hybridCard({sample, status, theme, assets}) {
   const options = {theme};
   if (sample) {
     options.avatar = async url => url.includes('/122/') ? sample.post.avatar : sample.post.quote.avatar;
-    options.photo = async url => {
-      const source = [status,status.quote].find(p=>p?.media.all[0]?.url===url.split('?')[0]);
-      return source===status ? sample.post.photos[0] : sample.post.quote.photos[0];
-    };
+    const photos = new Map();
+    for (const post of [status,status.quote].filter(Boolean)) {
+      const owner=post===status ? sample.post : sample.post.quote;
+      post.media.all.forEach((item,i)=>photos.set(item.url,owner.photos[i]));
+    }
+    options.photo = async url => photos.get(url.split('?')[0]);
   }
   // This preview never calls a paid translator for pasted links.
   const original = {...status, lang:'und', quote:status.quote && {...status.quote,lang:'und'}};
@@ -72,11 +74,9 @@ export async function hybridCard({sample, status, theme, assets}) {
   const components = first.type === ComponentType.Container ? first.components : message.components;
   for (const part of components) {
     if (sample && part.type===ComponentType.TextDisplay) {
-      part.originals = [status,status.quote].map(p=>{
-        const media = p?.media.all[0];
-        if (!media || !part.content.includes(']('+media.url+'?name=orig)')) return null;
-        return {media:{url:'/'+media.url.split('/').at(-1)},description:media.alt_text};
-      });
+      part.originals = [status,status.quote].map(p=>(p?.media.all||[])
+        .filter(m=>part.content.includes(']('+m.url+'?name=orig)'))
+        .map(m=>({media:{url:'/'+m.url.split('/').at(-1)},description:m.alt_text})));
     }
     if (part.type !== ComponentType.MediaGallery) continue;
     for (const item of part.items) {
@@ -86,7 +86,7 @@ export async function hybridCard({sample, status, theme, assets}) {
         item.caption = true;
         item.owner = url.includes('x-caption-0-1-') ? 1 : 0;
       } else if (sample) {
-        if (url.startsWith(prefix) || url.endsWith('/thread.png')) item.media.url = '/'+url.split('/').at(-1);
+        if (url.startsWith('https://pbs.twimg.com/media/')) item.media.url = '/'+url.split('/').at(-1);
         else if (url === flower || url === rabbit) {
           const path = new URL(url).pathname.slice('/demo'.length);
           item.media.url = assets.has(path) ? path : url === flower
