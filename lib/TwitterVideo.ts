@@ -49,15 +49,49 @@ type MessageWithLinks = {
     client?: { user?: { id: string } | null };
 };
 
-export function isTweetCaption(message: MessageWithLinks, name?: string | null) {
-    return !!message.author?.id && message.author.id === message.client?.user?.id
-        && /^x-caption-\d+-[01]-\d{1,20}\.png$/.test(name ?? '');
+// The first attachment identifies a post in a batch. For photos drawn into
+// the PNG, keep only public CDN keys here so replies need no visible links,
+// extra lookup or in-memory cache. Native galleries already carry their URLs.
+const postFile = /^x-post-\d+-(\d{1,20})((?:\.(?:jpg|jpeg|png|webp)-[\w-]+){0,8})\.png$/;
+const captionFile = /^x-caption-\d+-[01]-\d{1,20}\.png$/;
+
+export function tweetPostFilename(index: number, id: string, photos: string[]) {
+    let name = `x-post-${index}-${id}`;
+    for (const src of photos) {
+        if (!isTwitterImageUrl(src)) return null;
+        const url = new URL(src);
+        const key = /^\/media\/([\w-]+)(?:\.(\w+))?$/.exec(url.pathname);
+        if (!key) return null;
+        name += `.${url.searchParams.get('format') || key[2]}-${key[1]}`;
+    }
+    name += '.png';
+    return name.length <= 240 && postFile.test(name) ? name : null;
 }
 
-// The caption filename carries the owner's post ID. This works with both the
-// single footer and earlier messages that placed links between galleries.
+export function isTweetCaption(message: MessageWithLinks, name?: string | null) {
+    return !!message.author?.id && message.author.id === message.client?.user?.id
+        && (postFile.test(name ?? '') || captionFile.test(name ?? ''));
+}
+
 type PreviewPart = ContainerComponent['components'][number] | Message['components'][number];
+function galleryFile(part?: PreviewPart) {
+    if (part?.type !== ComponentType.MediaGallery) return '';
+    const url = part.items[0]?.media.url ?? '';
+    // A file with the same name on an external media host is just a photo.
+    return /^(?:attachment:\/\/|https:\/\/(?:cdn\.discordapp\.com|media\.discordapp\.net)\/attachments\/\d+\/\d+\/)([^/?]+)(?:\?|$)/.exec(url)?.[1] ?? '';
+}
+
 function captionSources(parts: readonly PreviewPart[]) {
+    const post = postFile.exec(galleryFile(parts[0]));
+    if (post) {
+        const originals = [...post[2].matchAll(/\.(\w+)-([\w-]+)/g)].map(([, format, key]) => ({
+            media: { url: `https://pbs.twimg.com/media/${key}.${format}?name=orig` }, spoiler: false,
+        }));
+        const native = parts.slice(1).flatMap(part =>
+            part.type === ComponentType.MediaGallery && !captionFile.test(galleryFile(part)) ? part.items : []);
+        return [{ link: { id: post[1] }, items: [...originals, ...native] }];
+    }
+    // Older cards and the other themes use source links in a text footer.
     const galleries = parts.flatMap(part => {
         if (part.type !== ComponentType.MediaGallery) return [];
         const caption = /\/x-caption-\d+-[01]-(\d{1,20})\.png(?:\?|$)/.exec(part.items[0]?.media.url);
@@ -83,8 +117,8 @@ function captionSources(parts: readonly PreviewPart[]) {
     });
 }
 
-// Black timeline cards use top-level galleries. Each footer ends one post,
-// including its quote, even when several links were pasted together.
+// Top-level galleries start at a post attachment or, for older cards, end
+// with a link footer. Keep quotes and continuation panels in the same group.
 function previewCards(message: MessageWithLinks) {
     const cards: (readonly PreviewPart[])[] = [];
     let pending: PreviewPart[] = [];
@@ -93,12 +127,17 @@ function previewCards(message: MessageWithLinks) {
             cards.push(part.components);
             pending = [];
         } else if (part.type === ComponentType.MediaGallery) {
+            if (pending.length && postFile.test(galleryFile(part))) {
+                cards.push(pending);
+                pending = [];
+            }
             pending.push(part);
         } else if (part.type === ComponentType.TextDisplay && part.content.startsWith('-# [View post](') && pending.length) {
             cards.push([...pending, part]);
             pending = [];
         }
     }
+    if (pending.length && postFile.test(galleryFile(pending[0]))) cards.push(pending);
     return cards;
 }
 

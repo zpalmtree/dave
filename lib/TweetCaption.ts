@@ -94,7 +94,6 @@ export async function loadPostPhoto(url: string, size: 'medium' | 'large' = 'lar
 // smaller avatar and byline inside a 1px outline.
 const timelineWidth = 598, compactWidth = 482, column = 64, rightPad = 16, scale = 2;
 const tileGap = 2;
-const pagePad = 12;
 
 // Look for repeated lines of high-contrast strokes separated by plain rows.
 // Sampling a small copy keeps this local and independent of language or OCR.
@@ -134,8 +133,9 @@ function photoGrid(images: Image[], available: number, thumbnail: boolean, stack
     if (images.length === 1) {
         height = Math.max(1, Math.round(width / first));
     } else if (images.length === 2 && stacked) {
-        pageBreak = Math.max(1, Math.round(width / first)) + pagePad;
-        height = pageBreak + pagePad + Math.max(1, Math.round(width / second));
+        // Discord already separates attachments. Cut exactly at the shared edge.
+        pageBreak = Math.max(1, Math.round(width / first));
+        height = pageBreak + Math.max(1, Math.round(width / second));
     } else if (images.length === 2) {
         // Use proportional columns for photos. Bound extreme aspect ratios
         // so a panorama or a tall scan cannot squeeze the other photo out.
@@ -198,8 +198,8 @@ function drawPhotos(ctx: SKRSContext2D, block: ReturnType<typeof layout>, border
     ctx.imageSmoothingQuality = 'high';
     if (pageBreak) {
         // All four edges of a screenshot can carry text. No clip, stroke or source crop.
-        ctx.drawImage(images[0], 0, 0, width, pageBreak - pagePad);
-        ctx.drawImage(images[1], 0, pageBreak + pagePad, width, height - pageBreak - pagePad);
+        ctx.drawImage(images[0], 0, 0, width, pageBreak);
+        ctx.drawImage(images[1], 0, pageBreak, width, height - pageBreak);
         ctx.restore();
         return;
     }

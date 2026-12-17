@@ -694,10 +694,10 @@ test('only Discord channels in the trial guild with file permission receive rend
         assert.equal(payload.flags, MessageFlags.IsComponentsV2);
         const card = payload.components[0];
         if (enabled) {
-            assert.deepEqual(payload.components.map(c=>c.type), [ComponentType.MediaGallery, ComponentType.TextDisplay]);
+            assert.deepEqual(payload.components.map(c=>c.type), [ComponentType.MediaGallery]);
             assert.equal(payload.files.length, 1);
             assert.equal(payload.components[0].items[0].media.url, 'attachment://' + payload.files[0].name);
-            assert.match(payload.components[1].content, /View post.*Open image.*View quote/);
+            assert.doesNotMatch(JSON.stringify(payload.components), /View post|Open image|View quote/);
         } else {
             assert.equal(payload.files, undefined);
             assert.equal(card.components[0].type, ComponentType.TextDisplay);

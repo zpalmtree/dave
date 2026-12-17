@@ -73,11 +73,6 @@ export async function hybridCard({sample, status, theme, assets}) {
   const first = message.components[0];
   const components = first.type === ComponentType.Container ? first.components : message.components;
   for (const part of components) {
-    if (sample && part.type===ComponentType.TextDisplay) {
-      part.originals = [status,status.quote].map(p=>(p?.media.all||[])
-        .filter(m=>part.content.includes(']('+m.url+'?name=orig)'))
-        .map(m=>({media:{url:'/'+m.url.split('/').at(-1)},description:m.alt_text})));
-    }
     if (part.type !== ComponentType.MediaGallery) continue;
     for (const item of part.items) {
       const url = item.media.url;

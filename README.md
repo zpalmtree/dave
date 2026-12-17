@@ -83,9 +83,10 @@ Run `yarn build && node scripts/serve-tweet-translation-showcase.mjs` to
 ### X image preview trial
 
 The trial Discord server uses black post images where the bot can attach files.
-Photos stay with their authors, with links to open the originals. When the bot
-detects lines of text in a pair of images, it gives each image a full-width
-panel in the same message. The timestamp and counts are a snapshot.
+Photos stay with their authors. When the bot detects lines of text in a pair of
+images, the two full-width panels meet at the photo edges, with only Discord's
+own spacing between them. Open either panel to enlarge it. The timestamp and
+counts remain in the image. Use the original message for the X link.
 Videos, GIFs and spoilers keep Discord's controls.
 If a photo cannot load or the post is too tall, the bot can use native galleries.
 
