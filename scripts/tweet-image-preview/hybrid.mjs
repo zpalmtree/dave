@@ -1,7 +1,7 @@
 import {ComponentType} from 'discord.js';
 import {Response} from 'node-fetch';
 import {discordTweetPreview, tweetLinks} from '../../dist/TweetTranslation.js';
-import {PreviewError} from './post.mjs';
+import {PreviewError,publicStatus} from './post.mjs';
 
 const prefix = 'https://pbs.twimg.com/media/landscape-';
 const flower = 'https://video.twimg.com/demo/flower.mp4';
@@ -19,6 +19,16 @@ function fixture(sample) {
   if (sample.post.quote) main.quote = status(sample.post.quote,'125');
   main.created_timestamp = Date.parse('2026-09-12T16:00:00Z')/1000;
   if (main.quote) main.quote.created_timestamp = main.created_timestamp - 86400;
+  if (sample.key==='note') {
+    main.quote.community_note={text:'Only the north approach has reopened. The south entrance remains closed while the trail crew replaces the steps.'};
+  }
+  if (sample.key==='reply') {
+    main.replying_to={status:main.quote.id};
+    main.quote.replying_to={status:'100'};
+    main.quote.author.verification={verified:true,type:'organization'};
+    main.parent=main.quote;
+    delete main.quote;
+  }
   main.author.verification = {verified:true,type:'individual'};
   Object.assign(main,{replies:18,reposts:49,likes:1320,bookmarks:73,views:7451});
   if (sample.key==='short') {
@@ -49,7 +59,7 @@ function fixture(sample) {
 // assets and expose the caption attachments as browser-readable PNGs.
 export async function hybridCard({sample, status, theme, assets}) {
   if (sample) status = fixture(sample);
-  const options = {theme};
+  const options = {theme,descriptions:true};
   if (sample) {
     options.avatar = async url => url.includes('/122/') ? sample.post.avatar : sample.post.quote.avatar;
     const photos = new Map();
@@ -62,7 +72,11 @@ export async function hybridCard({sample, status, theme, assets}) {
   // This preview never calls a paid translator for pasted links.
   const original = {...status, lang:'und', quote:status.quote && {...status.quote,lang:'und'}};
   const message = await discordTweetPreview(tweetLinks('https://x.com/i/status/'+status.id),
-    async ()=>new Response(JSON.stringify({code:200,status:original})),undefined,true,options);
+    async url=>{
+      const id=url.split('/').at(-1);
+      const post=id===original.id?original:sample?original.parent:await publicStatus(id);
+      return new Response(JSON.stringify({code:200,status:{...post,lang:'und'}}));
+    },undefined,true,options);
   if (!message?.files) throw new PreviewError('This post needs the regular Discord layout. Try a shorter post with supported media.');
   const paths = new Map();
   for (const file of message.files) {
@@ -79,6 +93,7 @@ export async function hybridCard({sample, status, theme, assets}) {
       if (paths.has(url)) {
         item.media.url = paths.get(url);
         item.caption = true;
+        item.description ??= [status,status.quote].filter(Boolean).map(p=>p.author?.name+'\n'+p.text).join('\n\n');
         item.owner = /x-caption-\d+-1-/.test(url) ? 1 : 0;
       } else if (sample) {
         if (url.startsWith('https://pbs.twimg.com/media/')) item.media.url = '/'+url.split('/').at(-1);

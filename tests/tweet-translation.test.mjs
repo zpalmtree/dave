@@ -669,7 +669,7 @@ test('replies resolve the media owner from block quotes, older divided cards and
     }
 });
 
-test('only Discord channels in the trial guild with file permission receive rendered X captions', async () => {
+test('Discord servers receive rendered X captions wherever the bot can attach files', async () => {
     const { SendMessages, EmbedLinks, AttachFiles } = PermissionsBitField.Flags;
     const trial = '483470443001413673';
     const full = [SendMessages, EmbedLinks, AttachFiles];
@@ -678,12 +678,11 @@ test('only Discord channels in the trial guild with file permission receive rend
         { guild: trial, permissions: full, enabled: true },
         { guild: trial, permissions: [SendMessages, AttachFiles], enabled: true },
         { guild: trial, permissions: [SendMessages, EmbedLinks], enabled: false },
-        { guild: '483470443001413674', permissions: full, enabled: false },
+        { guild: '483470443001413674', permissions: full, enabled: true },
         { guild: trial, permissions: full, platform: 'uproar', enabled: false },
     ].map(async ({ guild, permissions, platform, enabled }) => {
         const { msg, events } = discordFixture();
         msg.guild.id = guild;
-        msg.channel.id = trial; // A matching channel ID alone must never enable the trial.
         if (platform) msg.platform = platform;
         msg.guild.members.me.permissionsIn = () => new PermissionsBitField(permissions);
         await convertTwitterLinks(msg, (links, allowEmbeds, captions) => discordTweetPreview(links,
@@ -696,6 +695,8 @@ test('only Discord channels in the trial guild with file permission receive rend
         if (enabled) {
             assert.deepEqual(payload.components.map(c=>c.type), [ComponentType.MediaGallery]);
             assert.equal(payload.files.length, 1);
+            assert.equal(payload.files[0].description, null);
+            assert.equal(payload.components[0].items[0].description, undefined);
             assert.equal(payload.components[0].items[0].media.url, 'attachment://' + payload.files[0].name);
             assert.doesNotMatch(JSON.stringify(payload.components), /View post|Open image|View quote/);
         } else {

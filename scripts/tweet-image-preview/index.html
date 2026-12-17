@@ -63,6 +63,7 @@ form p{margin-top:10px;font-size:14px}
 .message.dark a{color:#136096}
 .message a:hover{text-decoration:underline}
 .message .caption{display:block;border-radius:11px;overflow:hidden;cursor:zoom-in}
+main.players figure p{font-size:14px;padding-top:12px}
 .caption img{width:100%}
 .message .attribution{font-size:13px;padding:0 3px 2px;display:flex;flex-wrap:wrap;gap:5px 8px}
 .attribution a+a::before{content:'·';color:#a4a9b1;margin-right:8px}
@@ -120,19 +121,19 @@ main.text:has(.message.dark) figure{max-width:598px}
 </dialog>
 <footer><span id="credit">Local preview · Sample accounts · Photos from Unsplash</span><small>%%BUILD%%</small></footer>
 <script>
-const {themes,sets}=%%DATA%%;
+const {themes,sets,players}=%%DATA%%;
 const find = selector=>document.querySelector(selector);
 const params = new URLSearchParams(location.search);
 const flat = params.get('view')==='png' || params.has('compare');
 const tabs = flat ? {text:'Text',photos:'Single photos',galleries:'Galleries',link:'Try a link'}
-  : {text:'Text',photos:'Photos',galleries:'Galleries',media:'Video & GIFs',link:'Try a link'};
+  : {text:'Text & replies',photos:'Photos',galleries:'Galleries',media:'Video & GIFs',players:'Compare players',link:'Try a link'};
 const group = Object.hasOwn(tabs,params.get('set')) ? params.get('set') : flat?'photos':'text';
 const theme = Object.hasOwn(themes,params.get('theme')) ? params.get('theme') : flat?'discord':'dark';
 const comparison = flat && sets[group]?.find(sample=>sample.key===params.get('compare'));
 const viewer = find('#viewer'), source = find('#source');
 const pathFor = (set,mode,isFlat=flat)=>'?set='+set+'&theme='+mode+(isFlat?'&view=png':'');
 const switcher = find('#layout');
-switcher.href = pathFor(group==='media'?'photos':group,theme,!flat);
+switcher.href = pathFor(['media','players'].includes(group)?'photos':group,theme,!flat);
 switcher.textContent = flat?'Interactive media →':'Compare single PNGs →';
 const close = find('#viewer .close');
 close.onclick=()=>viewer.close();
@@ -323,7 +324,7 @@ if (!flat) {
 if(group==='text' && !comparison) {
   find('main').className='text';
   find('#intro').textContent=flat?'Select a card to enlarge the whole PNG.':theme==='dark'?'Select a post to enlarge it. The icons and counts are part of the image.':'Open a caption to zoom in, or use the links below it to read each post separately.';
-  if (!flat && theme==='dark') find('h1').textContent='Quote posts on X';
+  if (!flat && theme==='dark') find('h1').textContent='X posts and replies';
   find('#credit').textContent='Local preview · Sample posts open locally';
 }
 if(group==='photos' && !flat && theme==='dark') {
@@ -341,7 +342,19 @@ if(group==='media' && theme==='dark') {
   find('h1').textContent='Video and quote posts';
   find('#intro').textContent='Video 1 belongs to the post and Video 2 to the quote. Select a clip to play it. Videos start muted.';
 }
-if(comparison) {
+if(group==='players') {
+  find('h1').textContent='One clip, '+(players.length===3?'three':'two')+' layouts';
+  find('#intro').textContent='The quoted author posted the video. Play each version or try full screen. All clips start muted.';
+  find('#credit').textContent='Local comparison · Sample clip from MDN';
+  find('main').className='players';
+  find('.control').hidden=true;
+  for (const player of players) {
+    hybrid(player.title,player.components,false);
+    const note=document.createElement('p');
+    note.textContent=player.note;
+    find('main').lastElementChild.append(note);
+  }
+} else if(comparison) {
   find('#intro').textContent='Compare the same post in Discord, black and light themes.';
   link(find('.control'),'← Back to examples',pathFor(group,theme));
   showThemes(comparison.versions);
@@ -352,6 +365,7 @@ if(comparison) {
     option('.control',!flat&&id==='dark'?'X Black':label,pathFor(group,id),id===theme).prepend(dot);
   }
   for(const sample of sets[group]) {
+    if(sample.timelineOnly && (flat || theme!=='dark')) continue;
     if(flat) show(sample.title,sample.versions[theme],sample.key);
     else hybrid(theme==='dark' && sample.key==='film'?'Video with a quoted post':sample.title,sample.hybrid[theme],sample);
   }

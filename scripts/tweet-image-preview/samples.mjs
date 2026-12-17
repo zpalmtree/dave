@@ -59,6 +59,19 @@ export async function samples(assets) {
   assets.set('/update.png',update.buffer);
   return {
     text:[
+      {timelineOnly:true,...example('reply','Reply with its immediate parent',
+        'Yes, the bridge is open again. We crossed just after sunrise.',[],
+        'Has anyone walked the lakeside trail since the storm? The last update said the footbridge was still closed.',[])},
+      {timelineOnly:true,...example('note','Sample Community Note on a quote',
+        'This explains why we had to turn around yesterday.',[],
+        'Both approaches to the fire tower have reopened.',[])},
+      {timelineOnly:true,...example('continued','Long quote in one card',
+        'We found the old logbook tucked behind the map in the lookout. This was the last entry before the winter closure.',[],
+        [
+          'It took us three tries to get to the tower this year. In May the snow was still waist deep at the saddle, and in July a thunderstorm chased us back down to the trees. This morning we left the car at five with a clear sky and a thermos of coffee. There was just enough light to see the first bend in the path.',
+          'The first mile follows the river. Just after the wooden bridge, a little path branches off to the right and disappears into the ferns. We missed it at first. A pair of hikers coming the other way sent us back to look for the old paint mark on the rock. From there the trail climbs through the trees until you can see the valley floor again. For a while we could hear the bells from the town below. Then the wind picked up, and the only sound was the creak of the steps as we climbed the last flight to the lookout.',
+          'We left a pencil and a fresh notebook in the box. If you come up here in the spring, let us know whether you can still see the blue roof of the old cabin across the lake.',
+        ].join('\n\n'),[])},
       example('long','Two paragraphs in the quote',
         'We nearly turned around at the old bridge. Twenty minutes later the fog broke, and we could see the whole valley from the trail.',[],
         'There’s a stretch of trail just past the bridge where the trees grow so close together that you can’t see the sky.\n\nKeep going until you reach the first bend. The view opens up all at once, and on a clear morning you can see the lake in the distance.',[]),

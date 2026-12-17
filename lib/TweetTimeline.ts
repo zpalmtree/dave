@@ -36,7 +36,7 @@ export function detailTime(timestamp?: number) {
     return date ? postTime.format(date) + ' · ' + postDate.format(date) : '';
 }
 
-// All symbols are drawn in the PNG. The actual links are Discord text below it.
+// X timeline badges and actions are drawn into the preview.
 export function badge(ctx: SKRSContext2D, x: number, y: number, type?: string) {
     ctx.save();
     ctx.translate(x + 9.375, y);
@@ -77,60 +77,18 @@ function drawIcon(ctx: SKRSContext2D, path: Path2D, left: number, top: number, s
     ctx.restore();
 }
 
-export function drawPostMenu(ctx: SKRSContext2D, right: number, center: number) {
-    ctx.strokeStyle = ctx.fillStyle;
-    drawIcon(ctx, icons[3], right - 47, center - 9.5, 19);
-}
-
 function metric(value?: number) {
     return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 
-// Measure and draw from the same data. X sometimes omits metrics on older posts.
-export function postFooter(data: Engagement, timestamp?: number) {
+// Preserve the precise time and full counts in the accessible description.
+export function describeEngagement(data: Engagement, timestamp?: number) {
     const time = detailTime(timestamp);
     const views = metric(data.views);
     const values = [data.replies, data.reposts, data.likes, data.bookmarks].map(metric);
     const labels = ['Replies', 'Reposts', 'Likes', 'Bookmarks'];
-    const description = [time, views != null && (views.toLocaleString('en-US') + (views === 1 ? ' view' : ' views')),
+    return [time, views != null && (views.toLocaleString('en-US') + (views === 1 ? ' view' : ' views')),
         ...values.map((v, i) => v != null && labels[i] + ' ' + v.toLocaleString('en-US'))].filter(Boolean).join(' · ');
-    return { time, views, values, description, height: time || views != null ? 88 : 48 };
-}
-
-// The expanded post has a separate date/views line and bookmark count.
-export function drawPostFooter(ctx: SKRSContext2D, footer: ReturnType<typeof postFooter>, x: number, width: number) {
-    const { time, views, values } = footer;
-    ctx.save();
-    ctx.letterSpacing = '0px';
-    ctx.font = '16px "Liberation Sans"';
-    ctx.fillStyle = '#71767b';
-    if (time || views != null) {
-        const stamp = time + (time && views != null ? ' · ' : '');
-        ctx.fillText(stamp, x, 19);
-        if (views != null) {
-            const left = x + ctx.measureText(stamp).width;
-            const value = views.toLocaleString('en-US');
-            ctx.font = 'bold 16px "Liberation Sans"';
-            ctx.fillStyle = '#e7e9ea';
-            ctx.fillText(value, left, 19);
-            const label = left + ctx.measureText(value).width;
-            ctx.font = '16px "Liberation Sans"';
-            ctx.fillStyle = '#71767b';
-            ctx.fillText(views === 1 ? ' View' : ' Views', label, 19);
-        }
-        ctx.translate(0, 40);
-    }
-    ctx.fillStyle = '#2f3336';
-    ctx.fillRect(x, 0, width, 1);
-    ctx.fillStyle = ctx.strokeStyle = '#71767b';
-    ctx.font = '14px "Liberation Sans"';
-    for (const [i, icon] of [0, 1, 2, 4, 5].entries()) {
-        const left = x + (width - 22) * i / 4;
-        drawIcon(ctx, icons[icon], left, 13, 22);
-        const value = values[i];
-        if (value) ctx.fillText(count.format(value), left + 26, 29);
-    }
-    ctx.restore();
 }
 
 export function drawEngagement(ctx: SKRSContext2D, data: Engagement, color: string, x: number, y: number, width: number) {

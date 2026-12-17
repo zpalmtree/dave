@@ -6,7 +6,6 @@ import type { CaptionOptions } from './TweetCaption.js';
 import { discordTweetPreview, uproarTweetPreview, tweetLinks, type TweetLink } from './TweetTranslation.js';
 import { sleep, tryDeleteMessage, tryReactMessage } from './Utilities.js';
 
-const CAPTION_TRIAL_GUILD = '483470443001413673';
 type Preview = (links: TweetLink[], allowEmbeds: boolean, captions?: CaptionOptions) => Promise<MessageCreateOptions | null>;
 
 const discordPreview: Preview = (links, allowEmbeds, captions) =>
@@ -24,7 +23,7 @@ export async function convertTwitterLinks(msg: Message, preview?: Preview): Prom
         const uproar = 'platform' in msg && msg.platform === 'uproar';
         const render: Preview = preview ?? (uproar ? links => uproarTweetPreview(links) : discordPreview);
         const allowEmbeds = permissions.has(PermissionsBitField.Flags.EmbedLinks);
-        const captions = !uproar && msg.guild?.id === CAPTION_TRIAL_GUILD && permissions.has(PermissionsBitField.Flags.AttachFiles)
+        const captions = !uproar && permissions.has(PermissionsBitField.Flags.AttachFiles)
             ? { theme: 'dark' as const } : undefined;
         const payload = msg.author.bot ? null : await runWithTokenSpendContext(msg, 'tweet-translation', () => render(links, allowEmbeds, captions))
             .catch(() => null);

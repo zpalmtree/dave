@@ -80,20 +80,26 @@ Uproar keeps its legacy embeds.
 Run `yarn build && node scripts/serve-tweet-translation-showcase.mjs` to
 [preview sample messages](http://localhost:4197/) or [view a quoted photo with an avatar](http://localhost:4197/avatars).
 
-### X image preview trial
+### X previews in Discord
 
-The trial Discord server uses black post images where the bot can attach files.
-Photos stay with their authors. When the bot detects lines of text in a pair of
-images, the two full-width panels meet at the photo edges, with only Discord's
-own spacing between them. Open either panel to enlarge it. The timestamp and
-counts remain in the image. Use the original message for the X link.
-Videos, GIFs and spoilers keep Discord's controls.
+Both bots render X timeline cards in Discord channels where they can attach files.
+A linked reply includes its immediate parent when available. The bot never walks
+the rest of the thread. Published Community Notes appear under the relevant
+post when supplied by FxTwitter. The original message keeps the X link.
+
+Photo grids preserve each image's proportions. Long text and pairs of article
+screenshots can use two independently expandable panels in one message.
+Single videos use a compact caption labeled Video under the correct author.
+Videos, GIFs and spoilers keep Discord's controls. The bot omits media
+descriptions on these Discord cards to avoid the mobile ALT overlay.
 If a photo cannot load or the post is too tall, the bot can use native galleries.
 
-For the renderer, install Liberation Sans, Noto Color Emoji, IPAGothic and
+For the renderer, install Liberation Sans, DejaVu Sans, Noto Color Emoji, IPAGothic and
 WenQuanYi Zen Hei (Debian package `fonts-wqy-zenhei`) for the bot user before
 starting the process. Run `yarn build && node scripts/tweet-image-preview/serve.mjs`
-to [preview photo galleries and quotes](http://localhost:4199/?set=galleries).
+to [preview replies and quotes](http://localhost:4199/?set=text) or
+[compare video layouts](http://localhost:4199/?set=players). The combined MP4
+example uses local FFmpeg and the sample clip in `artifacts/tweet-options/flower.mp4`.
 
 ## Prerequisites
 
