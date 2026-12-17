@@ -79,7 +79,11 @@ message keeps the X link.
 
 The bot renders the post, photos and quote as one expandable image. Photo
 grids preserve each image's proportions, including pairs of screenshots.
-Very wide pairs stack within the same image.
+Very wide pairs stack within the same image. Albums of five or more photos
+use multiple rows in reading order. The renderer fits up to 20 photos across
+the linked post and quote. Larger sets, failed downloads and sets whose
+original image keys won't fit in the filename use native galleries of up to
+ten items each in the same message.
 Standalone video posts show the caption and native player. When the post
 and quote share a card, Discord text above the player identifies the source.
 Paired clips have numbered credits in post and quote order. A divider separates
@@ -91,7 +95,8 @@ If a photo cannot load or the post is too tall, the bot can use native galleries
 For the renderer, install Liberation Sans, DejaVu Sans, Noto Color Emoji, IPAGothic and
 WenQuanYi Zen Hei (Debian package `fonts-wqy-zenhei`) for the bot user before
 starting the process. Run `yarn build && node scripts/tweet-image-preview/serve.mjs`
-to [preview replies and quotes](http://localhost:4199/?set=text) or
+to [preview replies and quotes](http://localhost:4199/?set=text),
+[check photo galleries](http://localhost:4199/?set=galleries) or
 [compare video layouts](http://localhost:4199/?set=players). The combined MP4
 example uses local FFmpeg and the sample clip in `artifacts/tweet-options/flower.mp4`.
 
