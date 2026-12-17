@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {ComponentType, ContainerComponent, MessageFlags} from 'discord.js';
+import {ComponentType, ContainerComponent, MediaGalleryComponent, MessageFlags, TextDisplayComponent} from 'discord.js';
 import {Response} from 'node-fetch';
-import {loadImage} from 'canvas';
+import {createCanvas, loadImage} from 'canvas';
+import {timelineDate} from '../dist/TweetTimeline.js';
 import {discordTweetPreview, tweetLinks} from '../dist/TweetTranslation.js';
 import {twitterPostFromMessage} from '../dist/TwitterVideo.js';
 import {getImageURLsFromMessage} from '../dist/Utilities.js';
@@ -17,6 +18,69 @@ const quote = {...main,id:'125',author:{name:'Notes',screen_name:'notes'},text:'
 const links = tweetLinks('https://x.com/ridge/status/101');
 const response = status => new Response(JSON.stringify({code:200,status}));
 const preview = (fields,translate,options={}) => discordTweetPreview(links,async()=>response({...main,...fields}),translate,true,options);
+
+const black = {theme:'dark'};
+test('black timeline uses an avatar column, outlined quote and one footer without a Discord frame',async()=>{
+    const fields={quote,author:{...main.author,verification:{verified:true,type:'individual'}},
+        created_timestamp:1142974214,replies:9,reposts:28,likes:1350};
+    const result=await preview(fields,undefined,black);
+    assert.deepEqual(result.components.map(c=>c.type),[ComponentType.MediaGallery,ComponentType.TextDisplay]);
+    assert.match(result.components[1].content,/View post.*View quote/);
+    assert.equal(result.files.length,1);
+    const png=await loadImage(result.files[0].attachment);
+    // Two one-line posts at 2x. Quote starts after the parent's 12px bottom gap.
+    assert.deepEqual([png.width,png.height],[1196,368]);
+    const ctx=createCanvas(png.width,png.height).getContext('2d');
+    ctx.drawImage(png,0,0);
+    const pixel=(x,y)=>Buffer.from(ctx.getImageData(x*2,y*2,1,1).data).toString('hex').slice(0,6);
+    assert.equal(pixel(0,0),'000000');
+    assert.equal(pixel(36,18),'2f3336');
+    assert.equal(pixel(35,60),'000000');
+    assert.equal(pixel(64,105),'2f3336');
+    assert.equal(pixel(65,105),'000000');
+    assert.equal(pixel(140,66),'2f3336');
+    assert.equal(pixel(140,139),'2f3336');
+    const blue=p=>{let n=0;for(let i=0;i<p.length;i+=4)if(p[i+2]>200&&p[i]<80)n++;return n;};
+    assert.ok(blue(ctx.getImageData(125,22,500,42).data)>0);
+    const unverified=await preview({...fields,author:main.author},undefined,black);
+    ctx.drawImage(await loadImage(unverified.files[0].attachment),0,0);
+    assert.equal(blue(ctx.getImageData(125,22,500,42).data),0);
+    assert.equal(timelineDate(1142974214),'Mar 21, 2006');
+    assert.equal(timelineDate(1142974214000),'');
+    assert.equal(timelineDate(undefined),'');
+});
+
+function timelineMessage(payload) {
+    return {author:{id:'bot'},client:{user:{id:'bot'}},content:'',embeds:[],attachments:new Map(),
+        components:payload.components.map(c=>c.type===ComponentType.MediaGallery
+            ? new MediaGalleryComponent(c) : new TextDisplayComponent(c))};
+}
+
+test('black cards keep galleries under their owners, including a combined caption with a quoted photo',async()=>{
+    for (const own of [true,false]) {
+        const result=await preview({media:{all:own?[photo]:[]},quote:{...quote,media:{all:[second]}}},undefined,black);
+        assert.equal(result.files.length,own?2:1);
+        assert.equal(result.components.at(-2).items[0].media.url,second.url);
+        if(own)assert.equal(result.components[1].items[0].media.url,photo.url);
+        const msg=timelineMessage(result);
+        assert.deepEqual(getImageURLsFromMessage(msg),own?[photo.url,second.url]:[second.url]);
+        const source=await twitterPostFromMessage(msg,async endpoint=>{
+            assert.equal(endpoint,'https://api.fxtwitter.com/2/status/'+(own?'101':'125'));
+            return response({media:{photos:[own?photo:second]}});
+        });
+        assert.equal(source.image.url,own?photo.url:second.url);
+    }
+});
+
+test('black cards close each post at its own footer when batched and keep spoilers hidden', async()=>{
+    const list=tweetLinks('https://x.com/ridge/status/101 https://x.com/ridge/status/102');
+    const result=await discordTweetPreview(list,async url=>response({...main,id:url.split('/').at(-1),
+        possibly_sensitive:url.endsWith('101'),media:{all:[url.endsWith('101')?photo:second]}}),undefined,true,black);
+    const message=timelineMessage(result);
+    assert.equal(result.components[1].items[0].spoiler,true);
+    assert.deepEqual(getImageURLsFromMessage(message),[second.url]);
+    await assert.rejects(twitterPostFromMessage(message,async()=>assert.fail()),/exactly one/);
+});
 
 test('text-only quotes share a compact PNG with a single source footer',async()=>{
     const result=await preview({quote});

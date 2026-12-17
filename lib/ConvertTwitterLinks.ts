@@ -25,7 +25,7 @@ export async function convertTwitterLinks(msg: Message, preview?: Preview): Prom
         const render: Preview = preview ?? (uproar ? links => uproarTweetPreview(links) : discordPreview);
         const allowEmbeds = permissions.has(PermissionsBitField.Flags.EmbedLinks);
         const captions = !uproar && msg.guild?.id === CAPTION_TRIAL_GUILD && permissions.has(PermissionsBitField.Flags.AttachFiles)
-            ? { theme: 'discord' as const } : undefined;
+            ? { theme: 'dark' as const } : undefined;
         const payload = msg.author.bot ? null : await runWithTokenSpendContext(msg, 'tweet-translation', () => render(links, allowEmbeds, captions))
             .catch(() => null);
         if (!canProcessMessage(msg)) return;
