@@ -107,7 +107,7 @@ function discordFixture(allowed = true) {
     return {msg, events, sent};
 }
 
-test('sends one finished Discord card without flashing URLs, then accepts only author removal', async () => {
+test('sends one finished Discord card without a reaction and accepts a manual ❌ only from the sender', async () => {
     const success = discordFixture();
     const removed = discordFixture();
     const disabled = discordFixture(false);
@@ -121,12 +121,13 @@ test('sends one finished Discord card without flashing URLs, then accepts only a
     assert.deepEqual(disabled.events, []);
     const {filter, time} = removed.sent.options;
     assert.equal(time, 60000);
+    assert.equal(filter({emoji:{name:'👍'}}, removed.msg.author), false);
     assert.equal(filter({emoji:{name:'❌'}}, {id:'other'}), false);
     assert.equal(filter({emoji:{name:'❌'}}, removed.msg.author), true);
     await removed.sent.collect();
     await Promise.all(work);
-    assert.deepEqual(success.events, [content, 'suppressed', '❌', 'suppressed']);
-    assert.deepEqual(removed.events, [content, 'suppressed', '❌', 'deleted', 'suppressed']);
+    assert.deepEqual(success.events, [content, 'suppressed', 'suppressed']);
+    assert.deepEqual(removed.events, [content, 'suppressed', 'deleted', 'suppressed']);
 });
 
 const photo = { type: 'photo', url: 'https://pbs.twimg.com/media/Example.jpg' };
@@ -689,6 +690,7 @@ test('Discord servers receive rendered X captions wherever the bot can attach fi
             async () => status({ lang: 'en', text: 'Sunrise', media: { all: [photo] },
                 quote: { ...quote, lang: 'en', text: 'Where?', media: {} } }),
             undefined, allowEmbeds, captions && { ...captions, photo: async () => image }));
+        assert.equal(events.includes('❌'), platform === 'uproar');
         const payload = events[0];
         assert.equal(payload.flags, MessageFlags.IsComponentsV2);
         const card = payload.components[0];
@@ -727,9 +729,9 @@ test('failed lookups and rejected Discord embed or component payloads keep the r
             return send(payload);
         };
         await convertTwitterLinks(invalid.msg, async () => discord(fields));
-        assert.equal(invalid.events[0],fixed);
+        assert.deepEqual(invalid.events,[fixed, 'suppressed', 'suppressed']);
     })]);
-    assert.equal(lookup.events[0],fixed);
+    assert.deepEqual(lookup.events,[fixed, 'suppressed', 'suppressed']);
 });
 
 const cover = { media_info: { __typename: 'ApiImage', original_img_url: 'https://pbs.twimg.com/media/ArticleCover.jpg' } };
