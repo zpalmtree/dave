@@ -8,19 +8,32 @@ export interface Engagement {
     replies?: number;
     reposts?: number;
     likes?: number;
+    bookmarks?: number;
+    views?: number;
 }
 
 const ny = 'America/New_York';
 const year = new Intl.DateTimeFormat('en-US', { timeZone: ny, year: 'numeric' });
 const monthDay = new Intl.DateTimeFormat('en-US', { timeZone: ny, month: 'short', day: 'numeric' });
 const count = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
+const postTime = new Intl.DateTimeFormat('en-US', { timeZone: ny, hour: 'numeric', minute: '2-digit' });
+const postDate = new Intl.DateTimeFormat('en-US', { timeZone: ny, month: 'short', day: 'numeric', year: 'numeric' });
+
+function postTimestamp(timestamp?: number) {
+    if (timestamp && Number.isSafeInteger(timestamp) && timestamp > 0 && timestamp < 1e10) return new Date(timestamp * 1000);
+}
 
 // Use calendar dates so the PNG still makes sense when viewed tomorrow.
 export function timelineDate(timestamp?: number) {
-    if (!timestamp || !Number.isSafeInteger(timestamp) || timestamp < 0 || timestamp >= 1e10) return '';
-    const date = new Date(timestamp * 1000);
+    const date = postTimestamp(timestamp);
+    if (!date) return '';
     const y = year.format(date);
     return monthDay.format(date) + (y === year.format(new Date()) ? '' : ', ' + y);
+}
+
+export function detailTime(timestamp?: number) {
+    const date = postTimestamp(timestamp);
+    return date ? postTime.format(date) + ' · ' + postDate.format(date) : '';
 }
 
 // All symbols are drawn in the PNG. The actual links are Discord text below it.
@@ -55,6 +68,58 @@ const icons = [
     'M6.5 9.5L12 4L17.5 9.5M12 4V15.5M4 14.5V18Q4 20 6 20H18Q20 20 20 18V14.5',
 ].map(path => new Path2D(path));
 
+function drawIcon(ctx: SKRSContext2D, path: Path2D, left: number, top: number, size: number) {
+    ctx.save();
+    ctx.translate(left, top);
+    ctx.scale(size / 24, size / 24);
+    ctx.lineWidth = 2;
+    ctx.stroke(path);
+    ctx.restore();
+}
+
+export function drawPostMenu(ctx: SKRSContext2D, right: number, center: number) {
+    ctx.strokeStyle = ctx.fillStyle;
+    drawIcon(ctx, icons[3], right - 47, center - 9.5, 19);
+}
+
+// The expanded post has a separate date/views line and bookmark count.
+export function drawPostFooter(ctx: SKRSContext2D, data: Engagement, time: string, x: number, width: number) {
+    ctx.save();
+    ctx.letterSpacing = '0px';
+    ctx.font = '15px "Liberation Sans"';
+    ctx.fillStyle = '#71767b';
+    const views = data.views;
+    const hasViews = typeof views === 'number' && Number.isSafeInteger(views) && views >= 0;
+    if (time || hasViews) {
+        const stamp = time + (time && hasViews ? ' · ' : '');
+        ctx.fillText(stamp, x, 19);
+        if (hasViews) {
+            const left = x + ctx.measureText(stamp).width;
+            const value = views.toLocaleString('en-US');
+            ctx.font = 'bold 15px "Liberation Sans"';
+            ctx.fillStyle = '#e7e9ea';
+            ctx.fillText(value, left, 19);
+            const label = left + ctx.measureText(value).width;
+            ctx.font = '15px "Liberation Sans"';
+            ctx.fillStyle = '#71767b';
+            ctx.fillText(views === 1 ? ' View' : ' Views', label, 19);
+        }
+        ctx.translate(0, 40);
+    }
+    ctx.fillStyle = '#2f3336';
+    ctx.fillRect(x, 0, width, 1);
+    ctx.fillStyle = ctx.strokeStyle = '#71767b';
+    ctx.font = '13px "Liberation Sans"';
+    const values = [data.replies, data.reposts, data.likes, data.bookmarks];
+    for (const [i, icon] of [0, 1, 2, 4, 5].entries()) {
+        const left = x + (width - 22) * i / 4;
+        drawIcon(ctx, icons[icon], left, 13, 22);
+        const value = values[i];
+        if (value && Number.isSafeInteger(value) && value > 0) ctx.fillText(count.format(value), left + 26, 29);
+    }
+    ctx.restore();
+}
+
 export function drawEngagement(ctx: SKRSContext2D, data: Engagement, color: string, x: number, y: number, width: number) {
     const values = [data.replies, data.reposts, data.likes];
     const size = 18.75;
@@ -66,12 +131,7 @@ export function drawEngagement(ctx: SKRSContext2D, data: Engagement, color: stri
     ctx.letterSpacing = '0px';
     for (const [i, path] of icons.entries()) {
         const left = i < 3 ? x + i * step : last - (5 - i) * (size + 12);
-        ctx.save();
-        ctx.translate(left, y + (20 - size) / 2);
-        ctx.scale(size / 24, size / 24);
-        ctx.lineWidth = 2;
-        ctx.stroke(path);
-        ctx.restore();
+        drawIcon(ctx, path, left, y + (20 - size) / 2, size);
         const value = values[i];
         if (value && Number.isSafeInteger(value) && value > 0) ctx.fillText(count.format(value), left + size + 4, y + 15);
     }

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { EmbedBuilder, MessageFlags, ComponentType, ContainerComponent, PermissionsBitField } from 'discord.js';
 import { Response } from 'node-fetch';
+import { createCanvas, loadImage } from 'canvas';
 import { convertTwitterLinks } from '../dist/ConvertTwitterLinks.js';
 import { tweetLinks, discordTweetPreview, uproarTweetPreview, visualRows } from '../dist/TweetTranslation.js';
 
@@ -672,6 +673,7 @@ test('only Discord channels in the trial guild with file permission receive rend
     const { SendMessages, EmbedLinks, AttachFiles } = PermissionsBitField.Flags;
     const trial = '483470443001413673';
     const full = [SendMessages, EmbedLinks, AttachFiles];
+    const image = await loadImage(createCanvas(32, 16).toBuffer('image/png'));
     await Promise.all([
         { guild: trial, permissions: full, enabled: true },
         { guild: trial, permissions: [SendMessages, AttachFiles], enabled: true },
@@ -686,18 +688,16 @@ test('only Discord channels in the trial guild with file permission receive rend
         msg.guild.members.me.permissionsIn = () => new PermissionsBitField(permissions);
         await convertTwitterLinks(msg, (links, allowEmbeds, captions) => discordTweetPreview(links,
             async () => status({ lang: 'en', text: 'Sunrise', media: { all: [photo] },
-                quote: { ...quote, lang: 'en', text: 'Where?', media: {} } }), undefined, allowEmbeds, captions));
+                quote: { ...quote, lang: 'en', text: 'Where?', media: {} } }),
+            undefined, allowEmbeds, captions && { ...captions, photo: async () => image }));
         const payload = events[0];
         assert.equal(payload.flags, MessageFlags.IsComponentsV2);
         const card = payload.components[0];
         if (enabled) {
-            assert.deepEqual(payload.components.map(c=>c.type), [ComponentType.MediaGallery, ComponentType.MediaGallery,
-                ComponentType.MediaGallery, ComponentType.TextDisplay]);
-            assert.equal(payload.files.length, 2);
+            assert.deepEqual(payload.components.map(c=>c.type), [ComponentType.MediaGallery, ComponentType.TextDisplay]);
+            assert.equal(payload.files.length, 1);
             assert.equal(payload.components[0].items[0].media.url, 'attachment://' + payload.files[0].name);
-            assert.equal(payload.components[1].items[0].media.url, photo.url);
-            assert.equal(payload.components[2].items[0].media.url, 'attachment://' + payload.files[1].name);
-            assert.match(payload.components[3].content, /View post.*View quote/);
+            assert.match(payload.components[1].content, /View post.*Open image.*View quote/);
         } else {
             assert.equal(payload.files, undefined);
             assert.equal(card.components[0].type, ComponentType.TextDisplay);
