@@ -54,8 +54,9 @@ The individual providers' request and file limits still apply.
 ## Tweet previews
 
 Share an X or Twitter post or article link in an ordinary Discord message.
-The bot fetches up to four distinct posts via FxTwitter. The sender can
-remove the preview with ❌ for one minute. Uproar keeps its legacy embeds.
+The bot fetches up to four distinct posts via FxTwitter. Discord previews
+start without reactions. The sender can add ❌ to the bot's message within
+one minute to remove it. Uproar keeps its legacy embeds and reaction.
 
 The bot checks the language of the linked post, its quote and its immediate
 parent separately. It sends non-English public captions to Gemini and displays

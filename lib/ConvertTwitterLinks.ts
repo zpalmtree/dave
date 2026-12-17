@@ -38,7 +38,9 @@ export async function convertTwitterLinks(msg: Message, preview?: Preview): Prom
         const collector = sentMsg.createReactionCollector({ filter, time: 60000, max: 1 });
         collector.on('collect', () => tryDeleteMessage(sentMsg));
 
-        await Promise.all([msg.suppressEmbeds(true).catch(() => {}), tryReactMessage(sentMsg, '❌')]);
+        // On Discord the sender can still add ❌ manually without a permanent reaction row.
+        if (uproar) await tryReactMessage(sentMsg, '❌');
+        await msg.suppressEmbeds(true).catch(() => {});
         await sleep(2000);
         // Discord can load the original embed after the first suppression.
         await msg.suppressEmbeds(true).catch(() => {});
