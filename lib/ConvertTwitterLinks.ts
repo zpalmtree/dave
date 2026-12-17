@@ -1,4 +1,4 @@
-import { Message, PermissionsBitField, TextChannel, MessageReaction, User, type MessageCreateOptions } from 'discord.js';
+import { Message, MessageFlags, PermissionsBitField, TextChannel, MessageReaction, User, type MessageCreateOptions } from 'discord.js';
 
 import { canProcessMessage } from './Privacy.js';
 import { runWithTokenSpendContext } from './TokenSpend.js';
@@ -17,6 +17,8 @@ export async function convertTwitterLinks(msg: Message, preview?: Preview): Prom
     const permissions = msg.guild?.members.me?.permissionsIn(msg.channel as TextChannel);
     if (!permissions?.has(PermissionsBitField.Flags.SendMessages)) return;
 
+    let suppression: Promise<boolean> | undefined;
+    let delivered = false;
     try {
         const fallback = links.map(link => link.url).join('\n');
         if (fallback.length > 2000 || !canProcessMessage(msg)) return;
@@ -25,26 +27,40 @@ export async function convertTwitterLinks(msg: Message, preview?: Preview): Prom
         const allowEmbeds = permissions.has(PermissionsBitField.Flags.EmbedLinks);
         const captions = !uproar && permissions.has(PermissionsBitField.Flags.AttachFiles)
             ? { theme: 'dark' as const } : undefined;
+        // Race Discord's automatic preview without holding up lookup or delivery.
+        // Never undo a flag that the sender already set.
+        if (!uproar && permissions.has(PermissionsBitField.Flags.ManageMessages)
+            && !msg.flags?.has(MessageFlags.SuppressEmbeds)) {
+            suppression = msg.suppressEmbeds(true).then(() => true, () => false);
+        }
         const payload = msg.author.bot ? null : await runWithTokenSpendContext(msg, 'tweet-translation', () => render(links, allowEmbeds, captions))
             .catch(() => null);
         if (!canProcessMessage(msg)) return;
         const channel = msg.channel as TextChannel;
-        // Send once, so a native unfurl cannot appear above the card during translation.
         const sentMsg = await channel.send(payload ?? fallback).catch(error => {
             if (payload && error?.code === 50035) return channel.send(fallback);
             throw error;
         });
+        delivered = true;
         const filter = (reaction: MessageReaction, user: User) => reaction.emoji.name === '❌' && user.id === msg.author.id;
         const collector = sentMsg.createReactionCollector({ filter, time: 60000, max: 1 });
         collector.on('collect', () => tryDeleteMessage(sentMsg));
 
         // On Discord the sender can still add ❌ manually without a permanent reaction row.
         if (uproar) await tryReactMessage(sentMsg, '❌');
-        await msg.suppressEmbeds(true).catch(() => {});
-        await sleep(2000);
-        // Discord can load the original embed after the first suppression.
-        await msg.suppressEmbeds(true).catch(() => {});
     } catch (err) {
         console.warn('[Twitter] Could not post link preview', err instanceof Error ? err.name : 'unknown error');
+    } finally {
+        if (suppression) {
+            // A failed send or privacy change can beat the initial edit.
+            const hidden = await suppression;
+            if (delivered) {
+                // Discord can load the original embed after the first suppression.
+                await sleep(2000);
+                await msg.suppressEmbeds(true).catch(() => {});
+            } else if (hidden) {
+                await msg.suppressEmbeds(false).catch(() => {});
+            }
+        }
     }
 }
