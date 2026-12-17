@@ -86,7 +86,7 @@ export function drawPostMenu(ctx: SKRSContext2D, right: number, center: number) 
 export function drawPostFooter(ctx: SKRSContext2D, data: Engagement, time: string, x: number, width: number) {
     ctx.save();
     ctx.letterSpacing = '0px';
-    ctx.font = '15px "Liberation Sans"';
+    ctx.font = '16px "Liberation Sans"';
     ctx.fillStyle = '#71767b';
     const views = data.views;
     const hasViews = typeof views === 'number' && Number.isSafeInteger(views) && views >= 0;
@@ -96,11 +96,11 @@ export function drawPostFooter(ctx: SKRSContext2D, data: Engagement, time: strin
         if (hasViews) {
             const left = x + ctx.measureText(stamp).width;
             const value = views.toLocaleString('en-US');
-            ctx.font = 'bold 15px "Liberation Sans"';
+            ctx.font = 'bold 16px "Liberation Sans"';
             ctx.fillStyle = '#e7e9ea';
             ctx.fillText(value, left, 19);
             const label = left + ctx.measureText(value).width;
-            ctx.font = '15px "Liberation Sans"';
+            ctx.font = '16px "Liberation Sans"';
             ctx.fillStyle = '#71767b';
             ctx.fillText(views === 1 ? ' View' : ' Views', label, 19);
         }
@@ -109,7 +109,7 @@ export function drawPostFooter(ctx: SKRSContext2D, data: Engagement, time: strin
     ctx.fillStyle = '#2f3336';
     ctx.fillRect(x, 0, width, 1);
     ctx.fillStyle = ctx.strokeStyle = '#71767b';
-    ctx.font = '13px "Liberation Sans"';
+    ctx.font = '14px "Liberation Sans"';
     const values = [data.replies, data.reposts, data.likes, data.bookmarks];
     for (const [i, icon] of [0, 1, 2, 4, 5].entries()) {
         const left = x + (width - 22) * i / 4;
@@ -127,7 +127,7 @@ export function drawEngagement(ctx: SKRSContext2D, data: Engagement, color: stri
     const step = (width - 3 * size - 24) / 3;
     ctx.save();
     ctx.fillStyle = ctx.strokeStyle = color;
-    ctx.font = '13px "Liberation Sans"';
+    ctx.font = '14px "Liberation Sans"';
     ctx.letterSpacing = '0px';
     for (const [i, path] of icons.entries()) {
         const left = i < 3 ? x + i * step : last - (5 - i) * (size + 12);

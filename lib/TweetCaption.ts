@@ -99,7 +99,9 @@ function layout(ctx: SKRSContext2D, part: Caption, timeline: boolean, detail: bo
     const left = detail ? 16 : column;
     const inset = timeline ? (quoted ? left + 13 : left) : (quoted ? 12 : 5);
     const right = width - (timeline ? rightPad + (quoted ? 13 : 0) : inset);
-    const size = detail && !quoted ? 17 : timeline || !quoted ? 15 : 14;
+    // Discord fits the whole PNG to the chat. Enlarge the type relative to
+    // the card so it stays legible at the same displayed width.
+    const size = timeline ? (detail && !quoted ? 19 : 17) : (quoted ? 14 : 15);
     const avatarSize = timeline ? (quoted ? 24 : 40) : (quoted ? 21 : 26);
     const top = timeline ? (quoted ? 13 : 12) : (quoted ? 10 : 4);
     ctx.font = font(size, true);
@@ -109,7 +111,7 @@ function layout(ctx: SKRSContext2D, part: Caption, timeline: boolean, detail: bo
     ctx.letterSpacing = timeline ? '0.18px' : '0px';
     const body = lines(ctx, part.text, right - inset);
     ctx.letterSpacing = '0px';
-    const lead = detail && !quoted ? 24 : timeline ? 20 : size + 4;
+    const lead = timeline ? (detail && !quoted ? 25 : 22) : size + 4;
     const rowHeight = (line: string) => (timeline || line) ? lead : Math.ceil(lead / 2);
     const rows = [...headline, ...body];
     const gap = headline.length && body.length ? 4 : 0;
@@ -136,27 +138,28 @@ function timelineByline(ctx: SKRSContext2D, block: ReturnType<typeof layout>) {
     const suffix = !stacked && date ? ' · ' + date : '';
     const verified = verification?.verified === true;
     const user = name && handle ? '@' + handle : '';
-    ctx.font = font(15);
+    ctx.font = font(16);
     const end = right - (stacked ? 56 : quoted ? 0 : 28);
     const dateWidth = ctx.measureText(suffix).width;
     const reserve = (stacked ? 0 : Math.min(ctx.measureText(user).width, 150)) + dateWidth + (verified ? 21 : 0) + 4;
-    ctx.font = font(15, true);
+    ctx.font = font(17, true);
     ctx.fillStyle = colors.dark.ink;
     const display = cut(ctx, name || (handle ? '@' + handle : 'X post'), end - x - reserve);
-    ctx.fillText(display, x, center + 5);
+    const baseline = center + 6;
+    ctx.fillText(display, x, baseline);
     let next = x + ctx.measureText(display).width;
     if (verified) {
         badge(ctx, next + 2, center, verification.type);
         next += 21;
     }
-    ctx.font = font(15);
+    ctx.font = font(16);
     ctx.fillStyle = colors.dark.quiet;
     if (stacked) {
-        ctx.fillText(cut(ctx, user, end - x), x, center + 25);
+        ctx.fillText(cut(ctx, user, end - x), x, baseline + 20);
         drawPostMenu(ctx, right, center);
     } else {
         if (user) next += 4;
-        ctx.fillText(cut(ctx, user, end - next - dateWidth) + suffix, next, center + 5);
+        ctx.fillText(cut(ctx, user, end - next - dateWidth) + suffix, next, baseline);
     }
     if (!quoted) {
         for (const offset of [4, 9.5, 15]) {
