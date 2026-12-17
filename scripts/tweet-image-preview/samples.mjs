@@ -55,6 +55,8 @@ export async function samples(assets) {
   },'light');
   const thread = await loadImage(screenshot.buffer);
   assets.set('/thread.png',screenshot.buffer);
+  const update = renderPost(author(notes,'The new trail map is finally up at the lake. Look for the green marker behind the old sign.',[3]),'light');
+  assets.set('/update.png',update.buffer);
   return {
     text:[
       example('long','Two paragraphs in the quote',
@@ -74,6 +76,12 @@ export async function samples(assets) {
       example('both','Both authors posted photos','The fog finally lifted up here.',[2],'Still cloudy at the lake.',[3]),
     ],
     galleries:[
+      {key:'screens',title:'Two screenshots above a quoted photo',post:{
+        ...ridge,name:'林晓东',text:'We found the missing mile.\n\nThe first trail report used the old route. The second includes the detour by the lake, which explains the extra distance.',
+        ids:['thread','update'],photos:[thread,await loadImage(update.buffer)],
+        captions:['The original trail report.','The new map at the lake.'],
+        quote:author(notes,'The new route is open. Follow the green markers from the lake to the ridge.',[0]),
+      }},
       example('pair','Two photos','From the woods to the water.',[1,3],'Where did the trail take you?',[]),
       example('three','Three quoted photos','Saving this route for next weekend.',[],'Three views from the ridge.',[2,0,5]),
       example('sets','Two sets of photos','Sunrise and sunset from camp.',[0,4],'Four stops on the way there.',[1,2,5,3]),

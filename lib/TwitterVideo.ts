@@ -65,15 +65,19 @@ function captionSources(parts: readonly PreviewPart[]) {
     });
     return parts.flatMap(part => {
         if (part.type !== ComponentType.TextDisplay || !/^-# \[View (post|quote)\]\(/.test(part.content)) return [];
-        const sources = part.content.matchAll(/\[View (?:post|quote)\]\((https:\/\/x\.com\/\w+\/status\/\d+)\)(?:\s*·\s*\[Open (?:quoted )?image\]\((https:\/\/pbs\.twimg\.com\/media\/[^\s()]+)\))?/g);
-        return [...sources].flatMap(([, url, original]) => {
+        const sources = [...part.content.matchAll(/\[View (?:post|quote)\]\((https:\/\/x\.com\/\w+\/status\/\d+)\)/g)];
+        return sources.flatMap((source, i) => {
+            const url = source[1];
             const link = twitterPostLink(url);
             if (!link) return [];
             const index = galleries.findIndex(gallery => gallery.captionId === link.id);
             const next = index >= 0 ? galleries[index + 1] : undefined;
-            // A post-detail PNG has a direct image link in place of its gallery.
-            const items = original && isTwitterImageUrl(original) ? [{ media: { url: original }, spoiler: false }]
-                : next && !next.captionId ? next.items : [];
+            // Original links belong only to the source preceding them.
+            const segment = part.content.slice(source.index, sources[i + 1]?.index);
+            const photos = segment.matchAll(/\[(?:Open (?:quoted )?image|(?:Image|Quoted image) [1-4])\]\((https:\/\/pbs\.twimg\.com\/media\/[^\s()]+)\)/g);
+            const originals = [...photos].flatMap(([, original]) =>
+                isTwitterImageUrl(original) ? [{ media: { url: original }, spoiler: false }] : []);
+            const items = originals.length ? originals : next && !next.captionId ? next.items : [];
             return [{ link, items }];
         });
     });

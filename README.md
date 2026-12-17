@@ -80,6 +80,18 @@ Uproar keeps its legacy embeds.
 Run `yarn build && node scripts/serve-tweet-translation-showcase.mjs` to
 [preview sample messages](http://localhost:4197/) or [view a quoted photo with an avatar](http://localhost:4197/avatars).
 
+### X image preview trial
+
+The trial Discord server uses black post images where the bot can attach files.
+Photos stay with their authors, with links to open the originals. The timestamp
+and counts are a snapshot. Videos, GIFs and spoilers keep Discord's controls.
+If a photo cannot load or the post is too tall, the bot can use native galleries.
+
+For the renderer, install Liberation Sans, Noto Color Emoji, IPAGothic and
+WenQuanYi Zen Hei (Debian package `fonts-wqy-zenhei`) for the bot user before
+starting the process. Run `yarn build && node scripts/tweet-image-preview/serve.mjs`
+to [preview photo galleries and quotes](http://localhost:4199/?set=galleries).
+
 ## Prerequisites
 
 * yarn

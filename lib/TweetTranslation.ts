@@ -688,10 +688,14 @@ function discordEmbed([main, quote]: ReturnType<typeof discordPart>[], limit: nu
 }
 
 // Keep clickable links out of both the rendered image and the translation.
-function sourceLine({ post, quoted }: PostPart, postUrl: string, photo?: string) {
+function sourceLine({ post, quoted }: PostPart, postUrl: string, photos: {url: string}[] = []) {
     const source = `[${quoted ? 'View quote' : 'View post'}](${postUrl})`;
     const destinations = new Set<string>();
-    if (photo) destinations.add(`[${quoted ? 'Open quoted image' : 'Open image'}](${photo})`);
+    photos.forEach(({ url }, i) => {
+        const label = photos.length === 1 ? (quoted ? 'Open quoted image' : 'Open image')
+            : (quoted ? 'Quoted image ' : 'Image ') + (i + 1);
+        destinations.add(`[${label}](${url})`);
+    });
     const card = cardLink(post.card);
     if (card) destinations.add(card);
     if (typeof post.text === 'string') {
@@ -707,30 +711,30 @@ function sourceLine({ post, quoted }: PostPart, postUrl: string, photo?: string)
     return [source, ...destinations].join('  ·  ');
 }
 
-// Compose at most one still per author. A gallery, spoiler, video or GIF must
-// stay native. Never download sensitive photos for the flattened preview.
+// Validate both galleries before downloading any stills. Videos, GIFs and
+// spoilers keep their native Discord controls.
 async function photoDetails(parts: PostPart[], media: Media[][], options: CaptionOptions) {
     if (options.theme !== 'dark' || (parts.length === 1 && parts[0].post.quote)) return null;
     if (!media.some(group => group.length)) return null;
     for (const [i, group] of media.entries()) {
-        const [item] = group;
-        if (!item) continue;
-        if (group.length > 1 || parts[i].post.possibly_sensitive || item.type !== 'photo' ||
-            !item.url?.startsWith('https://pbs.twimg.com/media/') || !isTwitterImageUrl(item.url)) return null;
+        if (parts[i].post.possibly_sensitive || group.some(item => item.type !== 'photo' ||
+            !item.url?.startsWith('https://pbs.twimg.com/media/') || !isTwitterImageUrl(item.url))) return null;
     }
 
     const { loadPostPhoto } = await import('./TweetCaption.js');
-    const photos = await Promise.all(media.map(async ([item]) => {
-        if (!item?.url) return;
-        const url = new URL(item.url);
+    const load = async (item: Media, size: 'medium' | 'large') => {
+        const url = new URL(item.url!);
         url.hash = '';
         url.searchParams.set('name', 'orig');
-        const image = await (options.photo ?? loadPostPhoto)(url.href);
+        const image = await (options.photo ?? loadPostPhoto)(url.href, size);
         if (!image?.width || !image.height) throw new Error('Unavailable post image');
         const alt = typeof item.alt_text === 'string' ? item.alt_text.trim() : undefined;
         return { image, alt, url: url.href };
+    };
+    return Promise.all(media.map(group => {
+        const size = group.length > 1 ? 'medium' : 'large';
+        return Promise.all(group.map(item => load(item, size)));
     }));
-    return photos;
 }
 
 async function captionCards(results: (PostPart[] | null)[], options: CaptionOptions) {
@@ -757,10 +761,10 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         const photos = sections.some(s => s.fallback) ? null
             : await photoDetails(parts, sections.map(s => s.media), options).catch(() => null);
         const detail = photos && await renderTweetCaption({
-            ...parent.caption, photo: photos[0],
-        }, options, quote && { ...quote.caption, photo: photos[1] }).catch(() => null);
+            ...parent.caption, photos: photos[0],
+        }, options, quote && { ...quote.caption, photos: photos[1] }).catch(() => null);
         const footer = '-# ' + sections.map((section, i) =>
-            sourceLine(parts[i], section.postUrl, detail ? photos?.[i]?.url : undefined)).join('  ·  ');
+            sourceLine(parts[i], section.postUrl, detail ? photos?.[i] : undefined)).join('  ·  ');
         length += footer.length;
         if (length > 4000) return null;
         // Two playable clips can share a native gallery in post/quote order.
