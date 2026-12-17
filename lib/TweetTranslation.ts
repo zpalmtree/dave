@@ -743,19 +743,21 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         const card = new ContainerBuilder();
         const sections = parts.map(part => {
             const { user, name, postUrl, avatar, media, fallback } = postDetails(part.post);
+            const { replies, reposts, likes, bookmarks, views } = part.post;
             const caption = {
                 name, handle: user === 'i' ? '' : user, avatar, title: part.title,
                 text: part.imageText, quoted: part.quoted,
                 created: part.post.created_timestamp, verification: part.post.author?.verification,
+                // One set of counts belongs to the outer post, regardless of where its media plays.
+                engagement: part.quoted ? undefined : { replies, reposts, likes, bookmarks, views },
             };
             return { caption, media, postUrl, fallback };
         });
         const parent = sections[0], quote = sections[1];
-        const { replies, reposts, likes, bookmarks, views } = parts[0].post;
         const photos = sections.some(s => s.fallback) ? null
             : await photoDetails(parts, sections.map(s => s.media), options).catch(() => null);
         const detail = photos && await renderTweetCaption({
-            ...parent.caption, photo: photos[0], engagement: { replies, reposts, likes, bookmarks, views },
+            ...parent.caption, photo: photos[0],
         }, options, quote && { ...quote.caption, photo: photos[1] }).catch(() => null);
         const footer = '-# ' + sections.map((section, i) =>
             sourceLine(parts[i], section.postUrl, detail ? photos?.[i]?.url : undefined)).join('  ·  ');
@@ -768,17 +770,13 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         const videoPair = options.theme === 'dark' && !!quote && sections.every(({ media, fallback }, i) =>
             !fallback && media.length === 1 && media[0].type === 'video' &&
             isTwitterVideoUrl(galleries[i][0].data.media?.url ?? ''));
-        // The interaction row belongs below the entire post, never above a gallery.
-        const engagement = !parent.media.length && !quote?.media.length ? { replies, reposts, likes } : undefined;
         let whole = detail;
         if (videoPair) {
             whole = await renderTweetCaption({ ...parent.caption, videoNumber: 1 }, options, { ...quote.caption, videoNumber: 2 });
         } else if (!whole && quote && !parent.media.length && (options.theme === 'dark' || !quote.media.length)) {
-            whole = await renderTweetCaption({ ...parent.caption, engagement }, options, quote.caption);
+            whole = await renderTweetCaption(parent.caption, options, quote.caption);
         }
-        const images = whole ? [whole] : await Promise.all(sections.map(s => renderTweetCaption({
-            ...s.caption, engagement: parts[0].post.quote ? undefined : engagement,
-        }, options)));
+        const images = whole ? [whole] : await Promise.all(sections.map(s => renderTweetCaption(s.caption, options)));
         for (const [indexInPost, image] of images.entries()) {
             if (!image) return null;
             // Replies resolve the media owner from this filename.

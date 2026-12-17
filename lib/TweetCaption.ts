@@ -1,7 +1,7 @@
 import { createCanvas, loadImage, Path2D, type Image, type SKRSContext2D } from 'canvas';
 import fetch from 'node-fetch';
 import {
-    badge, detailTime, drawEngagement, drawPostFooter, drawPostMenu, timelineDate, type Verification, type Engagement,
+    badge, drawEngagement, drawPostFooter, drawPostMenu, postFooter, timelineDate, type Verification, type Engagement,
 } from './TweetTimeline.js';
 
 export const colors = {
@@ -281,17 +281,32 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     const width = timeline ? timelineWidth : compactWidth;
     const canvas = createCanvas(width * scale, 2);
     const ctx = canvas.getContext('2d');
-    const detail = timeline && !!(part.photo || nested?.photo);
-    const blocks = (nested ? [part, nested] : [part]).map(p => layout(ctx, p, timeline, detail));
-    const alt = blocks.map(b => b.alt).join('\n\n');
+    const parts = nested ? [part, nested] : [part];
+    const hasPhoto = parts.some(p => p.photo);
+    const maxHeight = hasPhoto ? 1500 : 640;
+    const footer = timeline && part.engagement ? postFooter(part.engagement, part.created) : undefined;
     const gap = timeline ? 0 : 8;
-    const footer = timeline && part.engagement;
     const topPad = timeline && part.quoted ? 12 : 0;
-    const time = detail ? detailTime(part.created) : '';
-    const footerHeight = !footer ? 0 : detail ? 48 + (time || footer.views != null ? 40 : 0) : 32;
-    const height = blocks.reduce((total, b) => total + b.height, topPad) + (nested ? gap : 0)
-        + (timeline && (nested || part.quoted) ? 12 : 0) + footerHeight;
-    if (alt.length > 1024 || height > (detail ? 1500 : 640)) return null;
+    const bottomPad = timeline && (nested || part.quoted) ? 12 : 0;
+    const measure = (detail: boolean) => {
+        const blocks = parts.map(p => layout(ctx, p, timeline, detail));
+        const content = blocks.reduce((total, b) => total + b.height, topPad + bottomPad + (nested ? gap : 0));
+        const footerHeight = detail ? footer?.height ?? 0 : 32;
+        const visibleFooter = content + footerHeight <= maxHeight ? footer : undefined;
+        return { blocks, height: content + (visibleFooter ? footerHeight : 0), detail, visibleFooter };
+    };
+    // Keep the stats in the same PNG as the post, even when Discord plays a
+    // video below it. Long captions can still use the compact timeline layout.
+    let measured = measure(timeline);
+    if (footer && !hasPhoto && !measured.visibleFooter) measured = measure(false);
+    const { blocks, height, detail, visibleFooter } = measured;
+    const descriptions = blocks.map(b => b.alt);
+    const length = descriptions.join('\n\n').length;
+    if (length > 1024 || height > maxHeight) return null;
+    if (footer?.description && length + 1 + footer.description.length <= 1024) {
+        descriptions[0] += '\n' + footer.description;
+    }
+    const alt = descriptions.join('\n\n');
 
     const avatars = await Promise.all(blocks.map(({ part: { avatar } }) =>
         avatar && /^https:\/\/pbs\.twimg\.com\/profile_images\/(?:[\w-]+\/)*[\w-][\w.-]*$/.test(avatar)
@@ -308,11 +323,11 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
         ctx.restore();
         ctx.translate(0, block.height + gap);
     }
-    if (footer && detail) {
-        if (nested) ctx.translate(0, 12);
-        drawPostFooter(ctx, footer, time, 16, width - 32);
-    } else if (footer) {
-        drawEngagement(ctx, footer, c.quiet, column, nested ? 12 : 0, width - column - rightPad);
+    if (visibleFooter && detail) {
+        ctx.translate(0, bottomPad);
+        drawPostFooter(ctx, visibleFooter, 16, width - 32);
+    } else if (visibleFooter && part.engagement) {
+        drawEngagement(ctx, part.engagement, c.quiet, column, bottomPad, width - column - rightPad);
     }
     const buffer = await canvas.encode('png');
     return buffer.length <= 8 * 1024 * 1024 ? { buffer, alt } : null;
