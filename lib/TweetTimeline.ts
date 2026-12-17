@@ -23,12 +23,19 @@ function postTimestamp(timestamp?: number) {
     if (timestamp && Number.isSafeInteger(timestamp) && timestamp > 0 && timestamp < 1e10) return new Date(timestamp * 1000);
 }
 
-// Use calendar dates so the PNG still makes sense when viewed tomorrow.
-export function timelineDate(timestamp?: number) {
+// X shows elapsed time for the first day. A PNG records the age at render time.
+export function timelineDate(timestamp?: number, now = Date.now()) {
     const date = postTimestamp(timestamp);
     if (!date) return '';
+    const seconds = Math.floor((now - date.getTime()) / 1000);
+    if (seconds >= 0 && seconds < 86400) {
+        if (!seconds) return 'now';
+        if (seconds < 60) return seconds + 's';
+        if (seconds < 3600) return Math.floor(seconds / 60) + 'm';
+        return Math.floor(seconds / 3600) + 'h';
+    }
     const y = year.format(date);
-    return monthDay.format(date) + (y === year.format(new Date()) ? '' : ', ' + y);
+    return monthDay.format(date) + (y === year.format(now) ? '' : ', ' + y);
 }
 
 export function detailTime(timestamp?: number) {

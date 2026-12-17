@@ -1,7 +1,7 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import {
     type APIEmbed, AttachmentBuilder, ContainerBuilder, escapeMarkdown, MediaGalleryBuilder, MediaGalleryItemBuilder,
-    MessageFlags, TextDisplayBuilder,
+    MessageFlags, SeparatorBuilder, TextDisplayBuilder,
 } from 'discord.js';
 import fetch from 'node-fetch';
 
@@ -10,7 +10,7 @@ import { config } from './Config.js';
 import { isTwitterGifVideoUrl } from './GifVideo.js';
 import { recordTokenSpend } from './TokenSpend.js';
 import { isTwitterImageUrl, isTwitterVideoUrl, tweetPostFilename } from './TwitterVideo.js';
-import type { CaptionOptions } from './TweetCaption.js';
+import type { Caption, CaptionOptions } from './TweetCaption.js';
 import type { Verification } from './TweetTimeline.js';
 
 export interface TweetLink {
@@ -123,6 +123,7 @@ interface Post {
 interface Media {
     type: string;
     url?: string;
+    thumbnail_url?: string;
     alt_text?: string;
     formats?: { url?: string; bitrate?: number }[];
 }
@@ -472,6 +473,7 @@ interface PostPart {
     language?: string;
     quoted: boolean;
     parent?: PostPart;
+    innerQuote?: PostPart;
 }
 
 async function fetchStatus(id: string, request: typeof fetch, timeout = 5000) {
@@ -495,23 +497,36 @@ async function postPart(item: Post, quoted: boolean, translator: typeof translat
     };
 }
 
-async function previewFor(id: string, request: typeof fetch, translator: typeof translate, includeParent: boolean): Promise<PostPart[] | null> {
+async function previewFor(id: string, request: typeof fetch, translator: typeof translate, includeContext: boolean): Promise<PostPart[] | null> {
     const result = await fetchStatus(id, request);
     if (!result) return null;
     const { post, thread } = result;
     const posts = [post];
     if (post.quote?.type === 'status' && /^\d{1,20}$/.test(post.quote.id)) posts.push(post.quote);
-    const parts = await Promise.all(posts.map((p, i) => postPart(p, i > 0, translator)));
-    if (parts.some(p => !p)) return null;
-    // Only the linked post can request context. Never follow an ancestor's
-    // reply chain or the parent of an embedded quote.
-    const parentId = post.replying_to?.status;
-    if (includeParent && typeof parentId === 'string' && /^\d{1,20}$/.test(parentId) && !posts.some(p => p.id === parentId)) {
-        try {
-            const parent = thread.find(p => p?.id === parentId) ?? (await fetchStatus(parentId, request, 3000))?.post;
-            if (parent?.type === 'status') parts[0]!.parent = await postPart(parent, false, translator) ?? undefined;
-        } catch { /* The linked reply still works when its parent is unavailable. */ }
+    const distinct = (id?: string): id is string =>
+        typeof id === 'string' && /^\d{1,20}$/.test(id) && !posts.some(p => p.id === id);
+    async function parentPart() {
+        const parentId = post.replying_to?.status;
+        if (!includeContext || !distinct(parentId)) return;
+        const parent = thread.find(p => p?.id === parentId) ?? (await fetchStatus(parentId, request, 3000))?.post;
+        if (parent?.type === 'status') return postPart(parent, false, translator);
     }
+    async function innerQuote() {
+        const quote = posts[1];
+        if (!includeContext || !quote || quote.id === id) return;
+        // FxTwitter normally flattens the embedded quote. Look it up once,
+        // without following its parent, its replies or a further quote.
+        const inner = quote.quote ?? thread.find(p => p?.id === quote.id)?.quote
+            ?? (await fetchStatus(quote.id, request, 2500))?.post.quote;
+        if (inner?.type === 'status' && distinct(inner.id)) return postPart(inner, true, translator);
+    }
+    const [parts, parent, inner] = await Promise.all([
+        Promise.all(posts.map((p, i) => postPart(p, i > 0, translator))),
+        parentPart().catch(() => null), innerQuote().catch(() => null),
+    ]);
+    if (parts.some(p => !p)) return null;
+    if (parent) parts[0]!.parent = parent;
+    if (inner) parts[1]!.innerQuote = inner;
     return parts as PostPart[];
 }
 
@@ -563,9 +578,9 @@ function legacyCards(parts: PostPart[] | null, cardCount = 1) {
     };
 }
 
-async function loadPosts(links: TweetLink[], request: typeof fetch, translator: typeof translate, includeParent = false) {
+async function loadPosts(links: TweetLink[], request: typeof fetch, translator: typeof translate, includeContext = false) {
     return Promise.all(links.slice(0, MAX_LOOKUPS).map(link =>
-        previewFor(link.id, request, translator, includeParent).catch(error => {
+        previewFor(link.id, request, translator, includeContext).catch(error => {
             console.warn('[Twitter] Translation skipped', error?.name);
             return null;
         })));
@@ -754,6 +769,16 @@ async function photoDetails(parts: PostPart[], media: Media[][], options: Captio
     }));
 }
 
+async function quoteThumbnail(post: Post, options: CaptionOptions) {
+    if (post.possibly_sensitive) return;
+    const item = postDetails(post).media[0];
+    const url = item?.type === 'photo' ? item.url : item?.thumbnail_url;
+    if (!url || !(isTwitterImageUrl(url) ||
+        /^https:\/\/pbs\.twimg\.com\/(?:amplify_video_thumb|ext_tw_video_thumb|tweet_video_thumb)\/(?:[\w-]+\/)*[\w-]+\.(?:jpg|jpeg|png|webp)$/.test(url))) return;
+    const { loadPostPhoto } = await import('./TweetCaption.js');
+    return (await (options.photo ?? loadPostPhoto)(url, 'medium')) ?? undefined;
+}
+
 async function captionCards(results: (PostPart[] | null)[], options: CaptionOptions) {
     const { renderTweetCaption } = await import('./TweetCaption.js');
     const files: AttachmentBuilder[] = [];
@@ -768,9 +793,10 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         const section = (part: PostPart) => {
             const { user, name, postUrl, avatar, media, fallback } = postDetails(part.post);
             const { replies, reposts, likes, bookmarks, views } = part.post;
-            const caption = {
+            const caption: Caption = {
                 name, handle: user === 'i' ? '' : user, avatar, title: part.title,
                 text: part.imageText, quoted: part.quoted,
+                translatedFrom: black ? part.language : undefined,
                 note: black && typeof part.post.community_note?.text === 'string'
                     ? part.post.community_note.text.trim() : undefined,
                 created: part.post.created_timestamp, verification: part.post.author?.verification,
@@ -780,6 +806,15 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
             return { caption, media, postUrl, fallback };
         };
         const sections = parts.map(section);
+        const inner = parts[1]?.innerQuote;
+        if (inner) {
+            const { caption, media } = section(inner);
+            sections[1].caption.innerQuote = {
+                ...caption,
+                thumbnail: await quoteThumbnail(inner.post, options).catch(() => undefined),
+                mediaType: media[0]?.type,
+            };
+        }
         const clips = sections.flatMap(s => s.media);
         const compact = black && clips.length === 1 && clips[0].type === 'video';
         const display = sections.map(s => ({
@@ -815,7 +850,9 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         let whole = detail;
         if (videoPair) {
             whole = await renderTweetCaption({ ...parent.caption, videoLabel: 'Video 1' }, options, { ...quote.caption, videoLabel: 'Video 2' }, before);
-        } else if (!whole && quote && !parent.media.length && (black || !quote.media.length)) {
+        } else if (!whole && quote && (compact || (!parent.media.length && (black || !quote.media.length)))) {
+            // A single player follows one caption. The video marker stays
+            // beside its owner, even when that author's only content is a clip.
             whole = await renderTweetCaption(display[0], options, display[1], before);
         }
         const images = whole ? [whole] : await Promise.all(display.map((caption, i) =>
@@ -868,9 +905,13 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
             if (length > 4000) return null;
             card.addTextDisplayComponents(new TextDisplayBuilder().setContent(footer));
         }
-        // Top-level galleries avoid a grey Discord container around the black timeline.
+        // Keep native players and their captions in one unaccented Discord
+        // frame. A divider separates independent links, never parts of a post.
         const json = card.toJSON();
-        if (black) components.push(...json.components);
+        if (black && index) components.push(new SeparatorBuilder().setDivider(true).toJSON());
+        const player = clips.some(item => item.type === 'video') ||
+            (separate && context.media.some(item => item.type === 'video'));
+        if (black && !player) components.push(...json.components);
         else components.push(json);
     }
     return { flags: MessageFlags.IsComponentsV2 as const, files, components, allowedMentions: { parse: [] as never[] } };

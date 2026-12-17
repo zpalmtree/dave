@@ -53,43 +53,34 @@ The individual providers' request and file limits still apply.
 
 ## Tweet previews
 
-Share an X or Twitter post or article link in an ordinary Discord message. The bot uses
-FxTwitter for post data and sends one card per post. The author's name links
-to the post. X articles show the article title, an opening excerpt, and the
-cover media, and external link cards keep their Twitter-hosted preview image.
-Quotes appear in an indented block below the original caption.
-“Quoting” opens the quoted post and the handle opens its author's profile.
-Discord cards omit engagement counts, timestamps and translation labels.
+Share an X or Twitter post or article link in an ordinary Discord message.
+The bot fetches up to four distinct posts via FxTwitter. The sender can
+remove the preview with ❌ for one minute. Uproar keeps its legacy embeds.
 
-Text and single-photo cards, including quotes, show a small round avatar
-beside the main author's name when available. Discord uses one layout per
-message. Videos, GIFs, spoilers, multiple photos and partial lookups use
-full-width cards without avatars. This keeps both galleries when the post
-and its quote each have media. The same layout works without the Embed Links
-permission. Discord sizes the media from the original files.
-
-The bot sends only non-English public post text to Gemini. The English
-translation replaces that caption. The bot checks up to four distinct links,
-skips translation for captions longer than 4,000 characters, and caps
-captions by visual line height as well as character count so multi-line
-posts, quotes and articles stay compact. If no card can be built, the regular FxTwitter
-preview remains available. In a mixed batch, unavailable or extra posts have
-links to X. The sender can remove the preview with ❌ for one minute.
-Uproar keeps its legacy embeds.
-
-Run `yarn build && node scripts/serve-tweet-translation-showcase.mjs` to
-[preview sample messages](http://localhost:4197/) or [view a quoted photo with an avatar](http://localhost:4197/avatars).
+The bot checks the language of the linked post, its quote and its immediate
+parent separately. It sends non-English public captions to Gemini and displays
+the English translation in place of the original. Timeline cards label each
+translated caption with its source language, such as “Translated from French”.
+Captions over 4,000 characters skip translation. Community Notes stay in the
+language supplied by FxTwitter. The local link preview skips translation.
 
 ### X previews in Discord
 
 Both bots render X timeline cards in Discord channels where they can attach files.
+Posts under 24 hours old show their age when the image was generated (for
+example, `12h`). Older posts show the date in New York time.
 A linked reply includes its immediate parent when available. The bot never walks
-the rest of the thread. Published Community Notes appear under the relevant
-post when supplied by FxTwitter. The original message keeps the X link.
+the rest of the thread. For a quote, it can look up the quoted post once to find a
+second quote. This appears inside the first quote as a short excerpt with a
+thumbnail when available. Sensitive thumbnails are omitted. Published Community
+Notes appear under the relevant post when supplied by FxTwitter. The original
+message keeps the X link.
 
 Photo grids preserve each image's proportions. Long text and pairs of article
 screenshots can use two independently expandable panels in one message.
-Single videos use a compact caption labeled Video under the correct author.
+For a single video, the post and quote share a compact card. The Video label
+identifies the owner. The card and native player share one frame. A divider
+separates independent X links in the same message.
 Videos, GIFs and spoilers keep Discord's controls. The bot omits media
 descriptions on these Discord cards to avoid the mobile ALT overlay.
 If a photo cannot load or the post is too tall, the bot can use native galleries.
@@ -100,6 +91,17 @@ starting the process. Run `yarn build && node scripts/tweet-image-preview/serve.
 to [preview replies and quotes](http://localhost:4199/?set=text) or
 [compare video layouts](http://localhost:4199/?set=players). The combined MP4
 example uses local FFmpeg and the sample clip in `artifacts/tweet-options/flower.mp4`.
+
+### Fallback previews
+
+When Discord attachments are unavailable or a card cannot render, the bot
+can use native embeds or message components. These show the quote under the
+original caption and omit engagement counts and dates. Articles include a
+title, excerpt and cover when available. The bot reuses translated captions.
+If no card can be built, the regular FxTwitter preview remains available.
+
+Run `yarn build && node scripts/serve-tweet-translation-showcase.mjs` to
+[preview fallback messages](http://localhost:4197/) or [view a quoted photo with an avatar](http://localhost:4197/avatars).
 
 ## Prerequisites
 

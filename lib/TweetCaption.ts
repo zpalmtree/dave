@@ -60,19 +60,21 @@ export interface CaptionOptions {
     photo?: (url: string, size: 'medium' | 'large') => Promise<Image | null>;
 }
 
-interface Caption {
+export interface Caption {
     name: string;
     handle: string;
     avatar?: string;
     title?: string;
     text: string;
     quoted: boolean;
+    translatedFrom?: string;
     note?: string;
     created?: number;
     verification?: Verification;
     engagement?: Engagement;
     photos?: { image: Image; alt?: string }[];
     videoLabel?: 'Video' | 'Video 1' | 'Video 2';
+    innerQuote?: Caption & {thumbnail?: Image; mediaType?: string};
 }
 
 async function loadAvatar(url: string): Promise<Image | null> {
@@ -175,6 +177,36 @@ function photoGrid(images: Image[], available: number, thumbnail: boolean, stack
     return { tiles, width, height, pageBreak };
 }
 
+function excerpt(ctx: SKRSContext2D, text: string, width: number, limit: number) {
+    const rows = lines(ctx, text, width);
+    if (rows.length <= limit) return rows;
+    rows.length = limit;
+    while (rows.length && !rows.at(-1)) rows.pop();
+    if (!rows.length) return ['…'];
+    rows[rows.length - 1] = cut(ctx, rows[rows.length - 1] + '…', width);
+    return rows;
+}
+
+function innerLayout(ctx: SKRSContext2D, part: NonNullable<Caption['innerQuote']>, left: number, right: number) {
+    const inset = left + 14;
+    const translation = part.translatedFrom ? 'Translated from ' + part.translatedFrom : '';
+    const start = 29 + (translation ? 20 : 0);
+    const textX = inset + (part.thumbnail ? 72 : 0);
+    const fallback = part.mediaType === 'video' ? 'Video' : part.mediaType ? 'Media' : '';
+    ctx.font = font(15);
+    const text = [part.title,part.text].filter(Boolean).join('\n') || fallback;
+    const body = excerpt(ctx, text, right - textX, 3);
+    const mediaHeight = Math.max(part.thumbnail ? 64 : 0, body.length * 20);
+    const noteY = start + mediaHeight;
+    ctx.font = font(14);
+    const note = lines(ctx, part.note ?? '', right - inset);
+    const height = noteY + (note.length ? 46 + note.length * 19 : 0) + 6;
+    const alt = ['Quoting ' + part.name + ' @' + part.handle, translation, text,
+        note.length && 'Community Note\n' + part.note].filter(Boolean).join('\n');
+    return {part, left, inset, right, top:0, size:15, translation, start, lead:20,
+        body, textX, mediaHeight, note, noteY, height, alt};
+}
+
 function layout(ctx: SKRSContext2D, part: Caption, timeline: boolean, thumbnail: boolean, stacked: boolean, beforeQuote: boolean) {
     const { quoted } = part;
     const width = timeline ? timelineWidth : compactWidth;
@@ -191,29 +223,32 @@ function layout(ctx: SKRSContext2D, part: Caption, timeline: boolean, thumbnail:
     ctx.font = font(size);
     // Match Chirp's average text advance with the server's sans-serif font.
     ctx.letterSpacing = timeline ? '0.18px' : '0px';
-    const body = lines(ctx, part.text, right - inset);
+    const body = part.innerQuote ? excerpt(ctx, part.text, right - inset, 5) : lines(ctx, part.text, right - inset);
     ctx.letterSpacing = '0px';
     const lead = timeline ? 20 : size + 4;
     const rowHeight = (line: string) => (timeline || line) ? lead : Math.ceil(lead / 2);
     const rows = [...headline, ...body];
     const gap = headline.length && body.length ? 4 : 0;
-    const start = timeline ? top + (quoted ? 31 : 22) : top + avatarSize + (rows.length ? 6 : 0);
+    const translation = part.translatedFrom ? 'Translated from ' + part.translatedFrom : '';
+    const start = timeline ? top + (quoted ? 31 : 22) + (translation ? lead : 0)
+        : top + avatarSize + (rows.length ? 6 : 0);
     const bottom = rows.length ? start + rows.reduce((sum, line) => sum + rowHeight(line), 0) + gap : top + avatarSize;
     const textEnd = Math.max(top + avatarSize, bottom);
     const contentHeight = thumbnail ? Math.max(textEnd, top + grid.height) + top
         : textEnd + (grid.height ? 12 + grid.height : 0) + (beforeQuote && grid.height ? 4 : top);
     ctx.font = font(14);
     const note = lines(ctx, part.note ?? '', edge - inset);
-    const height = contentHeight + (note.length ? 46 + note.length * 19 : 0);
-    const photoY = thumbnail ? Math.round((height - grid.height) / 2) : textEnd + 12;
+    const inner = part.innerQuote && innerLayout(ctx, part.innerQuote, inset, edge);
+    const height = contentHeight + (inner ? inner.height + 5 : 0) + (note.length ? 46 + note.length * 19 : 0);
+    const photoY = thumbnail ? Math.round((contentHeight - grid.height) / 2) : textEnd + 12;
     const photoX = thumbnail ? edge - grid.width : inset;
     const byline = [part.name, part.handle && '@' + part.handle].filter(Boolean).join(' ') || 'X post';
     const video = part.videoLabel ?? '';
     const labels = photos.map((p, i) => p.alt || (photos.length === 1 ? 'Photo' : 'Photo ' + (i + 1)));
     const attribution = (quoted ? 'Quoting ' : '') + byline;
     const continuedAlt = grid.pageBreak ? [attribution, labels.pop()].join('\n') : '';
-    const alt = [attribution, video, part.title, part.text, ...labels].filter(Boolean).join('\n');
-    return { part, alt, note, inset, size, avatarSize, top, headline, body, rowHeight, gap, start, height, width,
+    const alt = [attribution, video, translation, part.title, part.text, ...labels, inner?.alt].filter(Boolean).join('\n');
+    return { part, alt, note, inner, contentHeight, translation, inset, size, avatarSize, top, headline, body, rowHeight, gap, start, height, width,
         right, timeline, grid, photoX, photoY, video, continuedAlt, attribution, lead };
 }
 
@@ -229,6 +264,7 @@ function splitText(blocks: ReturnType<typeof layout>[], top: number, height: num
         const { body, part, lead, attribution } = block;
         const start = top + block.start + block.headline.length * lead + block.gap;
         top += block.height;
+        if (block.inner) continue;
         let cursor = 0;
         for (const [row, line] of body.entries()) {
             if (!line) continue;
@@ -275,10 +311,12 @@ function drawPhotos(ctx: SKRSContext2D, block: ReturnType<typeof layout>, border
     ctx.restore();
 }
 
-function timelineByline(ctx: SKRSContext2D, block: ReturnType<typeof layout>) {
+const translationIcon = new Path2D('M1 3.5h8M5 1v2.5M7.5 3.5Q6.5 8 1 11M2.5 5.5Q4 8 6.5 9.5M7 14l3.5-8 3.5 8M8.2 11.3h4.6');
+
+function timelineByline(ctx: SKRSContext2D, block: ReturnType<typeof layout> | ReturnType<typeof innerLayout>) {
     const { part, inset, right, top } = block;
     const { name, handle, quoted, verification } = part;
-    const x = quoted ? inset + 28 : inset;
+    const x = quoted ? inset + ('left' in block ? 24 : 28) : inset;
     const center = top + (quoted ? 12 : 10);
     const date = timelineDate(part.created);
     const suffix = date ? ' · ' + date : '';
@@ -287,7 +325,7 @@ function timelineByline(ctx: SKRSContext2D, block: ReturnType<typeof layout>) {
     ctx.font = font(block.size);
     let end = right - (quoted ? 0 : 28);
     const baseline = center + 5;
-    if (block.video) {
+    if ('video' in block && block.video) {
         end -= ctx.measureText(block.video).width;
         ctx.fillStyle = '#1d9bf0';
         ctx.fillText(block.video, end, baseline);
@@ -308,6 +346,17 @@ function timelineByline(ctx: SKRSContext2D, block: ReturnType<typeof layout>) {
     ctx.fillStyle = colors.dark.quiet;
     if (user) next += 4;
     ctx.fillText(cut(ctx, user, end - next - dateWidth) + suffix, next, baseline);
+    if (block.translation) {
+        ctx.save();
+        ctx.translate(inset, block.start - block.lead + 2);
+        ctx.strokeStyle = ctx.fillStyle;
+        ctx.lineWidth = 1.35;
+        ctx.lineCap = ctx.lineJoin = 'round';
+        ctx.stroke(translationIcon);
+        ctx.font = font(13);
+        ctx.fillText(cut(ctx, block.translation, right - inset - 20), 20, 12);
+        ctx.restore();
+    }
     if (!quoted) {
         for (const offset of [4, 9.5, 15]) {
             ctx.beginPath();
@@ -317,21 +366,9 @@ function timelineByline(ctx: SKRSContext2D, block: ReturnType<typeof layout>) {
     }
 }
 
-function draw(ctx: SKRSContext2D, block: ReturnType<typeof layout>, avatar: Image | null, c: typeof colors.discord) {
-    const { part, inset, size, avatarSize, top, headline, body, rowHeight, gap, start, height, width, timeline } = block;
-    const { quoted, name, handle } = part;
-    if (quoted && timeline) {
-        ctx.beginPath();
-        ctx.roundRect(column + .5, .5, width - column - rightPad - 1, height - 1, 16);
-        ctx.strokeStyle = c.edge;
-        ctx.stroke();
-    } else if (quoted) {
-        ctx.beginPath();
-        ctx.roundRect(0, 0, width, height, 10);
-        ctx.fillStyle = c.quote;
-        ctx.fill();
-    }
-    const avatarX = timeline && !quoted ? 16 : inset;
+function drawAvatar(ctx: SKRSContext2D, part: Caption, avatar: Image | null, c: typeof colors.discord,
+    timeline: boolean, avatarX: number, top: number, avatarSize: number) {
+    const {name, handle} = part;
     const r = avatarSize / 2;
     const center = top + r;
     ctx.save();
@@ -352,6 +389,63 @@ function draw(ctx: SKRSContext2D, block: ReturnType<typeof layout>, avatar: Imag
         ctx.fillText([...(name || handle || 'X')][0], avatarX + r, center + 4);
     }
     ctx.restore();
+}
+
+function drawNote(ctx: SKRSContext2D, note: string[], inset: number, right: number, y: number, c: typeof colors.discord) {
+    if (!note.length) return;
+    ctx.letterSpacing = '0px';
+    ctx.fillStyle = c.edge;
+    ctx.fillRect(inset, y, right - inset, 1);
+    ctx.fillStyle = '#1d9bf0';
+    ctx.font = font(14, true);
+    ctx.fillText('Community Note', inset, y + 23);
+    ctx.fillStyle = c.body;
+    ctx.font = font(14);
+    note.forEach((line, i) => ctx.fillText(line, inset, y + 43 + 19 * i));
+}
+
+function drawInnerQuote(ctx: SKRSContext2D, inner: ReturnType<typeof innerLayout>, avatar: Image | null) {
+    const { part, left, inset, right, start, mediaHeight, textX, body, height, note, noteY } = inner;
+    const c = colors.dark;
+    ctx.letterSpacing = '0px';
+    ctx.fillStyle = c.edge;
+    ctx.fillRect(left, 0, 3, height);
+    drawAvatar(ctx, part, avatar, c, true, inset, 2, 20);
+    timelineByline(ctx, inner);
+    const thumb = part.thumbnail;
+    if (thumb?.width && thumb.height) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(inset, start, 64, 64, 8);
+        ctx.clip();
+        const size = Math.min(thumb.width, thumb.height);
+        ctx.drawImage(thumb, (thumb.width-size)/2, (thumb.height-size)/2, size, size, inset, start, 64, 64);
+        ctx.restore();
+    }
+    ctx.fillStyle = c.body;
+    ctx.font = font(15);
+    const y = start + (mediaHeight - body.length * 20) / 2 + 15;
+    body.forEach((line, i) => ctx.fillText(line, textX, y + i * 20));
+    drawNote(ctx, note, inset, right, noteY, c);
+}
+
+function draw(ctx: SKRSContext2D, block: ReturnType<typeof layout>, [avatar, innerAvatar]: (Image | null)[], c: typeof colors.discord) {
+    const { part, inset, size, avatarSize, top, headline, body, rowHeight, gap, start, height, width, timeline } = block;
+    const { quoted, name, handle } = part;
+    if (quoted && timeline) {
+        ctx.beginPath();
+        ctx.roundRect(column + .5, .5, width - column - rightPad - 1, height - 1, 16);
+        ctx.strokeStyle = c.edge;
+        ctx.stroke();
+    } else if (quoted) {
+        ctx.beginPath();
+        ctx.roundRect(0, 0, width, height, 10);
+        ctx.fillStyle = c.quote;
+        ctx.fill();
+    }
+    const avatarX = timeline && !quoted ? 16 : inset;
+    const center = top + avatarSize / 2;
+    drawAvatar(ctx, part, avatar, c, timeline, avatarX, top, avatarSize);
 
     if (timeline) {
         timelineByline(ctx, block);
@@ -400,18 +494,14 @@ function draw(ctx: SKRSContext2D, block: ReturnType<typeof layout>, avatar: Imag
         y += gap;
     }
     if (block.grid.height) drawPhotos(ctx, block, c.edge);
-    if (block.note.length) {
-        const y = block.height - 46 - block.note.length * 19;
-        ctx.letterSpacing = '0px';
-        ctx.fillStyle = c.edge;
-        ctx.fillRect(inset, y, width - rightPad - (quoted ? 13 : 0) - inset, 1);
-        ctx.fillStyle = '#1d9bf0';
-        ctx.font = font(14, true);
-        ctx.fillText('Community Note', inset, y + 23);
-        ctx.fillStyle = c.body;
-        ctx.font = font(14);
-        block.note.forEach((line, i) => ctx.fillText(line, inset, y + 43 + 19 * i));
+    if (block.inner) {
+        ctx.save();
+        ctx.translate(0, block.contentHeight - 5);
+        drawInnerQuote(ctx, block.inner, innerAvatar);
+        ctx.restore();
     }
+    drawNote(ctx, block.note, inset, width - rightPad - (quoted ? 13 : 0),
+        block.height - 46 - block.note.length * 19, c);
 }
 
 // Merge consecutive bylines where possible. Native media always follows
@@ -470,9 +560,11 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     const labels = descriptions.map(lines => lines.join('\n\n'));
     if (!timeline && labels.some(s => s.length > descriptionLimit)) return null;
 
-    const avatars = await Promise.all(blocks.map(({ part: { avatar } }) =>
+    const getAvatar = (avatar?: string) =>
         avatar && /^https:\/\/pbs\.twimg\.com\/profile_images\/(?:[\w-]+\/)*[\w-][\w.-]*$/.test(avatar)
-            ? (options.avatar ?? loadAvatar)(avatar).catch(() => null) : null));
+            ? (options.avatar ?? loadAvatar)(avatar).catch(() => null) : null;
+    const avatars = await Promise.all(blocks.map(({part}) =>
+        Promise.all([getAvatar(part.avatar), getAvatar(part.innerQuote?.avatar)])));
     const c = colors[options.theme ?? 'discord'];
     const pages = [];
     let start = 0;

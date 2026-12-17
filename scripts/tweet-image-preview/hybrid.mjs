@@ -6,20 +6,22 @@ import {PreviewError,publicStatus} from './post.mjs';
 const prefix = 'https://pbs.twimg.com/media/landscape-';
 const flower = 'https://video.twimg.com/demo/flower.mp4';
 const rabbit = 'https://video.twimg.com/demo/rabbit.mp4';
+const portrait = 'https://video.twimg.com/demo/portrait.mp4';
 const gif = 'https://video.twimg.com/tweet_video/marmot.mp4';
 
 function fixture(sample) {
   function status(p, id) {
-    return {type:'status', id, text:p.text, lang:'en',
+    return {type:'status', id, text:p.text, lang:'en', ...p.original,
       author:{name:p.name,screen_name:p.handle,avatar_url:'https://pbs.twimg.com/profile_images/'+id+'/avatar.png'},
       media:{all:p.ids.map((i,j)=>({type:'photo',alt_text:p.captions[j],
         url:typeof i==='string'?'https://pbs.twimg.com/media/'+i+'.png':prefix+i+'.jpg'}))}};
   }
   const main = status(sample.post,'122');
   if (sample.post.quote) main.quote = status(sample.post.quote,'125');
-  main.created_timestamp = Date.parse('2026-09-12T16:00:00Z')/1000;
-  if (main.quote) main.quote.created_timestamp = main.created_timestamp - 86400;
-  if (sample.key==='note') {
+  const now = Math.floor(Date.now()/1000);
+  main.created_timestamp = now - (sample.key==='reply' ? 38*60 : 12*3600);
+  if (main.quote) main.quote.created_timestamp = now - (sample.key==='reply' ? 12*3600 : 36*3600);
+  if (sample.key==='note' || sample.key==='photo-note') {
     main.quote.community_note={text:'Only the north approach has reopened. The south entrance remains closed while the trail crew replaces the steps.'};
   }
   if (sample.key==='reply') {
@@ -38,7 +40,12 @@ function fixture(sample) {
     main.quote.author.verification = {verified:true,type:'organization'};
     Object.assign(main,{replies:4,reposts:0,likes:71});
   }
-  if (sample.key === 'clips') {
+  if (sample.key === 'depth') {
+    main.quote.quote = status(sample.post.quote.quote,'130');
+    main.quote.quote.created_timestamp = main.quote.created_timestamp - 3600;
+  } else if (sample.key === 'portrait') {
+    main.media.all = [{type:'video',url:portrait,alt_text:'A flower in the breeze'}];
+  } else if (sample.key === 'clips') {
     main.media.all = [{type:'video',url:rabbit,alt_text:'A rabbit in the grass'}];
     main.quote.media.all = [{type:'video',url:flower,alt_text:'A flower in the breeze'}];
     main.quote.author.verification = main.author.verification;
@@ -61,22 +68,25 @@ export async function hybridCard({sample, status, theme, assets}) {
   if (sample) status = fixture(sample);
   const options = {theme,descriptions:true};
   if (sample) {
-    options.avatar = async url => url.includes('/122/') ? sample.post.avatar : sample.post.quote.avatar;
+    options.avatar = async url => url.includes('/122/') ? sample.post.avatar
+      : url.includes('/130/') ? sample.post.quote.quote.avatar : sample.post.quote.avatar;
     const photos = new Map();
-    for (const post of [status,status.quote].filter(Boolean)) {
-      const owner=post===status ? sample.post : sample.post.quote;
+    for (const post of [status,status.quote,status.quote?.quote].filter(Boolean)) {
+      const owner=post===status ? sample.post : post===status.quote ? sample.post.quote : sample.post.quote.quote;
       post.media.all.forEach((item,i)=>photos.set(item.url,owner.photos[i]));
     }
     options.photo = async url => photos.get(url.split('?')[0]);
   }
-  // This preview never calls a paid translator for pasted links.
-  const original = {...status, lang:'und', quote:status.quote && {...status.quote,lang:'und'}};
+  // Samples exercise translation with fixed answers. Pasted links stay in their original language.
+  const translate = async text => [sample?.post,sample?.post.quote].find(p=>p?.original?.text===text)?.text ?? '';
   const message = await discordTweetPreview(tweetLinks('https://x.com/i/status/'+status.id),
     async url=>{
       const id=url.split('/').at(-1);
-      const post=id===original.id?original:sample?original.parent:await publicStatus(id);
-      return new Response(JSON.stringify({code:200,status:{...post,lang:'und'}}));
-    },undefined,true,options);
+      const post=id===status.id?status:sample?status.parent ?? status.quote:await publicStatus(id);
+      const data=sample?post:{...post,lang:'und',quote:post.quote && {...post.quote,lang:'und',
+        quote:post.quote.quote && {...post.quote.quote,lang:'und'}}};
+      return new Response(JSON.stringify({code:200,status:data}));
+    },translate,true,options);
   if (!message?.files) throw new PreviewError('This post needs the regular Discord layout. Try a shorter post with supported media.');
   const paths = new Map();
   for (const file of message.files) {
@@ -97,9 +107,9 @@ export async function hybridCard({sample, status, theme, assets}) {
         item.owner = /x-caption-\d+-1-/.test(url) ? 1 : 0;
       } else if (sample) {
         if (url.startsWith('https://pbs.twimg.com/media/')) item.media.url = '/'+url.split('/').at(-1);
-        else if (url === flower || url === rabbit) {
+        else if (url === flower || url === rabbit || url === portrait) {
           const path = new URL(url).pathname.slice('/demo'.length);
-          item.media.url = assets.has(path) ? path : url === flower
+          item.media.url = assets.has(path) ? path : url !== rabbit
             ? 'https://developer.mozilla.org/shared-assets/videos/flower.mp4'
             : 'https://www.w3schools.com/html/mov_bbb.mp4';
           item.owner = status.media.all.some(m=>m.url===url) ? 0 : 1;
@@ -109,5 +119,5 @@ export async function hybridCard({sample, status, theme, assets}) {
       }
     }
   }
-  return components;
+  return message.components;
 }

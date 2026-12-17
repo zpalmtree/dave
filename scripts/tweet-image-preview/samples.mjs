@@ -1,7 +1,6 @@
 import {readFile} from 'node:fs/promises';
 import {loadImage} from 'canvas';
-import fetch, {Response} from 'node-fetch';
-import {discordTweetPreview, tweetLinks} from '../../dist/TweetTranslation.js';
+import fetch from 'node-fetch';
 import {renderPost} from './render.mjs';
 
 const file = path => readFile(new URL('../../'+path,import.meta.url));
@@ -35,12 +34,7 @@ export async function samples(assets) {
   const avatar = async name => loadImage(await file('images/slugs/'+name+'.png'));
   const ridge = {name:'Ridge Journal',handle:'ridge',avatar:await avatar('00507')};
   const notes = {name:'Field Notes',handle:'fieldnotes',avatar:await avatar('01496')};
-  const caption = 'Première lumière sur la vallée.';
-  const sample = await discordTweetPreview(tweetLinks('https://x.com/fieldnotes/status/125'),
-    async () => new Response(JSON.stringify({code:200,status:{
-      type:'status', id:'125', text:caption, lang:'fr', author:{name:notes.name,screen_name:notes.handle},
-    }})), async text=>text === caption ? 'First light over the valley.' : '');
-  const translated = sample.embeds[0].description;
+  const scout = {name:'Summit Log',handle:'summitlog',avatar:await avatar('01863')};
   function author(person, text, ids) {
     return {...person,text,ids,photos:ids.map(i=>photos[i]),captions:ids.map(i=>landscapes[i][1])};
   }
@@ -65,6 +59,16 @@ export async function samples(assets) {
       {timelineOnly:true,...example('note','Sample Community Note on a quote',
         'This explains why we had to turn around yesterday.',[],
         'Both approaches to the fire tower have reopened.',[])},
+      {timelineOnly:true,key:'translated',title:'Translated post with an English quote',post:{
+        ...author(ridge,'The lake is still frozen, even in April.',[]),
+        original:{lang:'es',text:'El lago sigue congelado, incluso en abril.'},
+        quote:author(notes,'How does the trail look this morning?',[]),
+      }},
+      {timelineOnly:true,key:'depth',title:'A quote inside a quote',post:{
+        ...author(ridge,'The ridge trail is worth the climb.',[]),
+        quote:{...author(notes,'We made it just before the clouds rolled in. This is the view from the last bend in the trail.',[]),
+          quote:author(scout,'A clear morning above the tree line.',[2])},
+      }},
       {timelineOnly:true,...example('continued','Long quote in one card',
         'We found the old logbook tucked behind the map in the lookout. This was the last entry before the winter closure.',[],
         [
@@ -85,7 +89,11 @@ export async function samples(assets) {
         captions:['Field Notes and Ridge Journal compare contradictory trail signs.'],
       }},
       example('above','Photo above the quote','The view at six.',[0],'Did anyone catch the sunrise?',[]),
-      example('inside','Photo inside the quote','This is why we got up at five.',[],translated,[0]),
+      {key:'inside',title:'Photo inside a translated quote',post:{
+        ...author(ridge,'This is why we got up at five.',[]),
+        quote:{...author(notes,'First light over the valley.',[0]),
+          original:{lang:'fr',text:'Première lumière sur la vallée.'}},
+      }},
       example('both','Both authors posted photos','The fog finally lifted up here.',[2],'Still cloudy at the lake.',[3]),
     ],
     galleries:[
@@ -98,8 +106,13 @@ export async function samples(assets) {
       example('pair','Two photos','From the woods to the water.',[1,3],'Where did the trail take you?',[]),
       example('three','Three quoted photos','Saving this route for next weekend.',[],'Three views from the ridge.',[2,0,5]),
       example('sets','Two sets of photos','Sunrise and sunset from camp.',[0,4],'Four stops on the way there.',[1,2,5,3]),
+      {timelineOnly:true,...example('photo-note','Sample Community Note below a quoted photo',
+        'We took the north trail this morning.',[1,2],
+        'Both approaches to the fire tower have reopened.',[0])},
     ],
     media:[
+      {timelineOnly:true,...example('portrait','Portrait video with a text quote','',[],
+        'What was growing along the trail this morning?',[])},
       {key:'clips',title:'Two videos from the same author',post:{
         ...author(ridge,'A visitor showed up on the trail just after we stopped filming the flowers.',[]),
         quote:author(ridge,'The first flowers opened this morning, just past the bend in the trail.',[]),

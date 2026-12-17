@@ -123,9 +123,10 @@ function previewCards(message: MessageWithLinks) {
     const cards: (readonly PreviewPart[])[] = [];
     let pending: PreviewPart[] = [];
     for (const part of message.components ?? []) {
-        if (part.type === ComponentType.Container) {
-            cards.push(part.components);
+        if (part.type === ComponentType.Container || part.type === ComponentType.Separator) {
+            if (pending.length && postFile.test(galleryFile(pending[0]))) cards.push(pending);
             pending = [];
+            if (part.type === ComponentType.Container) cards.push(part.components);
         } else if (part.type === ComponentType.MediaGallery) {
             if (pending.length && postFile.test(galleryFile(part))) {
                 cards.push(pending);
