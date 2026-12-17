@@ -74,7 +74,8 @@ form p{margin-top:10px;font-size:14px}
 .gallery.multiple:has(>:nth-child(2):last-child){aspect-ratio:2/1}
 .tile{min-width:0;min-height:0;display:block;position:relative;overflow:hidden;background:#1e2023}
 a.tile{cursor:zoom-in}.tile video,.tile img{display:block;width:100%;height:100%;max-height:520px;object-fit:contain}
-.multiple .tile img{position:absolute;inset:0;object-fit:cover}
+.multiple .tile img,.multiple .tile video{position:absolute;inset:0;object-fit:cover}
+.multiple .tile video:fullscreen{object-fit:contain}
 .tile.spoiler{cursor:pointer}.spoiler>*{filter:blur(20px);opacity:.32;pointer-events:none}
 .spoiler::after{content:'Reveal spoiler';position:absolute;inset:0;margin:auto;width:max-content;height:max-content;padding:6px 13px;border-radius:18px;background:#16171bee;color:#fff;font-weight:600;font-size:14px}
 .message .notice{color:#a3acb9;margin:0 5px;font-style:italic}.message.light .notice,.message.dark .notice{color:#555}
@@ -222,7 +223,7 @@ function gallery(parent,items) {
       v.defaultMuted=true;
       v.controls=true;
       v.playsInline=true;
-      v.preload=entry.src==='/flower.mp4'?'auto':'metadata';
+      v.preload=entry.src.startsWith('/')?'auto':'metadata';
       v.setAttribute('aria-label',item.description||'Video');
       v.src=entry.src;
       v.onplay=()=>document.querySelectorAll('video').forEach(other=>{if(other!==v)other.pause()});
@@ -296,9 +297,11 @@ function hybrid(title,components,sample) {
           find('#source p').textContent=sample.sources[author];
           const section=find('#source section');
           section.replaceChildren();
-          const at=components.findIndex(c=>c.items?.[0].owner===author);
+          const at=components.findIndex(c=>c.items?.[0].caption && c.items[0].owner===author);
           const media=at>=0 && components[at+1]?.items;
+          const videos=components.flatMap(c=>c.items?.filter(i=>!i.caption && i.owner===author) || []);
           if(part.originals?.[author]) gallery(section,[part.originals[author]]);
+          else if(videos.length) gallery(section,videos);
           else if(media && !media[0].caption) gallery(section,media);
           source.showModal();
         };
@@ -337,6 +340,11 @@ if(group==='photos' && !flat && theme==='dark') {
   find('main').className='text';
   find('h1').textContent='Photos in X posts';
   find('#intro').textContent='Select a card to enlarge the post. Use the image links underneath to open each original photo.';
+}
+if(group==='media' && theme==='dark') {
+  find('main').className='text';
+  find('h1').textContent='Video and quote posts';
+  find('#intro').textContent='When both posts include a video, the first clip belongs to the post and the second to the quote. Videos start muted.';
 }
 if(comparison) {
   find('#intro').textContent='Compare the same post in Discord, black and light themes.';

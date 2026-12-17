@@ -26,8 +26,10 @@ function render(post, theme, key) {
 
 // Build demo attachments once. Live lookups are opt-in and never written to disk.
 const assets = new Map();
-const video = '../../artifacts/tweet-options/flower.mp4';
-if (existsSync(new URL(video, import.meta.url))) assets.set('/flower.mp4',file(video));
+for (const name of ['flower.mp4','rabbit.mp4']) {
+  const video = '../../artifacts/tweet-options/'+name;
+  if (existsSync(new URL(video, import.meta.url))) assets.set('/'+name,file(video));
+}
 assets.set('/marmot.gif',file('../../images/hog.gif'));
 const sets = await samples(assets);
 for (const sample of Object.values(sets).flat()) {
@@ -60,7 +62,7 @@ createServer(async (req,res) => {
   if (req.method === 'GET' && path === '/') return send(200,'text/html; charset=utf-8',html);
   if (req.method === 'GET' && assets.has(path)) {
     const body = assets.get(path);
-    if (path === '/flower.mp4') {
+    if (path.endsWith('.mp4')) {
       const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '');
       res.setHeader('Accept-Ranges','bytes');
       if (!range) return send(200,'video/mp4',body);

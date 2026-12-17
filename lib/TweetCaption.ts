@@ -70,6 +70,7 @@ interface Caption {
     verification?: Verification;
     engagement?: Engagement;
     photo?: { image: Image; alt?: string };
+    videoNumber?: 1 | 2;
 }
 
 async function loadAvatar(url: string): Promise<Image | null> {
@@ -123,9 +124,10 @@ function layout(ctx: SKRSContext2D, part: Caption, timeline: boolean, detail: bo
     const photoHeight = image ? Math.round((right - inset) * image.height / image.width) : 0;
     const height = image ? photoY + photoHeight + top : Math.max(top + avatarSize, bottom) + top;
     const byline = [part.name, part.handle && '@' + part.handle].filter(Boolean).join(' ') || 'X post';
-    const alt = [(quoted ? 'Quoting ' : '') + byline, part.title, part.text, image && (part.photo?.alt || 'Photo')].filter(Boolean).join('\n');
+    const video = part.videoNumber ? 'Video ' + part.videoNumber : '';
+    const alt = [(quoted ? 'Quoting ' : '') + byline, video, part.title, part.text, image && (part.photo?.alt || 'Photo')].filter(Boolean).join('\n');
     return { part, alt, inset, size, avatarSize, top, headline, body, rowHeight, gap, start, height, width,
-        right, timeline, detail, left, photoY, photoHeight };
+        right, timeline, detail, left, photoY, photoHeight, video };
 }
 
 function timelineByline(ctx: SKRSContext2D, block: ReturnType<typeof layout>) {
@@ -139,13 +141,19 @@ function timelineByline(ctx: SKRSContext2D, block: ReturnType<typeof layout>) {
     const verified = verification?.verified === true;
     const user = name && handle ? '@' + handle : '';
     ctx.font = font(16);
-    const end = right - (stacked ? 56 : quoted ? 0 : 28);
+    let end = right - (stacked ? 56 : quoted ? 0 : 28);
+    const baseline = center + 6;
+    if (block.video) {
+        end -= ctx.measureText(block.video).width;
+        ctx.fillStyle = '#1d9bf0';
+        ctx.fillText(block.video, end, baseline);
+        end -= 12;
+    }
     const dateWidth = ctx.measureText(suffix).width;
     const reserve = (stacked ? 0 : Math.min(ctx.measureText(user).width, 150)) + dateWidth + (verified ? 21 : 0) + 4;
     ctx.font = font(17, true);
     ctx.fillStyle = colors.dark.ink;
     const display = cut(ctx, name || (handle ? '@' + handle : 'X post'), end - x - reserve);
-    const baseline = center + 6;
     ctx.fillText(display, x, baseline);
     let next = x + ctx.measureText(display).width;
     if (verified) {

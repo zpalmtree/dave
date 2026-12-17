@@ -761,13 +761,21 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
             sourceLine(parts[i], section.postUrl, detail ? photos?.[i]?.url : undefined)).join('  ·  ');
         length += footer.length;
         if (length > 4000) return null;
-        // A gallery from the parent must sit between the two authors. When
-        // only the quote has media, its gallery can follow one timeline image.
-        const combine = quote && !parent.media.length && (options.theme === 'dark' || !quote.media.length);
+        // Two playable clips can share a native gallery in post/quote order.
+        // Check the resolved URL too, since a GIF can arrive as an MP4.
+        const galleries = sections.map(({ media }, i) =>
+            media.map(m => galleryItem(m, !!parts[i].post.possibly_sensitive).entry));
+        const videoPair = options.theme === 'dark' && !!quote && sections.every(({ media, fallback }, i) =>
+            !fallback && media.length === 1 && media[0].type === 'video' &&
+            isTwitterVideoUrl(galleries[i][0].data.media?.url ?? ''));
         // The interaction row belongs below the entire post, never above a gallery.
         const engagement = !parent.media.length && !quote?.media.length ? { replies, reposts, likes } : undefined;
-        const whole = detail ?? (combine
-            ? await renderTweetCaption({ ...parent.caption, engagement }, options, quote.caption) : null);
+        let whole = detail;
+        if (videoPair) {
+            whole = await renderTweetCaption({ ...parent.caption, videoNumber: 1 }, options, { ...quote.caption, videoNumber: 2 });
+        } else if (!whole && quote && !parent.media.length && (options.theme === 'dark' || !quote.media.length)) {
+            whole = await renderTweetCaption({ ...parent.caption, engagement }, options, quote.caption);
+        }
         const images = whole ? [whole] : await Promise.all(sections.map(s => renderTweetCaption({
             ...s.caption, engagement: parts[0].post.quote ? undefined : engagement,
         }, options)));
@@ -775,14 +783,18 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
             if (!image) return null;
             // Replies resolve the media owner from this filename.
             const i = whole && !parent.media.length && quote?.media.length ? 1 : indexInPost;
-            const { media } = sections[i];
             const name = `x-caption-${index}-${i}-${parts[i].post.id}.png`;
             files.push(new AttachmentBuilder(image.buffer, { name, description: image.alt }));
             const item = new MediaGalleryItemBuilder().setURL('attachment://' + name).setDescription(image.alt);
             card.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(item));
-            if (!detail && media.length) {
-                const items = media.map(m => galleryItem(m, !!parts[i].post.possibly_sensitive).entry);
-                card.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(items));
+            if (whole && videoPair) {
+                const videos = galleries.map(([entry], index) => {
+                    const label = index === 0 ? 'Video 1 · Post' : 'Video 2 · Quote';
+                    return entry.setDescription([label, entry.data.description].filter(Boolean).join('\n'));
+                });
+                card.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(videos));
+            } else if (!detail && galleries[i].length) {
+                card.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(galleries[i]));
             }
         }
         if (parts.length === 1 && parts[0].post.quote) {
