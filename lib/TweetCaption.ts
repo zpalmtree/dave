@@ -73,7 +73,8 @@ export interface Caption {
     verification?: Verification;
     engagement?: Engagement;
     photos?: { image: Image; alt?: string }[];
-    videoLabel?: 'Video' | 'Video 1' | 'Video 2';
+    // Describe the adjacent player in the demo transcript only.
+    videoDescription?: 'Video' | 'Video 1' | 'Video 2';
     innerQuote?: Caption & {thumbnail?: Image; mediaType?: string};
 }
 
@@ -243,13 +244,12 @@ function layout(ctx: SKRSContext2D, part: Caption, timeline: boolean, thumbnail:
     const photoY = thumbnail ? Math.round((contentHeight - grid.height) / 2) : textEnd + 12;
     const photoX = thumbnail ? edge - grid.width : inset;
     const byline = [part.name, part.handle && '@' + part.handle].filter(Boolean).join(' ') || 'X post';
-    const video = part.videoLabel ?? '';
     const labels = photos.map((p, i) => p.alt || (photos.length === 1 ? 'Photo' : 'Photo ' + (i + 1)));
     const attribution = (quoted ? 'Quoting ' : '') + byline;
     const continuedAlt = grid.pageBreak ? [attribution, labels.pop()].join('\n') : '';
-    const alt = [attribution, video, translation, part.title, part.text, ...labels, inner?.alt].filter(Boolean).join('\n');
+    const alt = [attribution, part.videoDescription, translation, part.title, part.text, ...labels, inner?.alt].filter(Boolean).join('\n');
     return { part, alt, note, inner, contentHeight, translation, inset, size, avatarSize, top, headline, body, rowHeight, gap, start, height, width,
-        right, timeline, grid, photoX, photoY, video, continuedAlt, attribution, lead };
+        right, timeline, grid, photoX, photoY, continuedAlt, attribution, lead };
 }
 
 const descriptionLimit = 1024;
@@ -323,14 +323,8 @@ function timelineByline(ctx: SKRSContext2D, block: ReturnType<typeof layout> | R
     const verified = verification?.verified === true;
     const user = name && handle ? '@' + handle : '';
     ctx.font = font(block.size);
-    let end = right - (quoted ? 0 : 28);
+    const end = right - (quoted ? 0 : 28);
     const baseline = center + 5;
-    if ('video' in block && block.video) {
-        end -= ctx.measureText(block.video).width;
-        ctx.fillStyle = '#1d9bf0';
-        ctx.fillText(block.video, end, baseline);
-        end -= 12;
-    }
     const dateWidth = ctx.measureText(suffix).width;
     const reserve = Math.min(ctx.measureText(user).width, 150) + dateWidth + (verified ? 21 : 0) + 4;
     ctx.font = font(block.size, true);
@@ -534,7 +528,7 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
         height += block.height;
     }
     height += bottomPad + (nested ? gap : 0);
-    if (timeline && !hasPhoto && !part.videoLabel && height > maxHeight) {
+    if (timeline && !hasPhoto && !part.videoDescription && height > maxHeight) {
         const split = splitText(blocks, topPad, height + (engagement ? 32 : 0), maxHeight);
         if (!split) return null;
         ({ height, pageBreak } = split);

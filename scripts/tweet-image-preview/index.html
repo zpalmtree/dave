@@ -284,15 +284,15 @@ function hybrid(title,components,sample) {
       clickable(card,entry,'caption',()=>openImage([entry],0));
     } else if(part.items) {
       gallery(card,part.items);
-    } else if(part.content.startsWith('-# Video ')) {
+    } else if(part.content.startsWith('-# Video ') || part.content.startsWith('-# **1** ')) {
       const line=document.createElement('div');
       line.className='video-credit';
-      const [prefix,handle,suffix]=part.content.slice(3).split('**');
-      line.append(prefix);
-      if(handle) {
-        const strong=document.createElement('strong');
-        strong.textContent=handle;
-        line.append(strong,suffix);
+      for(const [index,segment] of part.content.slice(3).split('**').entries()) {
+        if(index%2) {
+          const strong=document.createElement('strong');
+          strong.textContent=segment;
+          line.append(strong);
+        } else line.append(segment);
       }
       card.append(line);
     } else if(part.content.startsWith('-# ')) {
@@ -361,7 +361,7 @@ if(group==='galleries' && !flat && theme==='dark') {
 if(group==='media' && theme==='dark') {
   find('main').className='text';
   find('h1').textContent='Video and quote posts';
-  find('#intro').textContent='Look above the player to see who posted the video. Paired clips are numbered in order. Videos start muted.';
+  find('#intro').textContent='Shared cards identify the source above the player. Paired clips follow post and quote order. Videos start muted.';
 }
 if(group==='players') {
   find('h1').textContent='One clip, '+(players.length===3?'three':'two')+' layouts';
