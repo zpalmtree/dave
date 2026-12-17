@@ -137,9 +137,10 @@ const close = find('#viewer .close');
 close.onclick=()=>viewer.close();
 find('#source button').onclick=()=>source.close();
 for (const dialog of [viewer,source]) dialog.onclick = event=>{if(event.target===dialog) dialog.close()};
-source.onclose = ()=>find('#source section').replaceChildren();
+source.onclose = ()=>{if(!source.open) find('#source section').replaceChildren()};
 let current = [], index = 0;
 viewer.onclose=()=>{
+  if(viewer.open) return;
   find('#viewer img').removeAttribute('src');
   find('#viewer a').removeAttribute('href');
   current=[];
@@ -276,6 +277,15 @@ function hybrid(title,components,sample) {
       row.className='attribution';
       card.append(row);
       for (const [,label,href] of part.content.matchAll(/\[([^\]]+)\]\((https?:\/\/[^\s()]+)\)/g)) {
+        const original=part.originals?.[label==='Open quoted image'?1:0];
+        if(original && (label==='Open image'||label==='Open quoted image')) {
+          const src=original.media.url;
+          link(row,label,src).onclick=event=>{
+            event.preventDefault();
+            openImage([{src,alt:original.description}],0);
+          };
+          continue;
+        }
         const mock=sample && href.startsWith('https://x.com/');
         const a=link(row,label+(mock?'':' ↗'),mock?'#source':href);
         if(!mock) a.target='_blank';
@@ -286,7 +296,8 @@ function hybrid(title,components,sample) {
           find('#source p').textContent=sample.sources[author];
           const at=components.findIndex(c=>c.items?.[0].owner===author);
           const media=at>=0 && components[at+1]?.items;
-          if(media && !media[0].caption) gallery(find('#source section'),media);
+          if(part.originals?.[author]) gallery(find('#source section'),[part.originals[author]]);
+          else if(media && !media[0].caption) gallery(find('#source section'),media);
           source.showModal();
         };
       }
@@ -319,6 +330,11 @@ if(group==='text' && !comparison) {
   find('#intro').textContent=flat?'Select a card to enlarge the whole PNG.':theme==='dark'?'Select a post to enlarge it. The icons are part of the image. Use the links below to open each post.':'Open a caption to zoom in, or use the links below it to read each post separately.';
   if (!flat && theme==='dark') find('h1').textContent='Quote posts on X';
   find('#credit').textContent='Local preview · Sample posts open locally';
+}
+if(group==='photos' && !flat && theme==='dark') {
+  find('main').className='text';
+  find('h1').textContent='Photos in X posts';
+  find('#intro').textContent='Select a card to enlarge the post. Use the image links underneath to open each original photo.';
 }
 if(comparison) {
   find('#intro').textContent='Compare the same post in Discord, black and light themes.';

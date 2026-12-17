@@ -42,7 +42,7 @@ for (const sample of Object.values(sets).flat()) {
     sample.versions[theme] = {...meta,src,name};
     if (sample.key === 'inside') assets.set('/tweet-'+theme+'.png',buffer);
   }
-  sample.sources = [sample.post,sample.post.quote].map(p=>p.name+' @'+p.handle+'\n'+p.text);
+  sample.sources = [sample.post,sample.post.quote].filter(Boolean).map(p=>p.name+' @'+p.handle+'\n'+p.text);
   delete sample.post;
 }
 const html = file('index.html').toString().replace('%%BUILD%%',build)

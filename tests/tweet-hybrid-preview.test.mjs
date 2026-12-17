@@ -19,7 +19,7 @@ const links = tweetLinks('https://x.com/ridge/status/101');
 const response = status => new Response(JSON.stringify({code:200,status}));
 const preview = (fields,translate,options={}) => discordTweetPreview(links,async()=>response({...main,...fields}),translate,true,options);
 
-const black = {theme:'dark'};
+const black = {theme:'dark',photo:async()=>null};
 test('black timeline uses an avatar column, outlined quote and one footer without a Discord frame',async()=>{
     const fields={quote,author:{...main.author,verification:{verified:true,type:'individual'}},
         created_timestamp:1142974214,replies:9,reposts:28,likes:1350};
@@ -56,7 +56,82 @@ function timelineMessage(payload) {
             ? new MediaGalleryComponent(c) : new TextDisplayComponent(c))};
 }
 
-test('black cards keep galleries under their owners, including a combined caption with a quoted photo',async()=>{
+async function swatch(color,height=16) {
+    const canvas=createCanvas(32,height);
+    const ctx=canvas.getContext('2d');
+    ctx.fillStyle=color;
+    ctx.fillRect(0,0,32,height);
+    return loadImage(canvas.toBuffer('image/png'));
+}
+
+async function cardPixels(result) {
+    assert.equal(result.files.length,1);
+    assert.deepEqual(result.components.map(c=>c.type),[ComponentType.MediaGallery,ComponentType.TextDisplay]);
+    const png=await loadImage(result.files[0].attachment);
+    const ctx=createCanvas(png.width,png.height).getContext('2d');
+    ctx.drawImage(png,0,0);
+    return {png,pixel:(x,y)=>Buffer.from(ctx.getImageData(2*x,2*y,1,1).data).toString('hex').slice(0,6)};
+}
+
+test('single photos fill the post below the caption, with a timestamp, actions and an original image link',async()=>{
+    const result=await preview({media:{all:[photo]},created_timestamp:1142974214,views:7451,bookmarks:73},
+        undefined,{...black,photo:()=>swatch('red')});
+    const {png,pixel}=await cardPixels(result);
+    assert.deepEqual([png.width,png.height],[1196,966]);
+    assert.equal(pixel(8,180),'000000');
+    assert.equal(pixel(20,180),'ff0000');
+    assert.equal(pixel(580,180),'ff0000');
+    assert.equal(pixel(20,435),'2f3336');
+    assert.equal(result.files[0].description,'Ridge @ridge\nThe view at six.\nAt dawn');
+    assert.equal(result.components[1].content,'-# [View post](https://x.com/ridge/status/101)  ·  [Open image]('+photo.url+'?name=orig)');
+    assert.deepEqual(getImageURLsFromMessage(timelineMessage(result)),[photo.url+'?name=orig']);
+});
+
+test('a photo stays with its author inside the post or quote and replies select the original',async()=>{
+    const red=await swatch('red'),blue=await swatch('blue');
+    const options={...black,photo:async url=>url.startsWith(photo.url)?red:blue};
+    for (const [own,quoted] of [[true,false],[false,true],[true,true]]) {
+        const result=await preview({media:{all:own?[photo]:[]},
+            quote:{...quote,media:{all:quoted?[second]:[]}}},undefined,options);
+        const {pixel}=await cardPixels(result);
+        const quoteTop=own?395:100;
+        if(own) assert.equal(pixel(20,180),'ff0000');
+        assert.equal(pixel(16,quoteTop+40),'2f3336');
+        if(quoted) {
+            assert.equal(pixel(20,quoteTop+150),'000000');
+            assert.equal(pixel(40,quoteTop+150),'0000ff');
+        }
+        const footer=result.components[1].content;
+        assert.equal(footer.includes('[Open image]'),own);
+        assert.equal(footer.includes('[Open quoted image]'),quoted);
+        const msg=timelineMessage(result);
+        const originals=[own&&photo,quoted&&second].filter(Boolean).map(p=>p.url+'?name=orig');
+        assert.deepEqual(getImageURLsFromMessage(msg),originals);
+        const source=await twitterPostFromMessage(msg,async endpoint=>{
+            assert.equal(endpoint,'https://api.fxtwitter.com/2/status/'+(own?'101':'125'));
+            return response({media:{photos:[own?photo:second]}});
+        });
+        assert.equal(source.image.url,own?photo.url:second.url);
+    }
+});
+
+test('spoilers, galleries and mixed media skip photo downloads, and tall images fall back intact',async()=>{
+    let calls=0;
+    const options={...black,photo:()=>{calls++;return swatch('red',128);}};
+    for(const fields of [{possibly_sensitive:true},{media:{all:[photo,second]}},{quote:{...quote,media:{all:[video]}}},
+        {quote:{...quote,possibly_sensitive:true,media:{all:[second]}}}]) {
+        const result=await preview({media:{all:[photo]},...fields},undefined,options);
+        assert.equal(result.components[1].items[0].media.url,photo.url);
+        assert.doesNotMatch(result.components.at(-1).content,/Open image/);
+    }
+    assert.equal(calls,0);
+    const tall=await preview({media:{all:[photo]}},undefined,options);
+    assert.equal(calls,1);
+    assert.equal(tall.components[1].items[0].media.url,photo.url);
+    assert.doesNotMatch(tall.components.at(-1).content,/Open image/);
+});
+
+test('failed photo loads keep native galleries under their owners, including a quoted photo',async()=>{
     for (const own of [true,false]) {
         const result=await preview({media:{all:own?[photo]:[]},quote:{...quote,media:{all:[second]}}},undefined,black);
         assert.equal(result.files.length,own?2:1);

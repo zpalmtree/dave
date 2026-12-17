@@ -109,6 +109,7 @@ interface Post {
     replies?: number;
     reposts?: number;
     likes?: number;
+    bookmarks?: number;
     views?: number;
     created_timestamp?: number;
     quote?: Post;
@@ -413,7 +414,7 @@ function postDetails(post: Post) {
     const avatar = typeof avatarUrl === 'string' && avatarUrl.length <= 2048
         && /^https:\/\/pbs\.twimg\.com\/profile_images\/(?:[\w-]+\/)*[\w-][\w.-]*$/.test(avatarUrl)
         ? avatarUrl : undefined;
-    return { user, name, postUrl, byline, avatar, media: media.slice(0, 4) };
+    return { user, name, postUrl, byline, avatar, media: media.slice(0, 4), fallback };
 }
 
 // Uproar supports legacy embeds, but does not accept Discord components.
@@ -687,9 +688,10 @@ function discordEmbed([main, quote]: ReturnType<typeof discordPart>[], limit: nu
 }
 
 // Keep clickable links out of both the rendered image and the translation.
-function sourceLine({ post, quoted }: PostPart, postUrl: string) {
+function sourceLine({ post, quoted }: PostPart, postUrl: string, photo?: string) {
     const source = `[${quoted ? 'View quote' : 'View post'}](${postUrl})`;
     const destinations = new Set<string>();
+    if (photo) destinations.add(`[${quoted ? 'Open quoted image' : 'Open image'}](${photo})`);
     const card = cardLink(post.card);
     if (card) destinations.add(card);
     if (typeof post.text === 'string') {
@@ -705,6 +707,32 @@ function sourceLine({ post, quoted }: PostPart, postUrl: string) {
     return [source, ...destinations].join('  ·  ');
 }
 
+// Compose at most one still per author. A gallery, spoiler, video or GIF must
+// stay native. Never download sensitive photos for the flattened preview.
+async function photoDetails(parts: PostPart[], media: Media[][], options: CaptionOptions) {
+    if (options.theme !== 'dark' || (parts.length === 1 && parts[0].post.quote)) return null;
+    if (!media.some(group => group.length)) return null;
+    for (const [i, group] of media.entries()) {
+        const [item] = group;
+        if (!item) continue;
+        if (group.length > 1 || parts[i].post.possibly_sensitive || item.type !== 'photo' ||
+            !item.url?.startsWith('https://pbs.twimg.com/media/') || !isTwitterImageUrl(item.url)) return null;
+    }
+
+    const { loadPostPhoto } = await import('./TweetCaption.js');
+    const photos = await Promise.all(media.map(async ([item]) => {
+        if (!item?.url) return;
+        const url = new URL(item.url);
+        url.hash = '';
+        url.searchParams.set('name', 'orig');
+        const image = await (options.photo ?? loadPostPhoto)(url.href);
+        if (!image?.width || !image.height) throw new Error('Unavailable post image');
+        const alt = typeof item.alt_text === 'string' ? item.alt_text.trim() : undefined;
+        return { image, alt, url: url.href };
+    }));
+    return photos;
+}
+
 async function captionCards(results: (PostPart[] | null)[], options: CaptionOptions) {
     const { renderTweetCaption } = await import('./TweetCaption.js');
     const files: AttachmentBuilder[] = [];
@@ -714,39 +742,45 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         if (!parts) return null;
         const card = new ContainerBuilder();
         const sections = parts.map(part => {
-            const { user, name, postUrl, avatar, media } = postDetails(part.post);
+            const { user, name, postUrl, avatar, media, fallback } = postDetails(part.post);
             const caption = {
                 name, handle: user === 'i' ? '' : user, avatar, title: part.title,
                 text: part.imageText, quoted: part.quoted,
                 created: part.post.created_timestamp, verification: part.post.author?.verification,
             };
-            return { caption, media, source: sourceLine(part, postUrl) };
+            return { caption, media, postUrl, fallback };
         });
-        const footer = '-# ' + sections.map(section => section.source).join('  ·  ');
+        const parent = sections[0], quote = sections[1];
+        const { replies, reposts, likes, bookmarks, views } = parts[0].post;
+        const photos = sections.some(s => s.fallback) ? null
+            : await photoDetails(parts, sections.map(s => s.media), options).catch(() => null);
+        const detail = photos && await renderTweetCaption({
+            ...parent.caption, photo: photos[0], engagement: { replies, reposts, likes, bookmarks, views },
+        }, options, quote && { ...quote.caption, photo: photos[1] }).catch(() => null);
+        const footer = '-# ' + sections.map((section, i) =>
+            sourceLine(parts[i], section.postUrl, detail ? photos?.[i]?.url : undefined)).join('  ·  ');
         length += footer.length;
         if (length > 4000) return null;
         // A gallery from the parent must sit between the two authors. When
         // only the quote has media, its gallery can follow one timeline image.
-        const parent = sections[0], quote = sections[1];
         const combine = quote && !parent.media.length && (options.theme === 'dark' || !quote.media.length);
-        const { replies, reposts, likes } = parts[0].post;
         // The interaction row belongs below the entire post, never above a gallery.
         const engagement = !parent.media.length && !quote?.media.length ? { replies, reposts, likes } : undefined;
-        const whole = combine
-            ? await renderTweetCaption({ ...parent.caption, engagement }, options, quote.caption) : null;
+        const whole = detail ?? (combine
+            ? await renderTweetCaption({ ...parent.caption, engagement }, options, quote.caption) : null);
         const images = whole ? [whole] : await Promise.all(sections.map(s => renderTweetCaption({
             ...s.caption, engagement: parts[0].post.quote ? undefined : engagement,
         }, options)));
         for (const [indexInPost, image] of images.entries()) {
             if (!image) return null;
             // Replies resolve the media owner from this filename.
-            const i = whole && quote.media.length ? 1 : indexInPost;
+            const i = whole && !parent.media.length && quote?.media.length ? 1 : indexInPost;
             const { media } = sections[i];
             const name = `x-caption-${index}-${i}-${parts[i].post.id}.png`;
             files.push(new AttachmentBuilder(image.buffer, { name, description: image.alt }));
             const item = new MediaGalleryItemBuilder().setURL('attachment://' + name).setDescription(image.alt);
             card.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(item));
-            if (media.length) {
+            if (!detail && media.length) {
                 const items = media.map(m => galleryItem(m, !!parts[i].post.possibly_sensitive).entry);
                 card.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(items));
             }

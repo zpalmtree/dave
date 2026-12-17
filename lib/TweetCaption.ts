@@ -1,6 +1,8 @@
 import { createCanvas, loadImage, Path2D, type Image, type SKRSContext2D } from 'canvas';
 import fetch from 'node-fetch';
-import { badge, drawEngagement, timelineDate, type Verification, type Engagement } from './TweetTimeline.js';
+import {
+    badge, detailTime, drawEngagement, drawPostFooter, drawPostMenu, timelineDate, type Verification, type Engagement,
+} from './TweetTimeline.js';
 
 export const colors = {
     discord: {paper:'#393a41', quote:'#323339', ink:'#f2f3f5', body:'#e2e3e7', quiet:'#76aff6', edge:'#505158'},
@@ -54,6 +56,7 @@ export function cut(ctx: SKRSContext2D, text: string, width: number) {
 export interface CaptionOptions {
     theme?: keyof typeof colors;
     avatar?: (url: string) => Promise<Image | null>;
+    photo?: (url: string) => Promise<Image | null>;
 }
 
 interface Caption {
@@ -66,10 +69,21 @@ interface Caption {
     created?: number;
     verification?: Verification;
     engagement?: Engagement;
+    photo?: { image: Image; alt?: string };
 }
 
 async function loadAvatar(url: string): Promise<Image | null> {
     const response = await fetch(url, { redirect: 'error', size: 512 * 1024, signal: AbortSignal.timeout(2400) });
+    if (!response.ok || !/^image\/(png|jpeg|webp)\b/i.test(response.headers.get('content-type') || '')) return null;
+    return loadImage(await response.buffer());
+}
+
+// The caller validates the original pbs.twimg.com media URL before loading.
+// Ask for the bounded large rendition, leaving the original URL for the link.
+export async function loadPostPhoto(url: string): Promise<Image | null> {
+    const src = new URL(url);
+    src.searchParams.set('name', 'large');
+    const response = await fetch(src.href, { redirect: 'error', size: 5 * 1024 * 1024, signal: AbortSignal.timeout(4000) });
     if (!response.ok || !/^image\/(png|jpeg|webp)\b/i.test(response.headers.get('content-type') || '')) return null;
     return loadImage(await response.buffer());
 }
@@ -79,12 +93,13 @@ async function loadAvatar(url: string): Promise<Image | null> {
 // smaller avatar and byline inside a 1px outline.
 const timelineWidth = 598, compactWidth = 482, column = 64, rightPad = 16, scale = 2;
 
-function layout(ctx: SKRSContext2D, part: Caption, timeline: boolean) {
+function layout(ctx: SKRSContext2D, part: Caption, timeline: boolean, detail: boolean) {
     const { quoted } = part;
     const width = timeline ? timelineWidth : compactWidth;
-    const inset = timeline ? (quoted ? column + 13 : column) : (quoted ? 12 : 5);
+    const left = detail ? 16 : column;
+    const inset = timeline ? (quoted ? left + 13 : left) : (quoted ? 12 : 5);
     const right = width - (timeline ? rightPad + (quoted ? 13 : 0) : inset);
-    const size = timeline || !quoted ? 15 : 14;
+    const size = detail && !quoted ? 17 : timeline || !quoted ? 15 : 14;
     const avatarSize = timeline ? (quoted ? 24 : 40) : (quoted ? 21 : 26);
     const top = timeline ? (quoted ? 13 : 12) : (quoted ? 10 : 4);
     ctx.font = font(size, true);
@@ -94,31 +109,37 @@ function layout(ctx: SKRSContext2D, part: Caption, timeline: boolean) {
     ctx.letterSpacing = timeline ? '0.18px' : '0px';
     const body = lines(ctx, part.text, right - inset);
     ctx.letterSpacing = '0px';
-    const lead = timeline ? 20 : size + 4;
+    const lead = detail && !quoted ? 24 : timeline ? 20 : size + 4;
     const rowHeight = (line: string) => (timeline || line) ? lead : Math.ceil(lead / 2);
     const rows = [...headline, ...body];
     const gap = headline.length && body.length ? 4 : 0;
-    const start = timeline ? (quoted ? top + avatarSize + 4 : top + 22) : top + avatarSize + (rows.length ? 6 : 0);
+    const start = detail && !quoted ? top + avatarSize + 12 :
+        timeline ? (quoted ? top + avatarSize + 4 : top + 22) : top + avatarSize + (rows.length ? 6 : 0);
     const bottom = rows.length ? start + rows.reduce((sum, line) => sum + rowHeight(line), 0) + gap : top + avatarSize;
-    const height = Math.max(top + avatarSize, bottom) + top;
+    const photoY = Math.max(top + avatarSize, bottom) + 12;
+    const image = part.photo?.image;
+    const photoHeight = image ? Math.round((right - inset) * image.height / image.width) : 0;
+    const height = image ? photoY + photoHeight + top : Math.max(top + avatarSize, bottom) + top;
     const byline = [part.name, part.handle && '@' + part.handle].filter(Boolean).join(' ') || 'X post';
-    const alt = [(quoted ? 'Quoting ' : '') + byline, part.title, part.text].filter(Boolean).join('\n');
-    return { part, alt, inset, size, avatarSize, top, headline, body, rowHeight, gap, start, height, width, right, timeline };
+    const alt = [(quoted ? 'Quoting ' : '') + byline, part.title, part.text, image && (part.photo?.alt || 'Photo')].filter(Boolean).join('\n');
+    return { part, alt, inset, size, avatarSize, top, headline, body, rowHeight, gap, start, height, width,
+        right, timeline, detail, left, photoY, photoHeight };
 }
 
 function timelineByline(ctx: SKRSContext2D, block: ReturnType<typeof layout>) {
     const { part, inset, right, top } = block;
     const { name, handle, quoted, verification } = part;
-    const x = quoted ? inset + 28 : inset;
+    const stacked = block.detail && !quoted;
+    const x = stacked ? inset + 48 : quoted ? inset + 28 : inset;
     const center = top + (quoted ? 12 : 10);
     const date = timelineDate(part.created);
-    const suffix = date ? ' · ' + date : '';
+    const suffix = !stacked && date ? ' · ' + date : '';
     const verified = verification?.verified === true;
     const user = name && handle ? '@' + handle : '';
     ctx.font = font(15);
-    const end = right - (quoted ? 0 : 28);
+    const end = right - (stacked ? 56 : quoted ? 0 : 28);
     const dateWidth = ctx.measureText(suffix).width;
-    const reserve = Math.min(ctx.measureText(user).width, 150) + dateWidth + (verified ? 21 : 0) + 4;
+    const reserve = (stacked ? 0 : Math.min(ctx.measureText(user).width, 150)) + dateWidth + (verified ? 21 : 0) + 4;
     ctx.font = font(15, true);
     ctx.fillStyle = colors.dark.ink;
     const display = cut(ctx, name || (handle ? '@' + handle : 'X post'), end - x - reserve);
@@ -130,8 +151,13 @@ function timelineByline(ctx: SKRSContext2D, block: ReturnType<typeof layout>) {
     }
     ctx.font = font(15);
     ctx.fillStyle = colors.dark.quiet;
-    if (user) next += 4;
-    ctx.fillText(cut(ctx, user, end - next - dateWidth) + suffix, next, center + 5);
+    if (stacked) {
+        ctx.fillText(cut(ctx, user, end - x), x, center + 25);
+        drawPostMenu(ctx, right, center);
+    } else {
+        if (user) next += 4;
+        ctx.fillText(cut(ctx, user, end - next - dateWidth) + suffix, next, center + 5);
+    }
     if (!quoted) {
         for (const offset of [4, 9.5, 15]) {
             ctx.beginPath();
@@ -146,7 +172,7 @@ function draw(ctx: SKRSContext2D, block: ReturnType<typeof layout>, avatar: Imag
     const { quoted, name, handle } = part;
     if (quoted && timeline) {
         ctx.beginPath();
-        ctx.roundRect(column + .5, .5, width - column - rightPad - 1, height - 1, 16);
+        ctx.roundRect(block.left + .5, .5, width - block.left - rightPad - 1, height - 1, 16);
         ctx.strokeStyle = c.edge;
         ctx.stroke();
     } else if (quoted) {
@@ -221,6 +247,19 @@ function draw(ctx: SKRSContext2D, block: ReturnType<typeof layout>, avatar: Imag
         }
         y += gap;
     }
+    if (part.photo) {
+        const w = block.right - inset;
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(inset, block.photoY, w, block.photoHeight, 16);
+        ctx.clip();
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(part.photo.image, inset, block.photoY, w, block.photoHeight);
+        ctx.strokeStyle = c.edge;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.restore();
+    }
 }
 
 // Merge consecutive bylines where possible. Native media always follows
@@ -231,14 +270,17 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     const width = timeline ? timelineWidth : compactWidth;
     const canvas = createCanvas(width * scale, 2);
     const ctx = canvas.getContext('2d');
-    const blocks = (nested ? [part, nested] : [part]).map(p => layout(ctx, p, timeline));
+    const detail = timeline && !!(part.photo || nested?.photo);
+    const blocks = (nested ? [part, nested] : [part]).map(p => layout(ctx, p, timeline, detail));
     const alt = blocks.map(b => b.alt).join('\n\n');
     const gap = timeline ? 0 : 8;
     const footer = timeline && part.engagement;
     const topPad = timeline && part.quoted ? 12 : 0;
+    const time = detail ? detailTime(part.created) : '';
+    const footerHeight = !footer ? 0 : detail ? 48 + (time || footer.views != null ? 40 : 0) : 32;
     const height = blocks.reduce((total, b) => total + b.height, topPad) + (nested ? gap : 0)
-        + (timeline && (nested || part.quoted) ? 12 : 0) + (footer ? 32 : 0);
-    if (alt.length > 1024 || height > 640) return null;
+        + (timeline && (nested || part.quoted) ? 12 : 0) + footerHeight;
+    if (alt.length > 1024 || height > (detail ? 1500 : 640)) return null;
 
     const avatars = await Promise.all(blocks.map(({ part: { avatar } }) =>
         avatar && /^https:\/\/pbs\.twimg\.com\/profile_images\/(?:[\w-]+\/)*[\w-][\w.-]*$/.test(avatar)
@@ -255,6 +297,12 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
         ctx.restore();
         ctx.translate(0, block.height + gap);
     }
-    if (footer) drawEngagement(ctx, footer, c.quiet, column, nested ? 12 : 0, width - column - rightPad);
-    return { buffer: await canvas.encode('png'), alt };
+    if (footer && detail) {
+        if (nested) ctx.translate(0, 12);
+        drawPostFooter(ctx, footer, time, 16, width - 32);
+    } else if (footer) {
+        drawEngagement(ctx, footer, c.quiet, column, nested ? 12 : 0, width - column - rightPad);
+    }
+    const buffer = await canvas.encode('png');
+    return buffer.length <= 8 * 1024 * 1024 ? { buffer, alt } : null;
 }

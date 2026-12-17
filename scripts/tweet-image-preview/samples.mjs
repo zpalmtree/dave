@@ -2,6 +2,7 @@ import {readFile} from 'node:fs/promises';
 import {loadImage} from 'canvas';
 import fetch, {Response} from 'node-fetch';
 import {discordTweetPreview, tweetLinks} from '../../dist/TweetTranslation.js';
+import {renderPost} from './render.mjs';
 
 const file = path => readFile(new URL('../../'+path,import.meta.url));
 const landscapes = [
@@ -46,6 +47,14 @@ export async function samples(assets) {
   const example = (key,title,body,own,reply,quoted) => ({
     key,title,post:{...author(ridge,body,own),quote:author(notes,reply,quoted)},
   });
+  // A white screenshot attached to a post is a photo, even when the content
+  // of that screenshot looks like a conversation. Use only sample accounts.
+  const screenshot = renderPost({
+    ...author(notes,'A correction to yesterday’s trail report.\n\nThe sign at the bridge says three miles to the summit. It took us two hours to reach the next bend, where a second sign said four miles.',[]),
+    quote:author(ridge,'“Just past the next bend.”\n\nThis was the third time we’d heard that since leaving the lake. At this point I think we’re walking in a circle.',[]),
+  },'light');
+  const thread = await loadImage(screenshot.buffer);
+  assets.set('/thread.png',screenshot.buffer);
   return {
     text:[
       example('long','Two paragraphs in the quote',
@@ -56,6 +65,10 @@ export async function samples(assets) {
         'If you had one morning here, where would you go?',[]),
     ],
     photos:[
+      {key:'thread',title:'Screenshot attached to a post',post:{
+        ...ridge,text:'So much for the shortcut.',ids:['thread'],photos:[thread],
+        captions:['Field Notes and Ridge Journal compare contradictory trail signs.'],
+      }},
       example('above','Photo above the quote','The view at six.',[0],'Did anyone catch the sunrise?',[]),
       example('inside','Photo inside the quote','This is why we got up at five.',[],translated,[0]),
       example('both','Both authors posted photos','The fog finally lifted up here.',[2],'Still cloudy at the lake.',[3]),

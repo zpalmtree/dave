@@ -11,14 +11,15 @@ function fixture(sample) {
   function status(p, id) {
     return {type:'status', id, text:p.text, lang:'en',
       author:{name:p.name,screen_name:p.handle,avatar_url:'https://pbs.twimg.com/profile_images/'+id+'/avatar.png'},
-      media:{all:p.ids.map((i,j)=>({type:'photo',url:prefix+i+'.jpg',alt_text:p.captions[j]}))}};
+      media:{all:p.ids.map((i,j)=>({type:'photo',alt_text:p.captions[j],
+        url:i==='thread'?'https://pbs.twimg.com/media/thread.png':prefix+i+'.jpg'}))}};
   }
   const main = status(sample.post,'122');
-  main.quote = status(sample.post.quote,'125');
+  if (sample.post.quote) main.quote = status(sample.post.quote,'125');
   main.created_timestamp = Date.parse('2026-09-12T16:00:00Z')/1000;
-  main.quote.created_timestamp = main.created_timestamp - 86400;
+  if (main.quote) main.quote.created_timestamp = main.created_timestamp - 86400;
   main.author.verification = {verified:true,type:'individual'};
-  Object.assign(main,{replies:18,reposts:49,likes:1320});
+  Object.assign(main,{replies:18,reposts:49,likes:1320,bookmarks:73,views:7451});
   if (sample.key==='short') {
     delete main.author.verification;
     main.quote.author.verification = {verified:true,type:'organization'};
@@ -42,7 +43,13 @@ function fixture(sample) {
 export async function hybridCard({sample, status, theme, assets}) {
   if (sample) status = fixture(sample);
   const options = {theme};
-  if (sample) options.avatar = async url => url.includes('/122/') ? sample.post.avatar : sample.post.quote.avatar;
+  if (sample) {
+    options.avatar = async url => url.includes('/122/') ? sample.post.avatar : sample.post.quote.avatar;
+    options.photo = async url => {
+      const source = [status,status.quote].find(p=>p?.media.all[0]?.url===url.split('?')[0]);
+      return source===status ? sample.post.photos[0] : sample.post.quote.photos[0];
+    };
+  }
   // This preview never calls a paid translator for pasted links.
   const original = {...status, lang:'und', quote:status.quote && {...status.quote,lang:'und'}};
   const message = await discordTweetPreview(tweetLinks('https://x.com/i/status/'+status.id),
@@ -57,6 +64,13 @@ export async function hybridCard({sample, status, theme, assets}) {
   const first = message.components[0];
   const components = first.type === ComponentType.Container ? first.components : message.components;
   for (const part of components) {
+    if (sample && part.type===ComponentType.TextDisplay) {
+      part.originals = [status,status.quote].map(p=>{
+        const media = p?.media.all[0];
+        if (!media || !part.content.includes(']('+media.url+'?name=orig)')) return null;
+        return {media:{url:'/'+media.url.split('/').at(-1)},description:media.alt_text};
+      });
+    }
     if (part.type !== ComponentType.MediaGallery) continue;
     for (const item of part.items) {
       const url = item.media.url;
@@ -65,7 +79,7 @@ export async function hybridCard({sample, status, theme, assets}) {
         item.caption = true;
         item.owner = url.includes('x-caption-0-1-') ? 1 : 0;
       } else if (sample) {
-        if (url.startsWith(prefix)) item.media.url = '/'+url.split('/').at(-1);
+        if (url.startsWith(prefix) || url.endsWith('/thread.png')) item.media.url = '/'+url.split('/').at(-1);
         else if (url === flower) item.media.url = assets.has('/flower.mp4') ? '/flower.mp4'
           : 'https://developer.mozilla.org/shared-assets/videos/flower.mp4';
         else if (url === 'https://gif.fxtwitter.com/tweet_video/marmot.webp') item.media.url = '/marmot.gif';

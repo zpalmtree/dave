@@ -65,13 +65,15 @@ function captionSources(parts: readonly PreviewPart[]) {
     });
     return parts.flatMap(part => {
         if (part.type !== ComponentType.TextDisplay || !/^-# \[View (post|quote)\]\(/.test(part.content)) return [];
-        const sources = part.content.matchAll(/\[View (?:post|quote)\]\((https:\/\/x\.com\/\w+\/status\/\d+)\)/g);
-        return [...sources].flatMap(([, url]) => {
+        const sources = part.content.matchAll(/\[View (?:post|quote)\]\((https:\/\/x\.com\/\w+\/status\/\d+)\)(?:\s*·\s*\[Open (?:quoted )?image\]\((https:\/\/pbs\.twimg\.com\/media\/[^\s()]+)\))?/g);
+        return [...sources].flatMap(([, url, original]) => {
             const link = twitterPostLink(url);
             if (!link) return [];
             const index = galleries.findIndex(gallery => gallery.captionId === link.id);
             const next = index >= 0 ? galleries[index + 1] : undefined;
-            const items = next && !next.captionId ? next.items : [];
+            // A post-detail PNG has a direct image link in place of its gallery.
+            const items = original && isTwitterImageUrl(original) ? [{ media: { url: original }, spoiler: false }]
+                : next && !next.captionId ? next.items : [];
             return [{ link, items }];
         });
     });
