@@ -668,6 +668,42 @@ test('replies resolve the media owner from block quotes, older divided cards and
     }
 });
 
+test('only Discord channels in the trial guild with file permission receive rendered X captions', async () => {
+    const { SendMessages, EmbedLinks, AttachFiles } = PermissionsBitField.Flags;
+    const trial = '483470443001413673';
+    const full = [SendMessages, EmbedLinks, AttachFiles];
+    await Promise.all([
+        { guild: trial, permissions: full, enabled: true },
+        { guild: trial, permissions: [SendMessages, AttachFiles], enabled: true },
+        { guild: trial, permissions: [SendMessages, EmbedLinks], enabled: false },
+        { guild: '483470443001413674', permissions: full, enabled: false },
+        { guild: trial, permissions: full, platform: 'uproar', enabled: false },
+    ].map(async ({ guild, permissions, platform, enabled }) => {
+        const { msg, events } = discordFixture();
+        msg.guild.id = guild;
+        msg.channel.id = trial; // A matching channel ID alone must never enable the trial.
+        if (platform) msg.platform = platform;
+        msg.guild.members.me.permissionsIn = () => new PermissionsBitField(permissions);
+        await convertTwitterLinks(msg, (links, allowEmbeds, captions) => discordTweetPreview(links,
+            async () => status({ lang: 'en', text: 'Sunrise', media: { all: [photo] },
+                quote: { ...quote, lang: 'en', text: 'Where?', media: {} } }), undefined, allowEmbeds, captions));
+        const payload = events[0];
+        assert.equal(payload.flags, MessageFlags.IsComponentsV2);
+        const card = payload.components[0];
+        if (enabled) {
+            assert.equal(card.accent_color, undefined);
+            assert.equal(payload.files.length, 2);
+            assert.equal(card.components[0].items[0].media.url, 'attachment://' + payload.files[0].name);
+            assert.equal(card.components[2].items[0].media.url, photo.url);
+            assert.equal(card.components[3].items[0].media.url, 'attachment://' + payload.files[1].name);
+        } else {
+            assert.equal(payload.files, undefined);
+            assert.equal(card.components[0].type, ComponentType.TextDisplay);
+            assert.equal(card.components[1].items[0].media.url, photo.url);
+        }
+    }));
+});
+
 test('Discord keeps the component layout when the channel lacks Embed Links permission', async () => {
     const {msg, events} = discordFixture();
     msg.guild.members.me.permissionsIn = () => new PermissionsBitField(PermissionsBitField.Flags.SendMessages);

@@ -2,12 +2,15 @@ import { Message, PermissionsBitField, TextChannel, MessageReaction, User, type 
 
 import { canProcessMessage } from './Privacy.js';
 import { runWithTokenSpendContext } from './TokenSpend.js';
+import type { CaptionOptions } from './TweetCaption.js';
 import { discordTweetPreview, uproarTweetPreview, tweetLinks, type TweetLink } from './TweetTranslation.js';
 import { sleep, tryDeleteMessage, tryReactMessage } from './Utilities.js';
 
-type Preview = (links: TweetLink[], allowEmbeds: boolean) => Promise<MessageCreateOptions | null>;
+const CAPTION_TRIAL_GUILD = '483470443001413673';
+type Preview = (links: TweetLink[], allowEmbeds: boolean, captions?: CaptionOptions) => Promise<MessageCreateOptions | null>;
 
-const discordPreview: Preview = (links, allowEmbeds) => discordTweetPreview(links, undefined, undefined, allowEmbeds);
+const discordPreview: Preview = (links, allowEmbeds, captions) =>
+    discordTweetPreview(links, undefined, undefined, allowEmbeds, captions);
 
 export async function convertTwitterLinks(msg: Message, preview?: Preview): Promise<void> {
     const links = tweetLinks(msg.content);
@@ -18,9 +21,12 @@ export async function convertTwitterLinks(msg: Message, preview?: Preview): Prom
     try {
         const fallback = links.map(link => link.url).join('\n');
         if (fallback.length > 2000 || !canProcessMessage(msg)) return;
-        const render: Preview = preview ?? ('platform' in msg && msg.platform === 'uproar' ? links => uproarTweetPreview(links) : discordPreview);
+        const uproar = 'platform' in msg && msg.platform === 'uproar';
+        const render: Preview = preview ?? (uproar ? links => uproarTweetPreview(links) : discordPreview);
         const allowEmbeds = permissions.has(PermissionsBitField.Flags.EmbedLinks);
-        const payload = msg.author.bot ? null : await runWithTokenSpendContext(msg, 'tweet-translation', () => render(links, allowEmbeds))
+        const captions = !uproar && msg.guild?.id === CAPTION_TRIAL_GUILD && permissions.has(PermissionsBitField.Flags.AttachFiles)
+            ? { theme: 'discord' as const } : undefined;
+        const payload = msg.author.bot ? null : await runWithTokenSpendContext(msg, 'tweet-translation', () => render(links, allowEmbeds, captions))
             .catch(() => null);
         if (!canProcessMessage(msg)) return;
         const channel = msg.channel as TextChannel;
