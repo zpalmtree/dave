@@ -1,0 +1,120 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {ComponentType, MessageFlags} from 'discord.js';
+import {Response} from 'node-fetch';
+import {createCanvas, loadImage} from 'canvas';
+import {discordTweetPreview, tweetLinks} from '../dist/TweetTranslation.js';
+import {handleTweetReader, tweetReaderPages} from '../dist/TweetReader.js';
+
+const main = {id:'101',type:'status',author:{name:'Ridge',screen_name:'ridge'},text:'First.\nSecond.\nThird.\nFourth.'};
+const photo = {type:'photo',url:'https://pbs.twimg.com/media/Example.jpg?name=orig'};
+const quote = {...main,id:'125',author:{name:'Notes',screen_name:'notes'},
+    text:Array.from({length:17},(_,i)=>'Report '+(i+1)+' from the ridge. The morning was clear and the lake was still.').join('\n\n'),
+    media:{all:[photo]}};
+const requestFor = (...posts) => async url => {
+    const status=posts.find(p=>url.endsWith('/'+p.id));
+    return new Response(JSON.stringify({code:status?200:404,status}));
+};
+const preview = async post=>discordTweetPreview(tweetLinks('https://x.com/ridge/status/101'),
+    requestFor(post),undefined,true,{theme:'dark',descriptions:true,
+        photo:async()=>loadImage(createCanvas(32,43).toBuffer('image/png'))});
+
+test('a four-line post leaves eight quote lines and opens the complete text with its original photo',async()=>{
+    const post={...main,quote};
+    const result=await preview(post);
+    assert.equal(result.files.length,1);
+    const file=result.files[0];
+    assert.match(file.name,/^x-post-0-125\./);
+    assert.ok(file.description.includes(main.text));
+    assert.equal(file.description.split('Quoting Notes @notes\n')[1].split('\nPhoto')[0].split('\n').length,8);
+    assert.match(file.description,/…\nPhoto$/);
+    assert.ok((await loadImage(file.attachment)).height<=800);
+    const button=result.components[1].components[0];
+    assert.equal(button.label,'Read full post');
+    assert.equal(button.custom_id,'tweet:read:101');
+    const [page]=await tweetReaderPages('101',requestFor(post));
+    assert.equal(page[0].content.split('\n').slice(1).join('\n'),main.text);
+    assert.equal(page[2].content.split('\n').slice(1).join('\n'),quote.text);
+    assert.equal(page[3].items[0].media.url,photo.url);
+});
+
+test('the text-only threshold counts wrapped lines and the photo threshold also checks height',async()=>{
+    const rows=n=>Array(n).fill('Trail open.').join('\n');
+    for (const [n,withPhoto,short] of [[30,false,false],[31,false,true],[20,true,false],[21,true,true]]) {
+        const result=await preview({...main,text:rows(n),media:withPhoto?quote.media:undefined});
+        assert.equal(result.components.length,short?2:1);
+        assert.equal(result.files[0].description.includes('…'),short);
+    }
+});
+
+test('the reader keeps the original language, author order, spoilers and notes without allowing mentions',async()=>{
+    const parent={...main,id:'99',text:'Where?'};
+    const post={...main,replying_to:{status:parent.id},text:'@everyone ici',lang:'fr',
+        quote:{...quote,possibly_sensitive:true,community_note:{text:'Trail closed.'},quote:{...main,id:'145'}}};
+    const [page]=await tweetReaderPages('101',requestFor(post,parent));
+    const lines=page.filter(c=>c.type===ComponentType.TextDisplay).map(c=>c.content);
+    assert.match(lines[0],/Parent post/);
+    assert.match(lines[1],/Reply .*\n@\u2060everyone ici/);
+    assert.match(lines[2],/Quoted post .*Notes.*[\s\S]+Community Note\*\*\nTrail closed/);
+    assert.match(lines[3],/Nested quote/);
+    assert.equal(page.find(c=>c.items).items[0].spoiler,true);
+});
+
+function interaction(customId, privateMessage=false) {
+    const calls=[];
+    const click={isButton:()=>true,customId,user:{id:'1234'},calls,
+        message:{flags:{has:f=>privateMessage && f===MessageFlags.Ephemeral}}};
+    for(const name of ['deferReply','deferUpdate','editReply','followUp']) {
+        click[name]=async data=>calls.push([name,data]);
+    }
+    return click;
+}
+
+test('buttons defer privately and paginate in that same private reply without losing emoji',async()=>{
+    const post={...main,text:'a'.repeat(3499)+'🌲'+'b'.repeat(3700)};
+    const request=requestFor(post);
+    const result=[];
+    for(let i=0;i<3;i++) {
+        const click=interaction(i?'tweet:page:101:'+i:'tweet:read:101',i>0);
+        assert.equal(await handleTweetReader(click,request),true);
+        assert.deepEqual(click.calls[0],i?['deferUpdate',undefined]:['deferReply',{flags:MessageFlags.Ephemeral}]);
+        const [method,reply]=click.calls[1];
+        assert.equal(method,'editReply');
+        assert.equal(reply.flags,MessageFlags.IsComponentsV2);
+        assert.deepEqual(reply.allowedMentions,{parse:[]});
+        const [text,count,row]=reply.components;
+        assert.ok(text.content.length+count.content.length<=4000);
+        assert.ok(text.content.isWellFormed());
+        result.push(text.content.split('\n')[1]);
+        assert.equal(count.content,'-# Page '+(i+1)+' of 3');
+        assert.deepEqual(row.components.map(b=>b.label),i===0?['Next']:i===1?['Previous','Next']:['Previous']);
+    }
+    assert.equal(result.join(''),post.text);
+});
+
+test('missing posts stay private and a public message cannot be updated by page navigation',async()=>{
+    for(const id of ['tweet:page:101:1','tweet:read:abc','not-a-reader']) {
+        const click=interaction(id);
+        assert.equal(await handleTweetReader(click,requestFor(main)),false);
+        assert.deepEqual(click.calls,[]);
+    }
+    const open=interaction('tweet:read:101');
+    await handleTweetReader(open,requestFor());
+    assert.equal(open.calls[0][1].flags,MessageFlags.Ephemeral);
+    assert.match(open.calls[1][1].content,/unavailable/);
+    const turn=interaction('tweet:page:101:2',true);
+    await handleTweetReader(turn,requestFor(main));
+    assert.equal(turn.calls[1][0],'followUp');
+    assert.equal(turn.calls[1][1].flags,MessageFlags.Ephemeral);
+});
+
+test('Discord rejecting a gallery still leaves a private text reply',async()=>{
+    const click=interaction('tweet:read:101');
+    const edit=click.editReply;
+    click.editReply=async data=>{
+        if(data.components.some(c=>c.items)) throw Object.assign(new Error(),{code:50035});
+        return edit(data);
+    };
+    await handleTweetReader(click,requestFor({...main,quote}));
+    assert.ok(click.calls[1][1].components.at(-1).content.endsWith(quote.text));
+});

@@ -66,6 +66,18 @@ export async function samples(assets) {
   const albumCaptions = badges.map(id=>'Trail badge '+id);
   return {
     text:[
+      {timelineOnly:true,...example('reader','Long quote with a private reader',
+        'This is the report I was looking for. If you take the lake trail this weekend, read the part about the return trip before you head out.',[],
+        [
+          'The old lakeside trail is open again. We walked the loop on Sunday with a notebook and marked the turns that gave us trouble last spring.',
+          'Start at the small lot by the mill. Follow the river until you come to a footbridge with new cedar railings. On the far side, stay left. The old trail sign is lying face down in the grass.',
+          'Just beyond the bridge, a spring runs across the track. Stepping stones kept us dry on the way out, but by the end of the day most of them were under water.',
+          'After that the path climbs through a stand of birch trees. The first opening gives you a glimpse of the old cabin. You can see the entire lake from the second one.',
+          'Take the lower trail if you want to stop for lunch. A short path leads to a little beach with enough room for a few people to sit on the rocks.',
+          'On the return trip, follow the blue markers up the hill. The level path along the fence looks like a shortcut but ends at the old spillway. We had to backtrack for half an hour.',
+          'The blue markers lead to a dry crossing just above the spring. A few minutes later you’ll be back at the cedar bridge.',
+          'We left a fresh map in the box outside the mill. Here is the view of the cabin from the far shore.',
+        ].join('\n\n'),[3])},
       {timelineOnly:true,...example('reply','Reply with its immediate parent',
         'Yes, the bridge is open again. We crossed just after sunrise.',[],
         'Has anyone walked the lakeside trail since the storm? The last update said the footbridge was still closed.',[])},
