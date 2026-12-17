@@ -20,12 +20,16 @@ const response = status => new Response(JSON.stringify({code:200,status}));
 const preview = (fields,translate,options={}) => discordTweetPreview(links,async()=>response({...main,...fields}),translate,true,options);
 
 const black = {theme:'dark',photo:async()=>null};
-test('black post details use a stacked byline, full-width quote and one footer without a Discord frame',async()=>{
+test('black posts retain the byline, quote and engagement row without a link footer',async()=>{
     const fields={quote,author:{...main.author,verification:{verified:true,type:'individual'}},
         created_timestamp:1142974214,replies:9,reposts:28,likes:1350};
     const result=await preview(fields,undefined,black);
-    assert.deepEqual(result.components.map(c=>c.type),[ComponentType.MediaGallery,ComponentType.TextDisplay]);
-    assert.match(result.components[1].content,/View post.*View quote/);
+    assert.deepEqual(result.components.map(c=>c.type),[ComponentType.MediaGallery]);
+    const post=await twitterPostFromMessage(timelineMessage(result),async endpoint=>{
+        assert.ok(endpoint.endsWith('/101'));
+        return response(main);
+    });
+    assert.equal(post.text,main.text);
     assert.equal(result.files.length,1);
     const png=await loadImage(result.files[0].attachment);
     // Two one-line posts, 12px gap, 40px timestamp row and 48px interaction row, at 2x.
@@ -68,7 +72,7 @@ async function swatch(color,height=16) {
 
 async function cardPixels(result) {
     assert.equal(result.files.length,1);
-    assert.deepEqual(result.components.map(c=>c.type),[ComponentType.MediaGallery,ComponentType.TextDisplay]);
+    assert.deepEqual(result.components.map(c=>c.type),[ComponentType.MediaGallery]);
     return filePixels(result.files[0]);
 }
 
@@ -94,7 +98,7 @@ test('larger black post and quote text wrap while preserving card and photo widt
     assert.equal(pixel(578,140),'ff0000');
 });
 
-test('single photos fill the post below the caption, with a timestamp, actions and an original image link',async()=>{
+test('single photos fill the post below the caption and replies can still resolve the original',async()=>{
     const result=await preview({media:{all:[photo]},created_timestamp:1142974214,views:7451,bookmarks:73},
         undefined,{...black,photo:()=>swatch('red')});
     const {png,pixel}=await cardPixels(result);
@@ -104,7 +108,6 @@ test('single photos fill the post below the caption, with a timestamp, actions a
     assert.equal(pixel(580,180),'ff0000');
     assert.equal(pixel(20,436),'2f3336');
     assert.equal(result.files[0].description,'Ridge @ridge\nThe view at six.\nAt dawn\n3:50 PM · Mar 21, 2006 · 7,451 views · Bookmarks 73');
-    assert.equal(result.components[1].content,'-# [View post](https://x.com/ridge/status/101)  ·  [Open image]('+photo.url+'?name=orig)');
     assert.deepEqual(getImageURLsFromMessage(timelineMessage(result)),[photo.url+'?name=orig']);
 });
 
@@ -122,9 +125,6 @@ test('a photo stays with its author inside the post or quote and replies select 
             assert.equal(pixel(20,quoteTop+150),'000000');
             assert.equal(pixel(40,quoteTop+150),'0000ff');
         }
-        const footer=result.components[1].content;
-        assert.equal(footer.includes('[Open image]'),own);
-        assert.equal(footer.includes('[Open quoted image]'),quoted);
         const msg=timelineMessage(result);
         const originals=[own&&photo,quoted&&second].filter(Boolean).map(p=>p.url+'?name=orig');
         assert.deepEqual(getImageURLsFromMessage(msg),originals);
@@ -153,7 +153,7 @@ test('two photos stay side by side above a quoted thumbnail with all originals a
     assert.equal(pixel(500,440),'00ff00');
     assert.equal(pixel(20,png.height/2-48),'2f3336');
     assert.match(result.files[0].description,/林晓东 @ridge.*321 views.*Quoting Notes.*Trail map/s);
-    assert.match(result.components[1].content,/View post.*Image 1.*Image 2.*View quote.*Open quoted image.*example.org/);
+    assert.doesNotMatch(JSON.stringify(result.components),/example\.org|View post|Open quoted image/);
     assert.deepEqual(getImageURLsFromMessage(timelineMessage(result)),urls);
 });
 
@@ -177,27 +177,34 @@ test('article images use two full-width panels before the quote, including all f
     const images=await Promise.all([article('red'),article('blue'),swatch('lime')]);
     const result=await preview({media:{all:[photo,next]},quote:{...quote,media:{all:[third]}}},undefined,
         {...black,photo:async url=>images[urls.indexOf(url)]});
-    assert.deepEqual(result.components.map(c=>c.type),[ComponentType.MediaGallery,ComponentType.MediaGallery,ComponentType.TextDisplay]);
-    assert.deepEqual(result.files.map(f=>f.name),['x-caption-0-0-101.png','x-caption-1-0-101.png']);
+    assert.deepEqual(result.components.map(c=>c.type),[ComponentType.MediaGallery,ComponentType.MediaGallery]);
+    assert.equal(new Set(result.files.map(f=>f.name)).size,2);
     const [a,b]=await Promise.all(result.files.map(filePixels));
-    for(const [panel,top,color] of [[a,101,'ff0000'],[b,12,'0000ff']]) {
+    for(const [panel,top,color] of [[a,101,'ff0000'],[b,0,'0000ff']]) {
         assert.equal(panel.png.width,1196);
         for(const x of [16,581]) for(const y of [top,top+565]) assert.equal(panel.pixel(x,y),color);
     }
-    assert.equal(a.png.height,1358);
+    assert.equal(a.png.height,1334);
+    // Sample the very last and first physical pixels on either side of the seam.
+    assert.equal(a.pixel(299,(a.png.height-1)/2),'ff0000');
+    assert.equal(b.pixel(299,0),'0000ff');
     assert.equal(b.pixel(16,620),'2f3336');
     assert.equal(b.pixel(500,630),'00ff00');
     assert.match(result.files[0].description,/Ridge @ridge.*At dawn/s);
     assert.doesNotMatch(result.files[0].description,/Update|Quoting/);
     assert.match(result.files[1].description,/Ridge @ridge\nUpdate\n\nQuoting Notes.*Trail map/s);
-    assert.match(result.components[2].content,/View post.*Image 1.*Image 2.*View quote.*Open quoted image/);
-    assert.deepEqual(getImageURLsFromMessage(timelineMessage(result)),urls);
+    const msg=timelineMessage(result);
+    assert.deepEqual(getImageURLsFromMessage(msg),urls);
+    await assert.rejects(twitterPostFromMessage(msg,async endpoint=>{
+        assert.ok(endpoint.endsWith('/101'));
+        return response({media:{photos:[photo,next]}});
+    }),/multiple photos/);
 });
 
 test('a dark screenshot in the second position splits a quoted pair and preserves its owner',async()=>{
     const result=await preview({quote:{...quote,media:{all:[photo,second]}}},undefined,
         {...black,photo:async url=>url.startsWith(photo.url)?swatch('red',32):article('blue',true)});
-    assert.deepEqual(result.files.map(f=>f.name),['x-caption-0-1-125.png','x-caption-1-1-125.png']);
+    assert.equal(result.files.length,2);
     assert.match(result.files[1].description,/^Quoting Notes @notes\nAt dawn/);
     const msg=timelineMessage(result);
     assert.deepEqual(getImageURLsFromMessage(msg),[photo.url+'?name=orig',second.url+'?name=orig']);
@@ -232,7 +239,6 @@ test('three and four image grids keep their tile and reply order inside a quote'
         const {pixel}=await cardPixels(result);
         assert.deepEqual([pixel(150,230),pixel(470,230),pixel(150,400),pixel(470,400)],count===3
             ? ['ff0000','0000ff','ff0000','00ff00'] : ['ff0000','0000ff','00ff00','ffff00']);
-        assert.match(result.components[1].content,/View post.*View quote.*Quoted image 1.*Quoted image 3/);
         const msg=timelineMessage(result);
         assert.deepEqual(getImageURLsFromMessage(msg),items.map(i=>i.url+'?name=orig'));
         await assert.rejects(twitterPostFromMessage(msg,async endpoint=>{
@@ -247,7 +253,7 @@ test('one failed tile preserves the entire native gallery without broken image l
         {...black,photo:async url=>url.startsWith(photo.url)?swatch('red'):null});
     assert.equal(result.files.length,2);
     assert.deepEqual(result.components[1].items.map(i=>i.media.url),[photo.url,second.url]);
-    assert.doesNotMatch(result.components.at(-1).content,/Image 1|Image 2/);
+    assert.ok(result.components.every(c=>c.type===ComponentType.MediaGallery));
 });
 
 test('spoilers and mixed media skip photo downloads, and tall images fall back intact',async()=>{
@@ -257,20 +263,20 @@ test('spoilers and mixed media skip photo downloads, and tall images fall back i
         {quote:{...quote,possibly_sensitive:true,media:{all:[second]}}}]) {
         const result=await preview({media:{all:[photo]},...fields},undefined,options);
         assert.equal(result.components[1].items[0].media.url,photo.url);
-        assert.doesNotMatch(result.components.at(-1).content,/Open image/);
+        assert.ok(result.components.every(c=>c.type===ComponentType.MediaGallery));
     }
     assert.equal(calls,0);
     const tall=await preview({media:{all:[photo]}},undefined,options);
     assert.equal(calls,1);
     assert.equal(tall.components[1].items[0].media.url,photo.url);
-    assert.doesNotMatch(tall.components.at(-1).content,/Open image/);
+    assert.ok(tall.components.every(c=>c.type===ComponentType.MediaGallery));
 });
 
 test('failed photo loads keep native galleries under their owners, including a quoted photo',async()=>{
     for (const own of [true,false]) {
         const result=await preview({media:{all:own?[photo]:[]},quote:{...quote,media:{all:[second]}}},undefined,black);
         assert.equal(result.files.length,own?2:1);
-        assert.equal(result.components.at(-2).items[0].media.url,second.url);
+        assert.equal(result.components.at(-1).items[0].media.url,second.url);
         if(own)assert.equal(result.components[1].items[0].media.url,photo.url);
         const msg=timelineMessage(result);
         assert.deepEqual(getImageURLsFromMessage(msg),own?[photo.url,second.url]:[second.url]);
@@ -282,7 +288,7 @@ test('failed photo loads keep native galleries under their owners, including a q
     }
 });
 
-test('black cards close each post at its own footer when batched and keep spoilers hidden', async()=>{
+test('black cards separate batched posts without a footer and keep spoilers hidden', async()=>{
     const list=tweetLinks('https://x.com/ridge/status/101 https://x.com/ridge/status/102');
     const result=await discordTweetPreview(list,async url=>response({...main,id:url.split('/').at(-1),
         possibly_sensitive:url.endsWith('101'),media:{all:[url.endsWith('101')?photo:second]}}),undefined,true,black);
@@ -292,18 +298,62 @@ test('black cards close each post at its own footer when batched and keep spoile
     await assert.rejects(twitterPostFromMessage(message,async()=>assert.fail()),/exactly one/);
 });
 
+test('Discord attachment URLs preserve originals and skip the preview even after a restart',async()=>{
+    const items=[{...photo,url:'https://pbs.twimg.com/media/OwN-1_?format=png&name=small'},second];
+    const result=await preview({media:{all:items},quote:{...quote,media:{all:[photo]}}},undefined,
+        {...black,photo:async url=>url.includes('OwN')?article('red'):swatch('blue',32)});
+    const attachments=result.files.map((f,i)=>({name:f.name,contentType:'image/png',
+        url:'https://cdn.discordapp.com/attachments/123/45'+i+'/'+f.name+'?ex=abc'}));
+    assert.equal(attachments.length,2);
+    result.components.forEach((part,i)=>{part.items[0].media.url=attachments[i].url;});
+    const msg=timelineMessage(result);
+    msg.attachments=new Map(attachments.map(a=>[a.name,a]));
+    assert.deepEqual(getImageURLsFromMessage(msg),['https://pbs.twimg.com/media/OwN-1_.png?name=orig',
+        second.url+'?name=orig',photo.url+'?name=orig']);
+    assert.deepEqual(getImageURLsFromMessage(msg,undefined,{includeEmbeds:false}),[]);
+    const user={...msg,author:{id:'other'}};
+    assert.deepEqual(getImageURLsFromMessage(user),attachments.map(a=>a.url));
+    assert.equal(await twitterPostFromMessage(user,async()=>assert.fail()),null);
+});
+
+test('a long CDN key falls back to a native gallery and cannot start a new post',async()=>{
+    const long={...photo,url:'https://pbs.twimg.com/media/'+'a'.repeat(226)+'.png'};
+    const named={...photo,url:'https://pbs.twimg.com/media/x-post-0-123.png'};
+    const result=await preview({media:{all:[named,long]}},undefined,{...black,photo:()=>swatch('red')});
+    assert.equal(result.components.length,2);
+    const msg=timelineMessage(result);
+    assert.deepEqual(getImageURLsFromMessage(msg),[named.url,long.url]);
+    await assert.rejects(twitterPostFromMessage(msg,async endpoint=>{
+        assert.ok(endpoint.endsWith('/101'));
+        return response({media:{photos:[named,long]}});
+    }),/multiple photos/);
+});
+
+test('older black cards with link footers still resolve their original images and quote owner',async()=>{
+    const msg=timelineMessage({components:[
+        {type:ComponentType.MediaGallery,items:[{media:{url:'attachment://x-caption-0-1-125.png'}}]},
+        {type:ComponentType.TextDisplay,content:'-# [View post](https://x.com/ridge/status/101)  ·  '+
+            '[View quote](https://x.com/notes/status/125)  ·  [Open quoted image]('+second.url+'?name=orig)'},
+    ]});
+    assert.deepEqual(getImageURLsFromMessage(msg),[second.url+'?name=orig']);
+    const source=await twitterPostFromMessage(msg,async endpoint=>{
+        assert.ok(endpoint.endsWith('/125'));
+        return response({media:{photos:[second]}});
+    });
+    assert.equal(source.image.url,second.url);
+});
+
 test('two videos share one numbered quote card and one playable gallery even for the same author',async()=>{
     const clip={...video,alt_text:'A flower opening'};
     const other={type:'video',formats:[{bitrate:100,url:'https://video.twimg.com/ext_tw_video/456/vid/grass.mp4'}]};
     const fields={media:{all:[clip]},quote:{...quote,author:main.author,media:{all:[other]}}};
     const payload=await preview(fields,undefined,black);
     assert.equal(payload.files.length,1);
-    assert.deepEqual(payload.components.map(c=>c.type),[ComponentType.MediaGallery,ComponentType.MediaGallery,ComponentType.TextDisplay]);
-    const [card,gallery,links]=payload.components;
+    assert.deepEqual(payload.components.map(c=>c.type),[ComponentType.MediaGallery,ComponentType.MediaGallery]);
+    const [card,gallery]=payload.components;
     assert.equal(card.items[0].description,'Ridge @ridge\nVideo 1\nThe view at six.\n\nQuoting Ridge @ridge\nVideo 2\nMorning!');
     assert.deepEqual(gallery.items.map(i=>i.media.url),[clip.url,other.formats[0].url]);
     assert.deepEqual(gallery.items.map(i=>i.description),['Video 1 · Post\nA flower opening','Video 2 · Quote']);
-    assert.match(links.content,/View post.*status\/101.*View quote.*status\/125/);
     const message=timelineMessage(payload);
     assert.deepEqual(getImageURLsFromMessage(message),[]);
     const source=await twitterPostFromMessage(message,async endpoint=>{
@@ -324,7 +374,7 @@ test('paired clips show the outer post timestamp and counts once, with no extra 
         views:7451,replies:18,reposts:49,likes:1320,bookmarks:73,
         quote:{...quote,media:{all:[other]},views:99999,likes:9000}};
     const result=await preview(fields,undefined,black);
-    const [card,gallery,links]=result.components;
+    const [card,gallery]=result.components;
     assert.equal(result.files.length,1);
     const png=await loadImage(result.files[0].attachment);
     assert.equal(png.height,554);
@@ -332,7 +382,7 @@ test('paired clips show the outer post timestamp and counts once, with no extra 
         '3:50 PM · Mar 21, 2006 · 7,451 views · Replies 18 · Reposts 49 · Likes 1,320 · Bookmarks 73\n\n'+
         'Quoting Notes @notes\nVideo 2\nMorning!');
     assert.deepEqual(gallery.items.map(i=>i.media.url),[video.url,other.url]);
-    assert.match(links.content,/View post.*View quote/);
+    assert.equal(result.components.length,2);
     const ctx=createCanvas(png.width,png.height).getContext('2d');
     ctx.drawImage(png,0,0);
     // Date, view count, then five icons on one line under the divider.
@@ -367,7 +417,7 @@ test('unpaired clips, GIFs, multiple attachments and long captions stay with the
         const result=await preview({text,media:{all:[video]},quote:quoted},undefined,black);
         assert.equal(result.files.length,2);
         assert.equal(result.components[1].items[0].media.url,video.url);
-        assert.equal(result.components[3].items?.length??0,items.length);
+        assert.equal(result.components[3]?.items?.length??0,items.length);
         for(const file of result.files) assert.doesNotMatch(file.description,/Video [12]/);
     }
 });

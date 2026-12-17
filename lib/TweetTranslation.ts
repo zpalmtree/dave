@@ -9,7 +9,7 @@ import { AI_MODELS } from './AIModels.js';
 import { config } from './Config.js';
 import { isTwitterGifVideoUrl } from './GifVideo.js';
 import { recordTokenSpend } from './TokenSpend.js';
-import { isTwitterImageUrl, isTwitterVideoUrl } from './TwitterVideo.js';
+import { isTwitterImageUrl, isTwitterVideoUrl, tweetPostFilename } from './TwitterVideo.js';
 import type { CaptionOptions } from './TweetCaption.js';
 import type { Verification } from './TweetTimeline.js';
 
@@ -688,14 +688,9 @@ function discordEmbed([main, quote]: ReturnType<typeof discordPart>[], limit: nu
 }
 
 // Keep clickable links out of both the rendered image and the translation.
-function sourceLine({ post, quoted }: PostPart, postUrl: string, photos: {url: string}[] = []) {
+function sourceLine({ post, quoted }: PostPart, postUrl: string) {
     const source = `[${quoted ? 'View quote' : 'View post'}](${postUrl})`;
     const destinations = new Set<string>();
-    photos.forEach(({ url }, i) => {
-        const label = photos.length === 1 ? (quoted ? 'Open quoted image' : 'Open image')
-            : (quoted ? 'Quoted image ' : 'Image ') + (i + 1);
-        destinations.add(`[${label}](${url})`);
-    });
     const card = cardLink(post.card);
     if (card) destinations.add(card);
     if (typeof post.text === 'string') {
@@ -742,7 +737,8 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
     const files: AttachmentBuilder[] = [];
     const components = [];
     let length = 0;
-    for (const parts of results) {
+    const black = options.theme === 'dark';
+    for (const [index, parts] of results.entries()) {
         if (!parts) return null;
         const card = new ContainerBuilder();
         const sections = parts.map(part => {
@@ -760,33 +756,35 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         const parent = sections[0], quote = sections[1];
         const photos = sections.some(s => s.fallback) ? null
             : await photoDetails(parts, sections.map(s => s.media), options).catch(() => null);
-        const detail = photos && await renderTweetCaption({
+        const owner = !parent.media.length && quote?.media.length ? 1 : 0;
+        const sourceId = parts[owner].post.id;
+        const photoName = photos && tweetPostFilename(index, sourceId, photos.flat().map(p => p.url));
+        // Leave the originals in a native gallery if the name would be too long.
+        const detail = photos && photoName && await renderTweetCaption({
             ...parent.caption, photos: photos[0],
         }, options, quote && { ...quote.caption, photos: photos[1] }).catch(() => null);
-        const footer = '-# ' + sections.map((section, i) =>
-            sourceLine(parts[i], section.postUrl, detail ? photos?.[i] : undefined)).join('  ·  ');
-        length += footer.length;
-        if (length > 4000) return null;
+        let firstName = black ? (detail ? photoName : tweetPostFilename(index, sourceId, [])) : null;
         // Two playable clips can share a native gallery in post/quote order.
         // Check the resolved URL too, since a GIF can arrive as an MP4.
         const galleries = sections.map(({ media }, i) =>
             media.map(m => galleryItem(m, !!parts[i].post.possibly_sensitive).entry));
-        const videoPair = options.theme === 'dark' && !!quote && sections.every(({ media, fallback }, i) =>
+        const videoPair = black && !!quote && sections.every(({ media, fallback }, i) =>
             !fallback && media.length === 1 && media[0].type === 'video' &&
             isTwitterVideoUrl(galleries[i][0].data.media?.url ?? ''));
         let whole = detail;
         if (videoPair) {
             whole = await renderTweetCaption({ ...parent.caption, videoNumber: 1 }, options, { ...quote.caption, videoNumber: 2 });
-        } else if (!whole && quote && !parent.media.length && (options.theme === 'dark' || !quote.media.length)) {
+        } else if (!whole && quote && !parent.media.length && (black || !quote.media.length)) {
             whole = await renderTweetCaption(parent.caption, options, quote.caption);
         }
         const images = whole ? [whole] : await Promise.all(sections.map(s => renderTweetCaption(s.caption, options)));
         for (const [indexInPost, pages] of images.entries()) {
             if (!pages) return null;
             // Replies resolve the media owner from this filename.
-            const i = whole && !parent.media.length && quote?.media.length ? 1 : indexInPost;
+            const i = whole ? owner : indexInPost;
             for (const page of pages) {
-                const name = `x-caption-${files.length}-${i}-${parts[i].post.id}.png`;
+                const name = firstName ?? `x-caption-${files.length}-${i}-${parts[i].post.id}.png`;
+                firstName = null;
                 files.push(new AttachmentBuilder(page.buffer, { name, description: page.alt }));
                 const item = new MediaGalleryItemBuilder().setURL('attachment://' + name).setDescription(page.alt);
                 card.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(item));
@@ -807,10 +805,15 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
             if (length > 4000) return null;
             card.addTextDisplayComponents(new TextDisplayBuilder().setContent(notice));
         }
-        card.addTextDisplayComponents(new TextDisplayBuilder().setContent(footer));
+        if (!black) {
+            const footer = '-# ' + sections.map((s, i) => sourceLine(parts[i], s.postUrl)).join('  ·  ');
+            length += footer.length;
+            if (length > 4000) return null;
+            card.addTextDisplayComponents(new TextDisplayBuilder().setContent(footer));
+        }
         // Top-level galleries avoid a grey Discord container around the black timeline.
         const json = card.toJSON();
-        if (options.theme === 'dark') components.push(...json.components);
+        if (black) components.push(...json.components);
         else components.push(json);
     }
     return { flags: MessageFlags.IsComponentsV2 as const, files, components, allowedMentions: { parse: [] as never[] } };

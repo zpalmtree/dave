@@ -125,7 +125,7 @@ const find = selector=>document.querySelector(selector);
 const params = new URLSearchParams(location.search);
 const flat = params.get('view')==='png' || params.has('compare');
 const tabs = flat ? {text:'Text',photos:'Single photos',galleries:'Galleries',link:'Try a link'}
-  : {text:'Text',photos:'Photos',galleries:'Galleries',media:'Video & links',link:'Try a link'};
+  : {text:'Text',photos:'Photos',galleries:'Galleries',media:'Video & GIFs',link:'Try a link'};
 const group = Object.hasOwn(tabs,params.get('set')) ? params.get('set') : flat?'photos':'text';
 const theme = Object.hasOwn(themes,params.get('theme')) ? params.get('theme') : flat?'discord':'dark';
 const comparison = flat && sets[group]?.find(sample=>sample.key===params.get('compare'));
@@ -278,15 +278,6 @@ function hybrid(title,components,sample) {
       row.className='attribution';
       card.append(row);
       for (const [,label,href] of part.content.matchAll(/\[([^\]]+)\]\((https?:\/\/[^\s()]+)\)/g)) {
-        const originals=part.originals?.[/quoted/i.test(label)?1:0];
-        const at=originals?.findIndex(item=>new URL(href).pathname.endsWith(item.media.url))??-1;
-        if(at>=0) {
-          link(row,label,originals[at].media.url).onclick=event=>{
-            event.preventDefault();
-            openImage(originals.map(item=>({src:item.media.url,alt:item.description})),at);
-          };
-          continue;
-        }
         const mock=sample && href.startsWith('https://x.com/');
         const a=link(row,label+(mock?'':' ↗'),mock?'#source':href);
         if(!mock) a.target='_blank';
@@ -300,8 +291,7 @@ function hybrid(title,components,sample) {
           const at=components.findIndex(c=>c.items?.[0].caption && c.items[0].owner===author);
           const media=at>=0 && components[at+1]?.items;
           const videos=components.flatMap(c=>c.items?.filter(i=>!i.caption && i.owner===author) || []);
-          if(part.originals?.[author]?.length) gallery(section,part.originals[author]);
-          else if(videos.length) gallery(section,videos);
+          if(videos.length) gallery(section,videos);
           else if(media && !media[0].caption) gallery(section,media);
           source.showModal();
         };
@@ -332,24 +322,24 @@ if (!flat) {
 }
 if(group==='text' && !comparison) {
   find('main').className='text';
-  find('#intro').textContent=flat?'Select a card to enlarge the whole PNG.':theme==='dark'?'Select a post to enlarge it. The icons are part of the image. Use the links below to open each post.':'Open a caption to zoom in, or use the links below it to read each post separately.';
+  find('#intro').textContent=flat?'Select a card to enlarge the whole PNG.':theme==='dark'?'Select a post to enlarge it. The icons and counts are part of the image.':'Open a caption to zoom in, or use the links below it to read each post separately.';
   if (!flat && theme==='dark') find('h1').textContent='Quote posts on X';
   find('#credit').textContent='Local preview · Sample posts open locally';
 }
 if(group==='photos' && !flat && theme==='dark') {
   find('main').className='text';
   find('h1').textContent='Photos in X posts';
-  find('#intro').textContent='Select a card to enlarge the post. Use the image links underneath to open each original photo.';
+  find('#intro').textContent='Select a card to enlarge it. Each photo sits below its author’s text.';
 }
 if(group==='galleries' && !flat && theme==='dark') {
   find('main').className='text';
   find('h1').textContent='Photo galleries in X posts';
-  find('#intro').textContent='Text-heavy pairs use the full width. Open either panel to zoom, or select a numbered link for the original.';
+  find('#intro').textContent='Text-heavy pairs use the full width. Select either panel to enlarge it.';
 }
 if(group==='media' && theme==='dark') {
   find('main').className='text';
   find('h1').textContent='Video and quote posts';
-  find('#intro').textContent='Video 1 belongs to the post and Video 2 to the quote. The icons show a snapshot of the post. Use View post to interact on X.';
+  find('#intro').textContent='Video 1 belongs to the post and Video 2 to the quote. Select a clip to play it. Videos start muted.';
 }
 if(comparison) {
   find('#intro').textContent='Compare the same post in Discord, black and light themes.';
@@ -363,10 +353,10 @@ if(comparison) {
   }
   for(const sample of sets[group]) {
     if(flat) show(sample.title,sample.versions[theme],sample.key);
-    else hybrid(sample.title,sample.hybrid[theme],sample);
+    else hybrid(theme==='dark' && sample.key==='film'?'Video with a quoted post':sample.title,sample.hybrid[theme],sample);
   }
 } else {
-  find('#intro').textContent=flat?'Preview a text or photo post in all three themes.':'Preview an X post with clickable links, full photos and playable media.';
+  find('#intro').textContent=flat?'Preview a text or photo post in all three themes.':'Preview an X post with expandable images and playable media.';
   if(!flat) find('main').className='single';
   find('#credit').textContent='Local preview · No posts saved';
   const form = find('form'), button = find('form button'), state = find('[role=status]');
