@@ -58,6 +58,10 @@ form p{margin-top:10px;font-size:14px}
 }
 .message{background:#393a41;border:1px solid #45464d;border-radius:12px;padding:12px;display:grid;gap:9px}
 .message.dark{background:none;border:0;padding:0;max-width:598px}.message.light{background:#fff;border-color:#cdd3d5}
+.message.dark.framed{background:#393a41;border:1px solid #45464d;padding:12px}
+.framed .gallery:not(.multiple):has(video){justify-self:start;max-width:100%}
+.framed .gallery:not(.multiple) video{width:auto;max-width:100%;height:auto;max-height:350px}
+.framed .notice{color:#bbb}
 .message a{color:#96c6ff;text-decoration:none}
 .message.light a{color:#215f96}
 .message.dark a{color:#136096}
@@ -266,6 +270,10 @@ function hybrid(title,components,sample) {
   const fig=figure(title);
   const card=document.createElement('section');
   card.className='message '+theme;
+  if (components[0]?.type===17) {
+    card.classList.add('framed');
+    components=components[0].components;
+  }
   fig.append(card);
   for(const [i,part] of components.entries()) {
     if(part.items?.[0].caption) {
@@ -340,7 +348,7 @@ if(group==='galleries' && !flat && theme==='dark') {
 if(group==='media' && theme==='dark') {
   find('main').className='text';
   find('h1').textContent='Video and quote posts';
-  find('#intro').textContent='Video 1 belongs to the post and Video 2 to the quote. Select a clip to play it. Videos start muted.';
+  find('#intro').textContent='The blue label marks who posted each clip. Videos start muted.';
 }
 if(group==='players') {
   find('h1').textContent='One clip, '+(players.length===3?'three':'two')+' layouts';

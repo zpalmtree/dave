@@ -35,7 +35,7 @@ export async function playerOptions(assets,post) {
   const author=(person,id,quoted)=>({
     quoted,name:person.name,handle:person.handle,text:person.text,
     avatar:'https://pbs.twimg.com/profile_images/'+id+'/avatar.png',
-    created:Date.parse('2026-09-12T16:00:00Z')/1000-(quoted?86400:0),
+    created:Math.floor(Date.now()/1000)-(quoted?86400:43200),
   });
   const main={...author(post,'122',false),engagement:{replies:18,reposts:49,likes:1320}};
   const nested=author(quote,'125',true);
@@ -48,9 +48,17 @@ export async function playerOptions(assets,post) {
     assets.set(url,png.buffer);
     samples.push({title:compact?'Compact caption · live':'Full caption',
       note:compact?'The video label identifies the source. The original clip opens full screen.':'The action row sits between the quote and the original clip.',
-      components:[{items:[{caption:true,media:{url},description:png.alt}]},video(source)]});
+      components:[{type:17,components:[{items:[{caption:true,media:{url},description:png.alt}]},video(source)]}]});
   }
   if (assets.has('/flower.mp4')) {
+    try {
+      const clip=fileURLToPath(new URL('../../artifacts/tweet-options/flower.mp4',import.meta.url));
+      assets.set('/portrait.mp4',execFileSync('ffmpeg',['-v','error','-threads','2','-i',clip,
+        '-vf','crop=ih*9/16:ih,scale=270:480','-c:v','libx264','-threads','2','-c:a','copy',
+        '-movflags','frag_keyframe+empty_moov','-f','mp4','pipe:1'],{maxBuffer:8*1024*1024,timeout:15000}));
+    } catch(error) {
+      console.warn('Portrait player sample unavailable:',error.message.slice(0,128));
+    }
     const slot=createCanvas(160,90);
     const ctx=slot.getContext('2d');
     ctx.fillStyle='#00ff00';ctx.fillRect(0,0,160,90);
