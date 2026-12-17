@@ -7,11 +7,12 @@ import {renderPost} from './render.mjs';
 import {description, PreviewError, publicPost, publicStatus} from './post.mjs';
 import {hybridCard} from './hybrid.mjs';
 import {samples} from './samples.mjs';
+import {playerOptions} from './players.mjs';
 
 const file = path => readFileSync(new URL(path,import.meta.url));
 const rev = execFileSync('git',['rev-parse','--short','HEAD'],{cwd:new URL('.',import.meta.url),encoding:'utf8'}).trim();
 const hash = createHash('sha256');
-for (const path of ['../../dist/TweetCaption.js','../../dist/TweetTimeline.js','../../dist/TweetTranslation.js','hybrid.mjs','render.mjs','post.mjs','samples.mjs','serve.mjs','index.html']) hash.update(file(path));
+for (const path of ['../../dist/TweetCaption.js','../../dist/TweetTimeline.js','../../dist/TweetTranslation.js','hybrid.mjs','players.mjs','render.mjs','post.mjs','samples.mjs','serve.mjs','index.html']) hash.update(file(path));
 const build = rev+' · '+hash.digest('hex').slice(0,8);
 const themes = {discord:'Discord',dark:'Black',light:'Light'};
 
@@ -32,12 +33,14 @@ for (const name of ['flower.mp4','rabbit.mp4']) {
 }
 assets.set('/marmot.gif',file('../../images/hog.gif'));
 const sets = await samples(assets);
+const players = await playerOptions(assets,sets.media.find(s=>s.key==='film').post);
 for (const sample of Object.values(sets).flat()) {
   sample.versions = {};
   sample.hybrid = {};
   for (const theme of Object.keys(themes)) {
+    if (sample.timelineOnly && theme!=='dark') continue;
     sample.hybrid[theme] = await hybridCard({sample,theme,assets});
-    if (sets.media.includes(sample)) continue;
+    if (sets.media.includes(sample) || sample.timelineOnly) continue;
     const {name,buffer,...meta} = render(sample.post,theme,sample.key);
     const src = '/'+name;
     assets.set(src,buffer);
@@ -48,7 +51,7 @@ for (const sample of Object.values(sets).flat()) {
   delete sample.post;
 }
 const html = file('index.html').toString().replace('%%BUILD%%',build)
-  .replace('%%DATA%%',()=>JSON.stringify({themes,sets}).replaceAll('<','\\u003c'));
+  .replace('%%DATA%%',()=>JSON.stringify({themes,sets,players}).replaceAll('<','\\u003c'));
 let busy = false;
 createServer(async (req,res) => {
   const send = (code,type,body) => res.writeHead(code,{

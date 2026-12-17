@@ -3,6 +3,7 @@ import test from 'node:test';
 import {ComponentType, ContainerComponent, MediaGalleryComponent, MessageFlags, TextDisplayComponent} from 'discord.js';
 import {Response} from 'node-fetch';
 import {createCanvas, loadImage} from 'canvas';
+import {font} from '../dist/TweetCaption.js';
 import {timelineDate} from '../dist/TweetTimeline.js';
 import {discordTweetPreview, tweetLinks} from '../dist/TweetTranslation.js';
 import {twitterPostFromMessage} from '../dist/TwitterVideo.js';
@@ -19,7 +20,8 @@ const links = tweetLinks('https://x.com/ridge/status/101');
 const response = status => new Response(JSON.stringify({code:200,status}));
 const preview = (fields,translate,options={}) => discordTweetPreview(links,async()=>response({...main,...fields}),translate,true,options);
 
-const black = {theme:'dark',photo:async()=>null};
+// Opt into transcripts for the browser fixtures. Discord tests below use the production default.
+const black = {theme:'dark',descriptions:true,photo:async()=>null};
 test('black posts retain the byline, quote and engagement row without a link footer',async()=>{
     const fields={quote,author:{...main.author,verification:{verified:true,type:'individual'}},
         created_timestamp:1142974214,replies:9,reposts:28,likes:1350};
@@ -32,19 +34,19 @@ test('black posts retain the byline, quote and engagement row without a link foo
     assert.equal(post.text,main.text);
     assert.equal(result.files.length,1);
     const png=await loadImage(result.files[0].attachment);
-    // Two one-line posts, 12px gap, 40px timestamp row and 48px interaction row, at 2x.
-    assert.deepEqual([png.width,png.height],[1196,554]);
+    // One-line post (68), quote (77), padding (12) and timeline actions (32) at 2x.
+    assert.deepEqual([png.width,png.height],[1196,378]);
     const ctx=createCanvas(png.width,png.height).getContext('2d');
     ctx.drawImage(png,0,0);
     const pixel=(x,y)=>Buffer.from(ctx.getImageData(x*2,y*2,1,1).data).toString('hex').slice(0,6);
     assert.equal(pixel(0,0),'000000');
     assert.equal(pixel(36,18),'2f3336');
     assert.equal(pixel(35,60),'000000');
-    assert.equal(pixel(16,140),'2f3336');
-    assert.equal(pixel(17,140),'000000');
-    assert.equal(pixel(140,101),'2f3336');
-    assert.equal(pixel(140,176),'2f3336');
-    assert.equal(pixel(140,229),'2f3336');
+    assert.equal(pixel(64,110),'2f3336');
+    assert.equal(pixel(65,110),'000000');
+    assert.equal(pixel(140,68),'2f3336');
+    assert.equal(pixel(140,144),'2f3336');
+    assert.equal(pixel(140,157),'000000');
     assert.match(result.files[0].description,/Replies 9 · Reposts 28 · Likes 1,350\n\nQuoting/);
     const blue=p=>{let n=0;for(let i=0;i<p.length;i+=4)if(p[i+2]>200&&p[i]<80)n++;return n;};
     assert.ok(blue(ctx.getImageData(125,22,500,42).data)>0);
@@ -83,30 +85,168 @@ async function filePixels(file) {
     return {png,pixel:(x,y)=>Buffer.from(ctx.getImageData(2*x,2*y,1,1).data).toString('hex').slice(0,6)};
 }
 
-test('larger black post and quote text wrap while preserving card and photo widths',async()=>{
-    const text='We left before sunrise and still had to walk the last few miles in the rain.';
+test('timeline post and quote wrap to the right of the avatar',async()=>{
+    const text='We left before sunrise and still had to walk the last few miles in the rain before we reached the lake.';
     const pair=await preview({text,quote:{...quote,text}},undefined,black);
     const {png}=await cardPixels(pair);
     // The post and quote each wrap once, with no timestamp when unavailable.
-    assert.deepEqual([png.width,png.height],[1196,554+2*(25+22-40)]);
+    assert.deepEqual([png.width,png.height],[1196,378+2*(20+20)]);
     const detail=await preview({text,created_timestamp:1142974214,media:{all:[photo]}},
         undefined,{...black,photo:()=>swatch('red')});
     const {png:card,pixel}=await cardPixels(detail);
-    // The photo post needs one more 25px line without changing the image width.
-    assert.deepEqual([card.width,card.height],[1196,968+2*25]);
-    assert.equal(pixel(20,140),'ff0000');
+    // The photo post needs one more 20px line without changing the image width.
+    assert.deepEqual([card.width,card.height],[1196,742+2*20]);
+    assert.equal(pixel(68,140),'ff0000');
     assert.equal(pixel(578,140),'ff0000');
+});
+
+test('a 1,023-character quote still renders completely on one card without a Discord ALT overlay',async()=>{
+    const first='A trail update. '.repeat(20).trim();
+    const last='The upper trail has reopened. '.repeat(23).trim();
+    const text=(first+'\n\n'+last).padEnd(1023,'!');
+    const fields={text:'Look here. '.repeat(15),quote:{...quote,text}};
+    const result=await preview(fields,undefined,{theme:'dark'});
+    const {png}=await cardPixels(result);
+    assert.ok(png.height>900 && png.height<=1280);
+    assert.equal(result.files[0].description,null);
+    assert.equal(result.components[0].items[0].description,undefined);
+    const short=await preview({...fields,quote:{...quote,text:first}},undefined,black);
+    assert.ok(png.height>(await cardPixels(short)).png.height+300);
+    const source=await twitterPostFromMessage(timelineMessage(result),async endpoint=>{
+        assert.ok(endpoint.endsWith('/101'));
+        return response(main);
+    });
+    assert.equal(source.text,main.text);
+});
+
+test('cards too tall for one panel break at a paragraph and preserve both authors',async()=>{
+    const first=Array(15).fill('Up the ridge.').join('\n');
+    const last=Array(15).fill('On the way down.').join('\n');
+    const result=await preview({text:'Look here. '.repeat(16),quote:{...quote,text:first+'\n\n'+last}},undefined,black);
+    assert.equal(result.files.length,2);
+    assert.ok(result.files[0].description.endsWith('Quoting Notes @notes\n'+first));
+    assert.equal(result.files[1].description,'Quoting Notes @notes (continued)\n'+last);
+    for(const f of result.files) assert.ok((await loadImage(f.attachment)).height<=1280);
+    const huge=await preview({text:'a'.repeat(5000)},undefined,black);
+    assert.equal(huge.files,undefined);
+});
+
+test('single clips use a compact owner label and all live cards omit attachment and gallery ALT overlays',async()=>{
+    const fields={likes:22,quote:{...quote,media:{all:[{...video,alt_text:'Trail video'}]}}};
+    const visible=await preview(fields,undefined,black);
+    assert.equal(visible.files[0].description,'Ridge @ridge\nThe view at six.\n\nQuoting Notes @notes\nVideo\nMorning!');
+    assert.equal((await loadImage(visible.files[0].attachment)).height,314);
+    for(const data of [fields,{...fields,media:{all:[video]}},{media:{all:[photo]}},{media:{all:[photo]},possibly_sensitive:true}]) {
+        const live=await preview(data,undefined,{theme:'dark',photo:()=>swatch('red')});
+        assert.ok(live.files.length>0);
+        assert.ok(live.files.every(file=>file.description==null));
+        assert.ok(live.components.flatMap(c=>c.items).every(item=>item.description===undefined));
+    }
+});
+
+test('community notes display under their own post or quote only when returned',async()=>{
+    const note={text:'Only the north entrance is open.'};
+    const empty=await preview({quote,community_note:null},undefined,black);
+    const ordinary=await cardPixels(empty);
+    for(const quoted of [false,true]) {
+        const r=await preview(quoted?{quote:{...quote,community_note:note}}:{quote,community_note:note},undefined,black);
+        const {png,pixel}=await cardPixels(r);
+        assert.equal(png.height,ordinary.png.height+130);
+        assert.equal(pixel(64,90)==='2f3336',quoted);
+        assert.equal(r.files[0].description.indexOf('Community Note')>r.files[0].description.indexOf('Quoting'),quoted);
+        assert.ok(r.files[0].description.includes(note.text));
+    }
+    const bad=await preview({quote,community_note:{text:'  '}},undefined,black);
+    assert.ok(bad.files[0].attachment.equals(empty.files[0].attachment));
+});
+
+test('timeline bylines can display a dingbat after a name, and organization avatars have square corners',async()=>{
+    const glyph=s=>{
+        const c=createCanvas(64,64);
+        const ctx=c.getContext('2d');
+        ctx.font=font(36,true);
+        ctx.fillText(s,0,46);
+        return c.toBuffer('image/png');
+    };
+    assert.ok(!glyph('✞').equals(glyph('\u{10ffff}')));
+    const avatar_url='https://pbs.twimg.com/profile_images/125/avatar.png';
+    const options={...black,avatar:()=>swatch('red',32)};
+    for(const type of ['organization','individual']) {
+        const result=await preview({quote:{...quote,author:{...quote.author,name:'Max✞',avatar_url,
+            verification:{type,verified:true}}}},undefined,options);
+        const {pixel}=await cardPixels(result);
+        assert.match(result.files[0].description,/Max✞/);
+        assert.equal(pixel(79,83),type==='organization'?'ff0000':'000000');
+    }
+});
+
+test('a linked reply renders only its immediate parent, with a connector and the linked author’s counts',async()=>{
+    const reply={...main,replying_to:{status:'125'},likes:9};
+    const parent={...quote,replying_to:{status:'130'},likes:123};
+    for(const inline of [false,true]) {
+        const calls=[];
+        const r=await discordTweetPreview(links,async url=>{
+            const id=url.split('/').at(-1);
+            calls.push(id);
+            if(id==='101')return new Response(JSON.stringify({code:200,status:reply,thread:inline?[parent]:null}));
+            return response(parent);
+        },undefined,true,black);
+        assert.deepEqual(calls,inline?['101']:['101','125']);
+        const {pixel}=await cardPixels(r);
+        assert.equal(pixel(35,62),'2f3336');
+        assert.equal(r.files[0].description,'Parent post · Notes @notes\nMorning!\n\nReply · Ridge @ridge\nThe view at six.\nLikes 9');
+        const src=await twitterPostFromMessage(timelineMessage(r),async endpoint=>{
+            assert.ok(endpoint.endsWith('/101'));
+            return response(reply);
+        });
+        assert.equal(src.text,main.text);
+    }
+});
+
+test('missing or invalid parents leave the reply intact, and quoted replies never pull in extra context',async()=>{
+    for(const id of ['125','101','../bad','']) {
+        let calls=0;
+        const result=await discordTweetPreview(links,async()=>{
+            if(++calls>1) throw Error('unavailable');
+            return response({...main,replying_to:{status:id},quote:{...quote,id:'145',replying_to:{status:'160'}}});
+        },undefined,true,black);
+        assert.equal(calls,id==='125'?2:1);
+        assert.match(result.files[0].description,/^Ridge @ridge.*Quoting Notes/s);
+    }
+    let requests=0;
+    await discordTweetPreview(links,async()=>{requests++;return response({...main,replying_to:{status:'125'}});});
+    assert.equal(requests,1);
+});
+
+test('parent media stays above the linked reply and sensitive media keeps its spoiler',async()=>{
+    for(const [item,sensitive] of [[photo,false],[photo,true],[video,false]]) {
+        const result=await discordTweetPreview(links,async url=>response(url.endsWith('/101')
+            ?{...main,replying_to:{status:'125'},media:{all:[second]}}
+            :{...quote,media:{all:[item]},possibly_sensitive:sensitive}),undefined,true,
+            {...black,photo:url=>swatch(url.startsWith(photo.url)?'red':'blue')});
+        if(item===photo&&!sensitive) {
+            const {pixel}=await cardPixels(result);
+            assert.equal(pixel(140,150),'ff0000');
+            assert.equal(pixel(140,490),'0000ff');
+        } else {
+            assert.equal(result.components.length,3);
+            assert.equal(result.components[1].items[0].media.url,item.url);
+            assert.equal(result.components[1].items[0].spoiler,sensitive);
+            assert.match(result.files[1].description,/Ridge @ridge/);
+        }
+        assert.deepEqual(getImageURLsFromMessage(timelineMessage(result)),[second.url+'?name=orig']);
+    }
 });
 
 test('single photos fill the post below the caption and replies can still resolve the original',async()=>{
     const result=await preview({media:{all:[photo]},created_timestamp:1142974214,views:7451,bookmarks:73},
         undefined,{...black,photo:()=>swatch('red')});
     const {png,pixel}=await cardPixels(result);
-    assert.deepEqual([png.width,png.height],[1196,968]);
+    assert.deepEqual([png.width,png.height],[1196,742]);
     assert.equal(pixel(8,180),'000000');
-    assert.equal(pixel(20,180),'ff0000');
+    assert.equal(pixel(68,180),'ff0000');
     assert.equal(pixel(580,180),'ff0000');
-    assert.equal(pixel(20,436),'2f3336');
+    assert.equal(pixel(20,333),'000000');
     assert.equal(result.files[0].description,'Ridge @ridge\nThe view at six.\nAt dawn\n3:50 PM · Mar 21, 2006 · 7,451 views · Bookmarks 73');
     assert.deepEqual(getImageURLsFromMessage(timelineMessage(result)),[photo.url+'?name=orig']);
 });
@@ -118,12 +258,12 @@ test('a photo stays with its author inside the post or quote and replies select 
         const result=await preview({media:{all:own?[photo]:[]},
             quote:{...quote,media:{all:quoted?[second]:[]}}},undefined,options);
         const {pixel}=await cardPixels(result);
-        const quoteTop=own?396:101;
-        if(own) assert.equal(pixel(20,180),'ff0000');
-        assert.equal(pixel(16,quoteTop+40),'2f3336');
+        const quoteTop=own?330:68;
+        if(own) assert.equal(pixel(68,180),'ff0000');
+        assert.equal(pixel(64,quoteTop+40),'2f3336');
         if(quoted) {
             assert.equal(pixel(20,quoteTop+150),'000000');
-            assert.equal(pixel(40,quoteTop+150),'0000ff');
+            assert.equal(pixel(85,quoteTop+150),'0000ff');
         }
         const msg=timelineMessage(result);
         const originals=[own&&photo,quoted&&second].filter(Boolean).map(p=>p.url+'?name=orig');
@@ -149,12 +289,25 @@ test('two photos stay side by side above a quoted thumbnail with all originals a
     assert.deepEqual(sizes,['medium','medium','large']);
     assert.equal(pixel(100,170),'ff0000');
     assert.equal(pixel(490,170),'0000ff');
-    assert.equal(pixel(16,430),'2f3336');
-    assert.equal(pixel(500,440),'00ff00');
-    assert.equal(pixel(20,png.height/2-48),'2f3336');
+    assert.equal(pixel(64,361),'2f3336');
+    assert.equal(pixel(500,391),'00ff00');
+    assert.equal(pixel(20,png.height/2-32),'000000');
     assert.match(result.files[0].description,/林晓东 @ridge.*321 views.*Quoting Notes.*Trail map/s);
     assert.doesNotMatch(JSON.stringify(result.components),/example\.org|View post|Open quoted image/);
     assert.deepEqual(getImageURLsFromMessage(timelineMessage(result)),urls);
+});
+
+test('a small patch of high-contrast lettering does not split two quoted photos into panels',async()=>{
+    const canvas=createCanvas(640,560);
+    const ctx=canvas.getContext('2d');
+    ctx.fillStyle='white';
+    ctx.fillRect(0,0,640,560);
+    ctx.fillStyle='black';
+    for(let y=90;y<210;y+=20) for(let x=20;x<270;x+=6) ctx.fillRect(x,y,3,4);
+    const picture=await loadImage(canvas.toBuffer('image/png'));
+    const result=await preview({quote:{...quote,media:{all:[photo,second]}}},undefined,
+        {theme:'dark',photo:async()=>picture});
+    await cardPixels(result);
 });
 
 async function article(edge,dark=false,height=400) {
@@ -180,16 +333,16 @@ test('article images use two full-width panels before the quote, including all f
     assert.deepEqual(result.components.map(c=>c.type),[ComponentType.MediaGallery,ComponentType.MediaGallery]);
     assert.equal(new Set(result.files.map(f=>f.name)).size,2);
     const [a,b]=await Promise.all(result.files.map(filePixels));
-    for(const [panel,top,color] of [[a,101,'ff0000'],[b,0,'0000ff']]) {
+    for(const [panel,top,color] of [[a,67,'ff0000'],[b,0,'0000ff']]) {
         assert.equal(panel.png.width,1196);
-        for(const x of [16,581]) for(const y of [top,top+565]) assert.equal(panel.pixel(x,y),color);
+        for(const x of [64,581]) for(const y of [top,top+517]) assert.equal(panel.pixel(x,y),color);
     }
-    assert.equal(a.png.height,1334);
+    assert.equal(a.png.height,1170);
     // Sample the very last and first physical pixels on either side of the seam.
     assert.equal(a.pixel(299,(a.png.height-1)/2),'ff0000');
     assert.equal(b.pixel(299,0),'0000ff');
-    assert.equal(b.pixel(16,620),'2f3336');
-    assert.equal(b.pixel(500,630),'00ff00');
+    assert.equal(b.pixel(64,561),'2f3336');
+    assert.equal(b.pixel(500,566),'00ff00');
     assert.match(result.files[0].description,/Ridge @ridge.*At dawn/s);
     assert.doesNotMatch(result.files[0].description,/Update|Quoting/);
     assert.match(result.files[1].description,/Ridge @ridge\nUpdate\n\nQuoting Notes.*Trail map/s);
@@ -225,7 +378,7 @@ test('different aspect ratios fit inside a photo pair and oversized articles kee
     const pair=first=>preview({media:{all:[photo,second]}},undefined,
         {...black,photo:async url=>url.startsWith(photo.url)?first:swatch('lime')});
     const {pixel}=await cardPixels(await pair(tall));
-    assert.deepEqual([104,210,348].map(y=>pixel(100,y)),['ff0000','0000ff','ff0000']);
+    assert.deepEqual([71,172,292].map(y=>pixel(141,y)),['ff0000','0000ff','ff0000']);
     const result=await pair(await article('red',false,1400));
     assert.deepEqual(result.components[1].items.map(i=>i.media.url),[photo.url,second.url]);
 });
@@ -237,14 +390,41 @@ test('three and four image grids keep their tile and reply order inside a quote'
         const result=await preview({quote:{...quote,media:{all:items}}},undefined,
             {...black,photo:async url=>tiles[items.findIndex(item=>url.startsWith(item.url))]});
         const {pixel}=await cardPixels(result);
-        assert.deepEqual([pixel(150,230),pixel(470,230),pixel(150,400),pixel(470,400)],count===3
-            ? ['ff0000','0000ff','ff0000','00ff00'] : ['ff0000','0000ff','00ff00','ffff00']);
+        assert.deepEqual([pixel(150,230),pixel(470,230),pixel(150,count===3?445:332),pixel(470,count===3?445:332)],count===3
+            ? ['ff0000','ff0000','0000ff','00ff00'] : ['ff0000','0000ff','00ff00','ffff00']);
         const msg=timelineMessage(result);
         assert.deepEqual(getImageURLsFromMessage(msg),items.map(i=>i.url+'?name=orig'));
         await assert.rejects(twitterPostFromMessage(msg,async endpoint=>{
             assert.ok(endpoint.endsWith('/125'));
             return response({media:{photos:items}});
         }),/multiple photos/);
+    }
+});
+
+test('square and portrait photos in a quote retain all four edges at their own aspect ratios',async()=>{
+    const tiles=await Promise.all([400,530,527,400].map((h,i)=>article(['red','blue','lime','yellow'][i],false,h)));
+    for (const n of [3,4]) {
+        const items=tiles.slice(0,n).map((_,i)=>({...photo,url:'https://pbs.twimg.com/media/Full'+i+'.jpg'}));
+        const result=await preview({quote:{...quote,media:{all:items}}},undefined,
+            {...black,photo:async url=>tiles[items.findIndex(item=>url.startsWith(item.url))]});
+        const {png}=await cardPixels(result);
+        const ctx=createCanvas(png.width,png.height).getContext('2d');
+        ctx.drawImage(png,0,0);
+        const {data}=ctx.getImageData(0,0,png.width,png.height);
+        for(const [i,color] of [0xff0000,0x0000ff,0x00ff00,0xffff00].slice(0,n).entries()) {
+            let left=png.width,right=0,top=png.height,bottom=0;
+            for(let k=0;k<data.length;k+=4) {
+                if((data[k]<<16|data[k+1]<<8|data[k+2])!==color) continue;
+                const x=k/4%png.width,y=Math.floor(k/4/png.width);
+                left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);
+            }
+            assert.ok(right-left>200 && bottom-top>200);
+            assert.ok(Math.abs((right-left)/(bottom-top)-tiles[i].width/tiles[i].height)<.015);
+            for (const x of [left+1,right-1]) for(const y of [top+1,bottom-1]) {
+                const k=(y*png.width+x)*4;
+                assert.equal(data[k]<<16|data[k+1]<<8|data[k+2],color);
+            }
+        }
     }
 });
 
@@ -377,7 +557,7 @@ test('paired clips show the outer post timestamp and counts once, with no extra 
     const [card,gallery]=result.components;
     assert.equal(result.files.length,1);
     const png=await loadImage(result.files[0].attachment);
-    assert.equal(png.height,554);
+    assert.equal(png.height,378);
     assert.equal(card.items[0].description,'Ridge @ridge\nVideo 1\nThe view at six.\n'+
         '3:50 PM · Mar 21, 2006 · 7,451 views · Replies 18 · Reposts 49 · Likes 1,320 · Bookmarks 73\n\n'+
         'Quoting Notes @notes\nVideo 2\nMorning!');
@@ -385,13 +565,12 @@ test('paired clips show the outer post timestamp and counts once, with no extra 
     assert.equal(result.components.length,2);
     const ctx=createCanvas(png.width,png.height).getContext('2d');
     ctx.drawImage(png,0,0);
-    // Date, view count, then five icons on one line under the divider.
+    // Inline date and six action icons under the quoted post.
     const ink=(x,y,w,h)=>ctx.getImageData(2*x,2*y,2*w,2*h).data.some((v,i)=>i%4===0&&v>75);
-    assert.ok(ink(16,189,140,27));
-    assert.ok(ink(222,189,146,27));
-    for(const x of [16,152,288,424,560]) assert.ok(ink(x,241,22,24));
+    assert.ok(ink(190,13,64,20));
+    for(const x of [64,210,356,501,532,563]) assert.ok(ink(x,157,19,20));
     const missing=await preview({...fields,views:-1,bookmarks:null,reposts:1.5,created_timestamp:1142974214000},undefined,black);
-    assert.equal((await loadImage(missing.files[0].attachment)).height,474);
+    assert.equal((await loadImage(missing.files[0].attachment)).height,378);
     assert.doesNotMatch(missing.files[0].description,/views|Bookmarks|Reposts|2006/);
     assert.match(missing.files[0].description,/Replies 18 · Likes 1,320/);
 });
@@ -412,7 +591,7 @@ test('long video posts keep both clips together when the full footer would force
 test('unpaired clips, GIFs, multiple attachments and long captions stay with their own galleries',async()=>{
     const other={...video,url:'https://video.twimg.com/ext_tw_video/456/vid/grass.mp4'};
     for(const [text,items] of [[main.text,[]],[main.text,[{...gif,type:'video'}]],
-        [main.text,[photo,other]],['Over the hills. '.repeat(35),[other]]]) {
+        [main.text,[photo,other]],[Array(19).fill('Over the hills.').join('\n'),[other]]]) {
         const quoted={...quote,text,media:{all:items}};
         const result=await preview({text,media:{all:[video]},quote:quoted},undefined,black);
         assert.equal(result.files.length,2);
