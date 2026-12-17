@@ -100,18 +100,18 @@ export function describeEngagement(data: Engagement, timestamp?: number) {
 
 export function drawEngagement(ctx: SKRSContext2D, data: Engagement, color: string, x: number, y: number, width: number) {
     const values = [data.replies, data.reposts, data.likes];
-    const size = 18.75;
+    const size = 22;
     const last = x + width - size;
     const step = (width - 3 * size - 24) / 3;
     ctx.save();
     ctx.fillStyle = ctx.strokeStyle = color;
-    ctx.font = '14px "Liberation Sans"';
+    ctx.font = '18px "Liberation Sans"';
     ctx.letterSpacing = '0px';
     for (const [i, path] of icons.entries()) {
         const left = i < 3 ? x + i * step : last - (5 - i) * (size + 12);
         drawIcon(ctx, path, left, y + (20 - size) / 2, size);
         const value = values[i];
-        if (value && Number.isSafeInteger(value) && value > 0) ctx.fillText(count.format(value), left + size + 4, y + 15);
+        if (value && Number.isSafeInteger(value) && value > 0) ctx.fillText(count.format(value), left + size + 4, y + 16);
     }
     ctx.restore();
 }

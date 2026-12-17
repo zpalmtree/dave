@@ -6,7 +6,7 @@ import {
 
 export const colors = {
     discord: {paper:'#393a41', quote:'#323339', ink:'#f2f3f5', body:'#e2e3e7', quiet:'#76aff6', edge:'#505158', accent:'#1d9bf0'},
-    dark:  {paper:'#000000', quote:'#000000', body:'#e7e9ea', ink:'#e7e9ea', quiet:'#71767b', edge:'#2f3336', accent:'#1d9bf0'},
+    dark:  {paper:'#000000', quote:'#000000', body:'#e7e9ea', ink:'#e7e9ea', quiet:'#a0a6ac', edge:'#2f3336', accent:'#1d9bf0'},
     light: {paper:'#ffffff', quote:'#f6f8fa', body:'#0f1419', ink:'#0f1419', quiet:'#536471', edge:'#cfd9de', accent:'#1d9bf0'},
 };
 // Match the dark Discord container while keeping light text legible when
@@ -25,10 +25,21 @@ const Segmenter = (Intl as unknown as {
 const graphemes = new Segmenter('en', {granularity:'grapheme'});
 export const font = (px: number, bold = false) => (bold ? 'bold ' : '') + px + 'px "Liberation Sans", "Noto Color Emoji", "IPAGothic", "WenQuanYi Zen Hei", "DejaVu Sans"';
 
-export function lines(ctx: SKRSContext2D, text: string, width: number) {
+export function lines(ctx: SKRSContext2D, text: string, width: number, indents?: number[]) {
     if (!text) return [];
-    const out = [];
+    const out: string[] = [];
     for (const paragraph of text.split('\n')) {
+        // Align continuation lines with the first word of a list item.
+        const marker = indents && paragraph.match(/^(?:[→•▪*-]|\d{1,3}[.)]) (?=\S)/u)?.[0];
+        if (marker) {
+            const indent = ctx.measureText(marker).width;
+            const item = lines(ctx, paragraph.slice(marker.length), width - indent);
+            item[0] = marker + item[0];
+            for (let i = 1; i < item.length; i++) indents[out.length + i] = indent;
+            out.push(...item);
+            continue;
+        }
+        const first = out.length;
         let line = '';
         for (const word of paragraph.match(/\S+\s*/gu) || []) {
             if (line && ctx.measureText(line + word.trimEnd()).width > width) {
@@ -44,7 +55,17 @@ export function lines(ctx: SKRSContext2D, text: string, width: number) {
                 line += segment;
             }
         }
-        out.push(line.trimEnd());
+        // Keep a final word or emoji with its neighbor. Only move a word
+        // across a soft wrap, never across the author's line breaks.
+        line = line.trimEnd();
+        if (out.length > first && /^\S+$/u.test(line)) {
+            const tail = out.at(-1)?.match(/^(\S.*\s\S+)\s+(\S+)$/u);
+            if (tail && ctx.measureText(tail[2] + ' ' + line).width <= width) {
+                out[out.length - 1] = tail[1];
+                line = tail[2] + ' ' + line;
+            }
+        }
+        out.push(line);
     }
     return out;
 }
@@ -103,10 +124,14 @@ export async function loadPostPhoto(url: string, size: PhotoSize = 'large'): Pro
     return loadImage(await response.buffer());
 }
 
-// Logical CSS pixels, measured on the desktop timeline. The outer avatar
-// has its own column. A quoted post shares the body column and wraps a
-// smaller avatar and byline inside a 1px outline.
+// Discord scales the entire attachment to the message column. At a phone
+// width of 350 (324 inside a player), these sizes give ~14–15px body text.
+// Increasing the PNG resolution alone doesn't change the displayed size.
 const timelineWidth = 598, compactWidth = 482, column = 64, rightPad = 16;
+const postType = { size: 24, lead: 31 };
+const videoType = { size: 27, lead: 34 };
+const innerType = { size: 22, lead: 28 };
+const noteSize = 21, noteLead = 27, translationLead = 26;
 const tileGap = 2;
 
 function photoGrid(images: Image[], available: number, thumbnail: boolean) {
@@ -155,8 +180,8 @@ function photoGrid(images: Image[], available: number, thumbnail: boolean) {
     return { tiles, width, height, scale: 1 };
 }
 
-function excerpt(ctx: SKRSContext2D, text: string, width: number, limit: number) {
-    const rows = lines(ctx, text, width);
+function excerpt(ctx: SKRSContext2D, text: string, width: number, limit: number, indents?: number[]) {
+    const rows = lines(ctx, text, width, indents);
     if (rows.length <= limit) return rows;
     rows.length = limit;
     while (rows.length && !rows.at(-1)) rows.pop();
@@ -164,32 +189,37 @@ function excerpt(ctx: SKRSContext2D, text: string, width: number, limit: number)
     // Prefer a complete thought when the last visible row starts another sentence.
     const last = rows[rows.length - 1];
     const sentence = last.match(/^(.+[.!?。！？]["”']?)\s+\S/u);
-    rows[rows.length - 1] = cut(ctx, (sentence ? sentence[1] + ' ' : last) + '…', width);
+    const available = width - (indents?.[rows.length - 1] ?? 0);
+    rows[rows.length - 1] = cut(ctx, (sentence ? sentence[1] + ' ' : last) + '…', available);
     return rows;
+}
+
+function noteHeight(note: string[]) {
+    return note.length ? 52 + note.length * noteLead : 0;
 }
 
 function innerLayout(ctx: SKRSContext2D, part: NonNullable<Caption['innerQuote']>, left: number, right: number) {
     const inset = left + 14;
     const translation = part.translatedFrom ? 'Translated from ' + part.translatedFrom : '';
-    const start = 29 + (translation ? 20 : 0);
+    const start = 32 + (translation ? translationLead : 0);
     const textX = inset + (part.thumbnail ? 72 : 0);
     const fallback = part.mediaType === 'video' ? 'Video' : part.mediaType ? 'Media' : '';
-    ctx.font = font(15);
+    ctx.font = font(innerType.size);
     const text = [part.title,part.text].filter(Boolean).join('\n') || fallback;
     const body = excerpt(ctx, text, right - textX, 3);
-    const mediaHeight = Math.max(part.thumbnail ? 64 : 0, body.length * 20);
+    const mediaHeight = Math.max(part.thumbnail ? 64 : 0, body.length * innerType.lead);
     const noteY = start + mediaHeight;
-    ctx.font = font(14);
+    ctx.font = font(noteSize);
     const note = lines(ctx, part.note ?? '', right - inset);
-    const height = noteY + (note.length ? 46 + note.length * 19 : 0) + 6;
+    const height = noteY + noteHeight(note) + 6;
     const alt = ['Quoting ' + part.name + ' @' + part.handle, translation, text,
         note.length && 'Community Note\n' + part.note].filter(Boolean).join('\n');
-    return {part, left, inset, right, top:0, size:15, translation, start, lead:20,
+    return {part, left, inset, right, top:0, translation, start,
         body, textX, mediaHeight, note, noteY, height, alt};
 }
 
 function layout(ctx: SKRSContext2D, part: Caption, options: CaptionOptions, thumbnail: boolean, beforeQuote: boolean,
-    maxRows?: number) {
+    fullWidth: boolean, maxRows?: number) {
     const timeline = options.theme === 'dark';
     const { quoted } = part;
     const width = timeline ? timelineWidth : compactWidth;
@@ -197,35 +227,38 @@ function layout(ctx: SKRSContext2D, part: Caption, options: CaptionOptions, thum
     const edge = width - (timeline ? rightPad + (quoted ? 13 : 0) : inset);
     const photos = part.photos ?? [];
     const grid = photoGrid(photos.map(p => p.image), edge - inset, thumbnail);
-    const right = edge - (thumbnail ? grid.width + 12 : 0);
-    // Discord scales the caption down inside the native player's margins.
-    const size = timeline ? (options.videoFrame ? 16 : 15) : (quoted ? 14 : 15);
+    const textRight = edge - (thumbnail ? grid.width + 12 : 0);
+    const type = options.videoFrame ? videoType : postType;
+    const size = timeline ? type.size : (quoted ? 14 : 15);
+    const lead = timeline ? type.lead : size + 4;
     const avatarSize = timeline ? (quoted ? 24 : 40) : (quoted ? 21 : 26);
     const top = timeline ? 13 : (quoted ? 10 : 4);
+    const textX = fullWidth ? 16 : inset;
     ctx.font = font(size, true);
-    const headline = lines(ctx, part.title ?? '', right - inset);
+    const headline = lines(ctx, part.title ?? '', textRight - textX);
     ctx.font = font(size);
     // Match Chirp's average text advance with the server's sans-serif font.
     ctx.letterSpacing = timeline ? '0.18px' : '0px';
-    const body = maxRows ? excerpt(ctx, part.text.replace(/\n{2,}/g, ' '), right - inset, maxRows)
-        : part.innerQuote ? excerpt(ctx, part.text, right - inset, 5) : lines(ctx, part.text, right - inset);
+    const indents = timeline ? [] as number[] : undefined;
+    const limit = maxRows ?? (part.innerQuote ? 5 : undefined);
+    const text = maxRows ? part.text.replace(/\n{2,}/g, ' ') : part.text;
+    const body = limit ? excerpt(ctx, text, textRight - textX, limit, indents) : lines(ctx, text, textRight - textX, indents);
     ctx.letterSpacing = '0px';
-    const lead = timeline ? 20 : size + 4;
-    const rowHeight = (line: string) => (timeline || line) ? lead : Math.ceil(lead / 2);
+    const rowHeight = (line: string) => line ? lead : Math.ceil(lead / 2);
     const rows = [...headline, ...body];
     const gap = headline.length && body.length ? 4 : 0;
     const translation = part.translatedFrom ? 'Translated from ' + part.translatedFrom : '';
-    const start = timeline ? top + (quoted ? 31 : 22) + (translation ? lead : 0)
+    const start = timeline ? top + (fullWidth ? avatarSize + 8 : quoted ? 33 : 29) + (translation ? translationLead : 0)
         : top + avatarSize + (rows.length ? 6 : 0);
-    const bottom = rows.length ? start + rows.reduce((sum, line) => sum + rowHeight(line), 0) + gap : top + avatarSize;
+    const bottom = start + rows.reduce((sum, line) => sum + rowHeight(line), 0) + gap;
     const textEnd = Math.max(top + avatarSize, bottom);
-    const contentHeight = thumbnail ? Math.max(textEnd, top + grid.height) + top
+    const contentHeight = thumbnail ? Math.max(textEnd, start + grid.height) + top
         : textEnd + (grid.height ? 12 + grid.height : 0) + (beforeQuote && grid.height ? 4 : top);
-    ctx.font = font(14);
-    const note = lines(ctx, part.note ?? '', edge - inset);
+    ctx.font = font(noteSize);
+    const note = lines(ctx, part.note ?? '', edge - textX);
     const inner = part.innerQuote && innerLayout(ctx, part.innerQuote, inset, edge);
-    const height = contentHeight + (inner ? inner.height + 5 : 0) + (note.length ? 46 + note.length * 19 : 0);
-    const photoY = thumbnail ? Math.round((contentHeight - grid.height) / 2) : textEnd + 12;
+    const height = contentHeight + (inner ? inner.height + 5 : 0) + noteHeight(note);
+    const photoY = thumbnail ? Math.round((start + contentHeight - top - grid.height) / 2) : textEnd + 12;
     const photoX = thumbnail ? edge - grid.width : inset;
     const byline = [part.name, part.handle && '@' + part.handle].filter(Boolean).join(' ') || 'X post';
     const labels = photos.map((p, i) => p.alt || (photos.length === 1 ? 'Photo' : 'Photo ' + (i + 1)));
@@ -233,7 +266,7 @@ function layout(ctx: SKRSContext2D, part: Caption, options: CaptionOptions, thum
     const alt = [attribution, part.videoDescription, translation, part.title, maxRows ? body.join('\n') : part.text,
         ...labels, inner?.alt].filter(Boolean).join('\n');
     return { part, alt, note, inner, contentHeight, translation, inset, size, avatarSize, top, headline, body, rowHeight, gap, start, height, width,
-        right, timeline, grid, photoX, photoY, thumbnail, lead };
+        right: edge, timeline, grid, photoX, photoY, thumbnail, textX, fullWidth, indents };
 }
 
 const descriptionLimit = 1024;
@@ -285,38 +318,40 @@ function timelineByline(ctx: SKRSContext2D, block: ReturnType<typeof layout> | R
     const { part, inset, right, top } = block;
     const { name, handle, quoted, verification } = part;
     const x = quoted ? inset + ('left' in block ? 24 : 28) : inset;
-    const center = top + (quoted ? 12 : 10);
+    const center = top + ('fullWidth' in block && block.fullWidth ? 20 : 13);
     const date = timelineDate(part.created);
     const suffix = date ? ' · ' + date : '';
     const verified = verification?.verified === true;
     const user = name && handle ? '@' + handle : '';
-    ctx.font = font(block.size);
+    ctx.font = font(21);
     const end = right - (quoted ? 0 : 28);
-    const baseline = center + 5;
+    const baseline = center + 7;
     const dateWidth = ctx.measureText(suffix).width;
-    const reserve = Math.min(ctx.measureText(user).width, 150) + dateWidth + (verified ? 21 : 0) + 4;
-    ctx.font = font(block.size, true);
+    const room = end - x - dateWidth - (verified ? 25 : 0) - 6;
+    const reserve = Math.min(ctx.measureText(user).width, room / 2);
+    ctx.font = font(23, true);
     ctx.fillStyle = c.ink;
-    const display = cut(ctx, name || (handle ? '@' + handle : 'X post'), end - x - reserve);
+    const display = cut(ctx, name || (handle ? '@' + handle : 'X post'), room - reserve);
     ctx.fillText(display, x, baseline);
     let next = x + ctx.measureText(display).width;
     if (verified) {
-        badge(ctx, next + 2, center, verification.type);
-        next += 21;
+        badge(ctx, next + 4, center, verification.type);
+        next += 25;
     }
-    ctx.font = font(block.size);
+    ctx.font = font(21);
     ctx.fillStyle = c.quiet;
-    if (user) next += 4;
+    if (user) next += 6;
     ctx.fillText(cut(ctx, user, end - next - dateWidth) + suffix, next, baseline);
     if (block.translation) {
         ctx.save();
-        ctx.translate(inset, block.start - block.lead + 2);
+        const left = 'fullWidth' in block ? block.textX : inset;
+        ctx.translate(left, block.start - translationLead + 3);
         ctx.strokeStyle = ctx.fillStyle;
         ctx.lineWidth = 1.35;
         ctx.lineCap = ctx.lineJoin = 'round';
         ctx.stroke(translationIcon);
-        ctx.font = font(13);
-        ctx.fillText(cut(ctx, block.translation, right - inset - 20), 20, 12);
+        ctx.font = font(20);
+        ctx.fillText(cut(ctx, block.translation, right - left - 21), 21, 14);
         ctx.restore();
     }
     if (!quoted) {
@@ -359,11 +394,11 @@ function drawNote(ctx: SKRSContext2D, note: string[], inset: number, right: numb
     ctx.fillStyle = c.edge;
     ctx.fillRect(inset, y, right - inset, 1);
     ctx.fillStyle = c.accent;
-    ctx.font = font(14, true);
-    ctx.fillText('Community Note', inset, y + 23);
+    ctx.font = font(noteSize, true);
+    ctx.fillText('Community Note', inset, y + 29);
     ctx.fillStyle = c.body;
-    ctx.font = font(14);
-    note.forEach((line, i) => ctx.fillText(line, inset, y + 43 + 19 * i));
+    ctx.font = font(noteSize);
+    note.forEach((line, i) => ctx.fillText(line, inset, y + 56 + noteLead * i));
 }
 
 function drawInnerQuote(ctx: SKRSContext2D, inner: ReturnType<typeof innerLayout>, avatar: Image | null, c: typeof colors.dark) {
@@ -384,9 +419,9 @@ function drawInnerQuote(ctx: SKRSContext2D, inner: ReturnType<typeof innerLayout
         ctx.restore();
     }
     ctx.fillStyle = c.body;
-    ctx.font = font(15);
-    const y = start + (mediaHeight - body.length * 20) / 2 + 15;
-    body.forEach((line, i) => ctx.fillText(line, textX, y + i * 20));
+    ctx.font = font(innerType.size);
+    const y = start + (mediaHeight - body.length * innerType.lead) / 2 + innerType.size;
+    body.forEach((line, i) => ctx.fillText(line, textX, y + i * innerType.lead));
     drawNote(ctx, note, inset, right, noteY, c);
 }
 
@@ -438,9 +473,10 @@ function draw(ctx: SKRSContext2D, block: ReturnType<typeof layout>, [avatar, inn
     for (const rows of [headline, body]) {
         ctx.font = font(size, rows === headline);
         ctx.letterSpacing = timeline && rows === body ? '0.18px' : '0px';
-        for (const line of rows) {
+        for (const [i, line] of rows.entries()) {
+            const left = block.textX + (rows === body ? block.indents?.[i] ?? 0 : 0);
             if (timeline && /[@#]/.test(line)) {
-                let x = inset;
+                let x = left;
                 for (const token of line.split(/((?<![\w@#])(?:@\w{1,30}\b|#[\p{L}\p{N}_]+))/u)) {
                     ctx.fillStyle = /^[@#]/.test(token) ? c.accent : c.body;
                     ctx.fillText(token, x, y);
@@ -448,7 +484,7 @@ function draw(ctx: SKRSContext2D, block: ReturnType<typeof layout>, [avatar, inn
                 }
                 ctx.fillStyle = c.body;
             } else {
-                ctx.fillText(line, inset, y);
+                ctx.fillText(line, left, y);
             }
             y += rowHeight(line);
         }
@@ -461,8 +497,8 @@ function draw(ctx: SKRSContext2D, block: ReturnType<typeof layout>, [avatar, inn
         drawInnerQuote(ctx, block.inner, innerAvatar, c);
         ctx.restore();
     }
-    drawNote(ctx, block.note, inset, width - rightPad - (quoted ? 13 : 0),
-        block.height - 46 - block.note.length * 19, c);
+    drawNote(ctx, block.note, block.textX, width - rightPad - (quoted ? 13 : 0),
+        block.height - noteHeight(block.note), c);
 }
 
 // Merge consecutive bylines where possible. Native media always follows
@@ -478,7 +514,10 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     const measure = createCanvas(1, 1).getContext('2d');
     // A full second photograph below a gallery makes Discord shrink the text.
     const quoteThumbnail = (part.photos?.length ?? 0) > 1 && nested?.photos?.length === 1 && !!nested.text;
-    const maxHeight = timeline && !part.videoDescription ? 1500 : 640;
+    // A standalone clip can use the entire player width below its byline.
+    // Leave the avatar column clear for thread connectors and nested cards.
+    const fullWidth = !!(timeline && options.videoFrame && parts.length === 1 && !part.quoted && !part.photos?.length);
+    const maxHeight = !timeline ? 640 : part.videoDescription ? 960 : 1500;
     const engagement = timeline ? part.engagement : undefined;
     const gap = timeline ? 0 : 8;
     const topPad = timeline && part.quoted ? 12 : 0;
@@ -486,12 +525,12 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     // Bound the measurement work for very long posts.
     const blocks = parts.map(p => {
         const measured = p.text.length > 4096 ? { ...p, text: p.text.slice(0, 4096) + '…' } : p;
-        return layout(measure, measured, options, p.quoted && quoteThumbnail, !!nested && p === part);
+        return layout(measure, measured, options, p.quoted && quoteThumbnail, !!nested && p === part, fullWidth);
     });
     const rows = blocks.reduce((sum, b) => sum + b.body.length, 0);
-    const tallPhoto = rows > 20 && blocks.some(b => b.grid.height) &&
-        blocks.reduce((sum, b) => sum + b.height, 0) > 800;
-    if (allowExcerpt && (overflow || rows > 30 || tallPhoto)) {
+    const measuredHeight = blocks.reduce((sum, b) => sum + b.height, 0);
+    const tallPhoto = rows > 20 && blocks.some(b => b.grid.height) && measuredHeight > 800;
+    if (allowExcerpt && (overflow || rows > 30 || tallPhoto || (part.videoDescription && measuredHeight > maxHeight))) {
         // Share twelve lines between authors. A short post leaves the rest
         // for its quote. A standalone post has room for fourteen lines.
         let remaining = blocks.length === 1 ? 14 : 12;
@@ -501,7 +540,7 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
             const p = blocks[i].part;
             const thumb = p.photos?.length === 1 && !!p.text;
             const limit = count > budget || thumb ? budget : undefined;
-            blocks[i] = layout(measure, p, options, thumb, !!nested && parts[i] === part, limit);
+            blocks[i] = layout(measure, p, options, thumb, !!nested && parts[i] === part, fullWidth, limit);
             remaining -= blocks[i].body.length;
         }
     }

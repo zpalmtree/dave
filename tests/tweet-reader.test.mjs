@@ -28,7 +28,9 @@ test('a four-line post leaves eight quote lines and a photo without a button',as
     assert.ok(file.description.includes(main.text));
     assert.equal(file.description.split('Quoting Notes @notes\n')[1].split('\nPhoto')[0].split('\n').length,8);
     assert.match(file.description,/…\nPhoto$/);
-    assert.ok((await loadImage(file.attachment)).height<=800);
+    // Even with the larger lettering and thumbnail the excerpt is wider than it is tall.
+    const png=await loadImage(file.attachment);
+    assert.ok(png.height<=png.width);
     assert.deepEqual(result.components.map(c=>c.type),[ComponentType.MediaGallery]);
 });
 
