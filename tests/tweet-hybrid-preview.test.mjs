@@ -530,6 +530,82 @@ test('three and four image grids keep their tile and reply order inside a quote'
     }
 });
 
+function album(count) {
+    return Array.from({length:count},(_,i)=>({...photo,alt_text:'Slide '+(i+1),
+        url:'https://pbs.twimg.com/media/TrailReport_'+String(i+1).padStart(3,'0')+'.jpg'}));
+}
+
+test('a 13-photo quote keeps every slide in order in one PNG and preserves the original CDN keys',async()=>{
+    const items=album(13);
+    const urls=items.map(p=>p.url+'?name=orig');
+    const colors=items.map((_,i)=>(0xa00000+i*0x050509).toString(16));
+    const photos=await Promise.all(colors.map(color=>swatch('#'+color,42)));
+    let active=0,peak=0;
+    const result=await preview({quote:{...quote,media:{all:items}}},undefined,
+        {...black,photo:async (url,size)=>{
+            assert.equal(size,'small');
+            peak=Math.max(peak,++active);
+            await new Promise(resolve=>setImmediate(resolve));
+            active--;
+            return photos[urls.indexOf(url)];
+        }});
+    const {pixel}=await cardPixels(result);
+    assert.ok(peak>0 && peak<=5);
+    const samples=[];
+    for(const [n,y] of [[4,215],[5,365],[4,515]]) {
+        for(let i=0;i<n;i++) samples.push(pixel(77+(i+.5)*492/n,y));
+    }
+    assert.deepEqual(samples,colors);
+    assert.match(result.files[0].description,/Quoting Notes @notes.*Slide 1\nSlide 2\n.*Slide 13$/s);
+    const name=result.files[0].name;
+    assert.ok(name.length<=240);
+    assert.match(name,/^x-post-0-125\.z-/);
+    result.components[0].items[0].media.url='https://cdn.discordapp.com/attachments/123/456/'+name+'?ex=abc';
+    const msg=timelineMessage(result);
+    assert.deepEqual(getImageURLsFromMessage(msg),urls);
+    await assert.rejects(twitterPostFromMessage(msg,async endpoint=>{
+        assert.ok(endpoint.endsWith('/125'));
+        return response({media:{photos:items}});
+    }),/multiple photos/);
+    result.components[0].items[0].media.url='attachment://x-post-0-125.z-invalid.png';
+    assert.deepEqual(getImageURLsFromMessage(timelineMessage(result)),[]);
+});
+
+test('a large photo set on the linked post stays above the quote, including the last tile',async()=>{
+    const first=await swatch('red',32),last=await swatch('blue',32);
+    for(const n of [5,10,20]) {
+        const items=album(n);
+        const result=await preview({media:{all:items},quote},undefined,
+            {...black,photo:async url=>url.startsWith(items.at(-1).url)?last:first});
+        const {png,pixel}=await cardPixels(result);
+        assert.equal(pixel(90,90),'ff0000');
+        assert.equal(pixel(550,png.height/2-150),'0000ff');
+        assert.equal(pixel(64,png.height/2-85),'2f3336');
+        assert.deepEqual(getImageURLsFromMessage(timelineMessage(result)),items.map(p=>p.url+'?name=orig'));
+    }
+});
+
+test('failed, hidden and oversized albums keep all originals in native galleries of at most ten',async()=>{
+    const blank=await swatch('red');
+    for(const [n,hidden] of [[13,false],[13,true],[21,false]]) {
+        const items=album(n);
+        const fields={quote:{...quote,possibly_sensitive:hidden,media:{all:items}}};
+        let calls=0;
+        const result=await preview(fields,undefined,{...black,photo:async url=>{
+            calls++;
+            return url.startsWith(items[11].url)?null:blank;
+        }});
+        assert.equal(calls,hidden||n>20?0:13);
+        const galleries=result.components.slice(1);
+        assert.ok(galleries.every(c=>c.type===ComponentType.MediaGallery && c.items.length<=10));
+        assert.deepEqual(galleries.flatMap(c=>c.items.map(i=>i.media.url)),items.map(p=>p.url));
+        assert.ok(galleries.every(c=>c.items.every(item=>item.spoiler===hidden)));
+        assert.deepEqual(getImageURLsFromMessage(timelineMessage(result)),hidden?[]:items.map(p=>p.url));
+        const native=await discordTweetPreview(links,async()=>response({...main,...fields}));
+        assert.deepEqual(native.components[0].components.flatMap(c=>c.items?.map(i=>i.media.url)??[]),items.map(p=>p.url));
+    }
+});
+
 test('square and portrait photos in a quote retain all four edges at their own aspect ratios',async()=>{
     const tiles=await Promise.all([400,530,527,400].map((h,i)=>article(['red','blue','lime','yellow'][i],false,h)));
     for (const n of [2,3,4]) {

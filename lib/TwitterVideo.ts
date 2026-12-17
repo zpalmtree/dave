@@ -1,4 +1,5 @@
 import fetch from 'node-fetch';
+import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import { ComponentType, type ContainerComponent, type Message } from 'discord.js';
 import type { SubmittedVideoSourceClip } from './VideoSourceClip.js';
 import type { SubmittedVideoAttachmentSourceImage } from './VideoGeneration.js';
@@ -52,20 +53,40 @@ type MessageWithLinks = {
 // The first attachment identifies a post in a batch. For photos drawn into
 // the PNG, keep only public CDN keys here so replies need no visible links,
 // extra lookup or in-memory cache. Native galleries already carry their URLs.
-const postFile = /^x-post-\d+-(\d{1,20})((?:\.(?:jpg|jpeg|png|webp)-[\w-]+){0,8})\.png$/;
+export const MAX_CARD_PHOTOS = 20;
+const photoKeys = String.raw`(?:\.(?:jpg|jpeg|png|webp)-[\w-]+){1,${MAX_CARD_PHOTOS}}`;
+const validKeys = new RegExp('^' + photoKeys + '$');
+const postFile = new RegExp(String.raw`^x-post-\d+-(\d{1,20})(${photoKeys}|\.z-[\w-]{1,220})?\.png$`);
 const captionFile = /^x-caption-\d+-[01]-\d{1,20}\.png$/;
 
 export function tweetPostFilename(index: number, id: string, photos: string[]) {
-    let name = `x-post-${index}-${id}`;
+    if (photos.length > MAX_CARD_PHOTOS) return null;
+    const prefix = `x-post-${index}-${id}`;
+    let keys = '';
     for (const src of photos) {
         if (!isTwitterImageUrl(src)) return null;
         const url = new URL(src);
         const key = /^\/media\/([\w-]+)(?:\.(\w+))?$/.exec(url.pathname);
         if (!key) return null;
-        name += `.${url.searchParams.get('format') || key[2]}-${key[1]}`;
+        keys += `.${url.searchParams.get('format') || key[2]}-${key[1]}`;
     }
-    name += '.png';
+    // Album keys often share a long prefix. Compress just the public keys
+    // when the plain list would overflow Discord's attachment filename.
+    if (prefix.length + keys.length + 4 > 240 && photos.length > 8 && keys.length <= 1024) {
+        keys = '.z-' + deflateRawSync(keys).toString('base64url');
+    }
+    const name = prefix + keys + '.png';
     return name.length <= 240 && postFile.test(name) ? name : null;
+}
+
+function originalKeys(keys = '') {
+    if (!keys.startsWith('.z-')) return keys;
+    try {
+        const raw = inflateRawSync(Buffer.from(keys.slice(3), 'base64url'), {maxOutputLength: 1024}).toString();
+        return validKeys.test(raw) ? raw : '';
+    } catch {
+        return '';
+    }
 }
 
 export function isTweetCaption(message: MessageWithLinks, name?: string | null) {
@@ -84,7 +105,7 @@ function galleryFile(part?: PreviewPart) {
 function captionSources(parts: readonly PreviewPart[]) {
     const post = postFile.exec(galleryFile(parts[0]));
     if (post) {
-        const originals = [...post[2].matchAll(/\.(\w+)-([\w-]+)/g)].map(([, format, key]) => ({
+        const originals = [...originalKeys(post[2]).matchAll(/\.(\w+)-([\w-]+)/g)].map(([, format, key]) => ({
             media: { url: `https://pbs.twimg.com/media/${key}.${format}?name=orig` }, spoiler: false,
         }));
         const native = parts.slice(1).flatMap(part =>

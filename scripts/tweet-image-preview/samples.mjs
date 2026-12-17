@@ -60,6 +60,10 @@ export async function samples(assets) {
     assets.set('/notice-'+i+'.png',buffer);
     return loadImage(buffer);
   }));
+  const badges = ['00507','01496','01863','02243','03971','04997','05781','05832','06021','08917','09890','30506'];
+  const album = await Promise.all(badges.map(avatar));
+  const albumIds = badges.map(id=>'trail-badge-'+id);
+  const albumCaptions = badges.map(id=>'Trail badge '+id);
   return {
     text:[
       {timelineOnly:true,...example('reply','Reply with its immediate parent',
@@ -106,6 +110,11 @@ export async function samples(assets) {
       example('both','Both authors posted photos','The fog finally lifted up here.',[2],'Still cloudy at the lake.',[3]),
     ],
     galleries:[
+      {timelineOnly:true,key:'album',title:'13 images inside one quote',post:{
+        ...author(ridge,'My favorite is the last one.',[]),
+        quote:{...notes,text:'The view from camp and all twelve trail badges.',
+          ids:[3,...albumIds],photos:[photos[3],...album],captions:[landscapes[3][1],...albumCaptions]},
+      }},
       {key:'screens',title:'Two screenshots above a quoted photo',post:{
         ...ridge,name:'林晓东',text:'We found the missing mile.\n\nThe first trail report used the old route. The second includes the detour by the lake, which explains the extra distance.',
         ids:['thread','update'],photos:[thread,await loadImage(update.buffer)],

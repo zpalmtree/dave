@@ -9,8 +9,8 @@ import { AI_MODELS } from './AIModels.js';
 import { config } from './Config.js';
 import { isTwitterGifVideoUrl } from './GifVideo.js';
 import { recordTokenSpend } from './TokenSpend.js';
-import { isTwitterImageUrl, isTwitterVideoUrl, tweetPostFilename } from './TwitterVideo.js';
-import type { Caption, CaptionOptions } from './TweetCaption.js';
+import { isTwitterImageUrl, isTwitterVideoUrl, MAX_CARD_PHOTOS, tweetPostFilename } from './TwitterVideo.js';
+import type { Caption, CaptionOptions, PhotoSize } from './TweetCaption.js';
 import type { Verification } from './TweetTimeline.js';
 
 export interface TweetLink {
@@ -417,12 +417,13 @@ function postDetails(post: Post) {
     const avatar = typeof avatarUrl === 'string' && avatarUrl.length <= 2048
         && /^https:\/\/pbs\.twimg\.com\/profile_images\/(?:[\w-]+\/)*[\w-][\w.-]*$/.test(avatarUrl)
         ? avatarUrl : undefined;
-    return { user, name, postUrl, byline, avatar, media: media.slice(0, 4), fallback };
+    return { user, name, postUrl, byline, avatar, media, fallback };
 }
 
-// Uproar supports legacy embeds, but does not accept Discord components.
+// Uproar keeps the existing four-image legacy embed layout.
 function postCard({ post, title, text, language, quoted }: PostPart) {
-    const { user, postUrl, byline, avatar, media } = postDetails(post);
+    const { user, postUrl, byline, avatar, media: all } = postDetails(post);
+    const media = all.slice(0, 4);
     const created = post.created_timestamp;
     // FxTwitter returns Unix seconds. Ignore invalid dates and millisecond values.
     const timestamp = typeof created === 'number' && Number.isSafeInteger(created) && created > 0 && created < 1e10
@@ -640,6 +641,16 @@ function galleryItem(item: Media, spoiler: boolean, descriptions = true) {
     return { entry, image: isImage && !spoiler ? { url, description } : undefined };
 }
 
+// Discord accepts at most ten items per gallery. Keep all groups next to
+// their owner's caption if the images have to be sent natively.
+function nativeGalleries(items: MediaGalleryItemBuilder[]) {
+    const groups = [];
+    for (let i = 0; i < items.length; i += 10) {
+        groups.push(new MediaGalleryBuilder().addItems(items.slice(i, i + 10)));
+    }
+    return groups;
+}
+
 function bylineText(value: string) {
     return truncate(plainText(value.replace(/[\[\]\\]/g, '').replace(/\s+/g, ' ')), 100);
 }
@@ -681,18 +692,18 @@ function discordPart({ post, title, text, quoted }: PostPart, missingQuote: bool
     const cleanTitle = title ? truncate(title, 256) : undefined;
     const boldTitle = title ? `**${truncate(plainText(title), 200)}**` : '';
     const image = items.length === 1 ? items[0].image : undefined;
-    const gallery = items.length ? new MediaGalleryBuilder().addItems(items.map(item => item.entry)) : null;
+    const galleries = nativeGalleries(items.map(item => item.entry));
     const footer = missingQuote ? '>>> *Quoted post unavailable*' : '';
-    return { author, heading, title: cleanTitle, boldTitle, text, link: cardLink(post.card), gallery, footer, image };
+    return { author, heading, title: cleanTitle, boldTitle, text, link: cardLink(post.card), galleries, footer, image };
 }
 
 // A native embed keeps the author's small icon with one non-spoiler photo or looping GIF.
 function discordEmbed([main, quote]: ReturnType<typeof discordPart>[], limit: number): APIEmbed | null {
     // Native embeds put the image below the entire description. Use inline
     // components when the author's media must precede a quote or its notice.
-    if (main.gallery && (quote || main.footer)) return null;
-    const owner = quote?.gallery ? quote : main;
-    if (owner.gallery && !owner.image) return null;
+    if (main.galleries.length && (quote || main.footer)) return null;
+    const owner = quote?.galleries.length ? quote : main;
+    if (owner.galleries.length && !owner.image) return null;
 
     // Only use embed.title when embed.url points to the same post as the title.
     const embedTitle = main.title && owner === main ? main.title : undefined;
@@ -747,26 +758,34 @@ function sourceLine({ post, quoted }: PostPart, postUrl: string) {
 // spoilers keep their native Discord controls.
 async function photoDetails(parts: PostPart[], media: Media[][], options: CaptionOptions) {
     if (options.theme !== 'dark' || (parts.length === 1 && parts[0].post.quote)) return null;
-    if (!media.some(group => group.length)) return null;
+    const count = media.reduce((n, group) => n + group.length, 0);
+    if (!count || count > MAX_CARD_PHOTOS) return null;
     for (const [i, group] of media.entries()) {
         if (parts[i].post.possibly_sensitive || group.some(item => item.type !== 'photo' ||
             !item.url?.startsWith('https://pbs.twimg.com/media/') || !isTwitterImageUrl(item.url))) return null;
     }
 
     const { loadPostPhoto } = await import('./TweetCaption.js');
-    const load = async (item: Media, size: 'medium' | 'large') => {
+    const load = async (item: Media, size: PhotoSize) => {
         const url = new URL(item.url!);
         url.hash = '';
         url.searchParams.set('name', 'orig');
         const image = await (options.photo ?? loadPostPhoto)(url.href, size);
         if (!image?.width || !image.height) throw new Error('Unavailable post image');
         const alt = typeof item.alt_text === 'string' ? item.alt_text.trim() : undefined;
-        return { image, alt, url: url.href };
+        return { image, alt };
     };
-    return Promise.all(media.map(group => {
-        const size = group.length > 1 ? 'medium' : 'large';
-        return Promise.all(group.map(item => load(item, size)));
-    }));
+    // Full-size downloads are wasteful for small tiles. Limit requests
+    // across both authors and retain source order as each batch completes.
+    const requests = media.flatMap(group => {
+        const size = group.length > 4 ? 'small' : group.length > 1 ? 'medium' : 'large';
+        return group.map(item => () => load(item, size));
+    });
+    const photos: Awaited<ReturnType<typeof load>>[] = [];
+    for (let i = 0; i < requests.length; i += 5) {
+        photos.push(...await Promise.all(requests.slice(i, i + 5).map(request => request())));
+    }
+    return media.map(group => photos.splice(0, group.length));
 }
 
 async function quoteThumbnail(post: Post, options: CaptionOptions) {
@@ -831,13 +850,13 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         // sensitive attachments stay native, directly below their own byline.
         const separate = context && context.media.length > 0 && !contextPhotos;
         const before = context && !separate ? { ...context.caption, photos: contextPhotos?.[0] } : undefined;
-        const photos = sections.some(s => s.fallback) ? null
-            : await photoDetails(parts, sections.map(s => s.media), options).catch(() => null);
         const owner = !parent.media.length && quote?.media.length ? 1 : 0;
         const sourceId = parts[owner].post.id;
-        const photoName = photos && tweetPostFilename(index, sourceId, photos.flat().map(p => p.url));
-        // Leave the originals in a native gallery if the name would be too long.
-        const detail = photos && photoName && await renderTweetCaption({
+        // Check the filename budget before downloading an entire album.
+        const photoName = black && clips.length && !sections.some(s => s.fallback) && clips.every(m => m.type === 'photo')
+            ? tweetPostFilename(index, sourceId, clips.map(m => m.url ?? '')) : null;
+        const photos = photoName ? await photoDetails(parts, sections.map(s => s.media), options).catch(() => null) : null;
+        const detail = photos && await renderTweetCaption({
             ...parent.caption, photos: photos[0],
         }, options, quote && { ...quote.caption, photos: photos[1] }, before).catch(() => null);
         let firstName = black ? (detail ? photoName : tweetPostFilename(index, sourceId, [])) : null;
@@ -875,7 +894,7 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
             if (image) {
                 addCaption(image, 0);
                 const media = context.media.map(m => galleryItem(m, !!previous.post.possibly_sensitive, descriptions).entry);
-                card.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(media));
+                card.addMediaGalleryComponents(...nativeGalleries(media));
             }
         }
         for (const [indexInPost, image] of images.entries()) {
@@ -907,7 +926,7 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
                         : 'Video from the ' + role;
                     card.addTextDisplayComponents(new TextDisplayBuilder().setContent('-# ' + credit));
                 }
-                card.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(galleries[i]));
+                card.addMediaGalleryComponents(...nativeGalleries(galleries[i]));
             }
         }
         if (parts.length === 1 && parts[0].post.quote) {
@@ -984,7 +1003,6 @@ export async function discordTweetPreview(links: TweetLink[], request = fetch, t
     }
     const budget = Math.floor(remaining / Math.max(bodies, 1));
     if (budget < 40) return null;
-    // At most four cards with five components each, plus one display for missing links.
     const components = [];
     const missing = [];
     for (const [index, parts] of cards.entries()) {
@@ -998,7 +1016,7 @@ export async function discordTweetPreview(links: TweetLink[], request = fetch, t
             const body = part.text ? (title || i ? '\n\n' : '\n') + truncate(part.text, budget) : '';
             const link = part.link ? '\n' + part.link : '';
             card.addTextDisplayComponents(new TextDisplayBuilder().setContent(part.heading + title + body + link));
-            if (part.gallery) card.addMediaGalleryComponents(part.gallery);
+            if (part.galleries.length) card.addMediaGalleryComponents(...part.galleries);
             if (part.footer) card.addTextDisplayComponents(new TextDisplayBuilder().setContent(part.footer));
         }
         components.push(card.toJSON());

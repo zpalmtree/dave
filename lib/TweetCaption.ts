@@ -53,11 +53,12 @@ export function cut(ctx: SKRSContext2D, text: string, width: number) {
     return part + '…';
 }
 
+export type PhotoSize = 'small' | 'medium' | 'large';
 export interface CaptionOptions {
     theme?: keyof typeof colors;
     descriptions?: boolean;
     avatar?: (url: string) => Promise<Image | null>;
-    photo?: (url: string, size: 'medium' | 'large') => Promise<Image | null>;
+    photo?: (url: string, size: PhotoSize) => Promise<Image | null>;
 }
 
 export interface Caption {
@@ -86,7 +87,7 @@ async function loadAvatar(url: string): Promise<Image | null> {
 
 // The caller validates the original pbs.twimg.com media URL before loading.
 // Use a bounded rendition for the preview, leaving the original URL for the link.
-export async function loadPostPhoto(url: string, size: 'medium' | 'large' = 'large'): Promise<Image | null> {
+export async function loadPostPhoto(url: string, size: PhotoSize = 'large'): Promise<Image | null> {
     const src = new URL(url);
     src.searchParams.set('name', size);
     const response = await fetch(src.href, { redirect: 'error', size: 5 * 1024 * 1024, signal: AbortSignal.timeout(4000) });
@@ -121,8 +122,18 @@ function photoGrid(images: Image[], available: number, thumbnail: boolean) {
         }
         height += Math.max(1, Math.round(h));
     }
-    // A pair of panoramas gets two rows in the same card.
-    if (images.length === 2 && images.every(image => image.width > 2 * image.height)) {
+    if (images.length > 4) {
+        // For equal rows, gallery height / width is roughly rows² / sum of
+        // aspect ratios. Aim for a square gallery with 2–5 photos per row.
+        const total = images.reduce((sum, image) => sum + image.width / image.height, 0);
+        const rows = Math.min(Math.floor(images.length / 2),
+            Math.max(Math.ceil(images.length / 5), 2, Math.round(Math.sqrt(total))));
+        for (let i = 0; i < rows; i++) {
+            if (i) height += tileGap;
+            row(images.slice(Math.round(i * images.length / rows), Math.round((i + 1) * images.length / rows)));
+        }
+    } else if (images.length === 2 && images.every(image => image.width > 2 * image.height)) {
+        // A pair of panoramas gets two rows in the same card.
         row([first]);
         height += tileGap;
         row([images[1]]);
