@@ -132,7 +132,8 @@ export async function samples(assets) {
       }},
     ],
     media:[
-      {timelineOnly:true,key:'solo',title:'Standalone video',post:author(ridge,'We had company at the trailhead.',[])},
+      {timelineOnly:true,key:'vertical',title:'Portrait video',post:author(ridge,'Spring is here.',[])},
+      {timelineOnly:true,key:'solo',title:'Landscape video',post:author(ridge,'We had company at the trailhead.',[])},
       {timelineOnly:true,...example('portrait','The person quoting posted the video','',[],
         'What was growing along the trail this morning?',[])},
       {timelineOnly:true,...example('quoted-clip','The quoted author posted the video',

@@ -84,8 +84,10 @@ use multiple rows in reading order. The renderer fits up to 20 photos across
 the linked post and quote. Larger sets, failed downloads and sets whose
 original image keys won't fit in the filename use native galleries of up to
 ten items each in the same message.
-Standalone video posts show the caption and native player. When the post
-and quote share a card, Discord text above the player identifies the source.
+Video captions use the dark Discord container color and tighter margins so
+the text and native player share one frame. The color is baked into the PNG
+to keep the text readable on other themes. Text and photo cards stay black.
+When the post and quote share a card, Discord text above the player identifies the source.
 Paired clips have numbered credits in post and quote order. A divider separates
 independent X links in the same message.
 Videos, GIFs and spoilers keep Discord's controls. The bot omits media
