@@ -87,8 +87,9 @@ the linked post and quote. Larger sets, failed downloads and sets whose
 original image keys won't fit in the filename use native galleries of up to
 ten items each in the same message.
 Video captions use slightly larger, brighter text on the dark Discord container
-color so the caption and native player share one frame. The color is baked into the PNG
-to keep the text readable on other themes. Text and photo cards stay black.
+color so the caption and native player share one frame. The bot draws these captions
+at 1,024 pixels wide to reduce blur in Discord's inline preview. Captions containing
+photos keep their higher resolution for zooming. Text and photo cards stay black.
 When the post and quote share a card, Discord text above the player identifies the source.
 Paired clips have numbered credits in post and quote order. A divider separates
 independent X links in the same message.
