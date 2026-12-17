@@ -48,7 +48,7 @@ export async function playerOptions(assets,sample) {
   const samples=[
     {title:'Full caption',note:'The action row sits between the quote and the original clip.',
       components:[{type:17,components:[{items:[{caption:true,media:{url},description:png.alt}]},video(source)]}]},
-    {title:'Compact caption · live',note:'The line above the player names the account that posted the video.',
+    {title:'Compact caption · live',note:'The video icon appears beside the quoted author. The original clip follows the quote.',
       components:await hybridCard({sample,theme:'dark',assets})},
   ];
   if (assets.has('/flower.mp4')) {

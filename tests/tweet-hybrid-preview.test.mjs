@@ -285,16 +285,17 @@ test('very long posts show only the excerpt card, with no button row',async()=>{
     assert.deepEqual(huge.components.map(c=>c.type),[ComponentType.MediaGallery]);
 });
 
-test('a quoted video is credited above the player even when Discord ALT descriptions are off',async()=>{
+test('a quoted video follows its caption directly with the same byline when Discord ALT is off',async()=>{
     const fields={likes:22,quote:{...quote,media:{all:[{...video,alt_text:'Trail video'}]}}};
     const visible=await preview(fields,undefined,black);
-    assert.equal(visible.files[0].description,'Ridge @ridge\nThe view at six.\n\nQuoting Notes @notes\nMorning!');
+    assert.equal(visible.files[0].description,'Ridge @ridge\nThe view at six.\n\nQuoting Notes @notes\nVideo\nMorning!');
     assert.equal((await loadImage(visible.files[0].attachment)).height,318);
     assert.equal(await captionBackground(visible.files[0]),'393a41ff');
     const liveQuote=await preview(fields,undefined,{theme:'dark'});
-    const [caption,credit,player]=playerFrame(liveQuote);
+    assert.ok(liveQuote.files[0].attachment.equals(visible.files[0].attachment));
+    const [caption,player]=playerFrame(liveQuote);
     assert.equal(caption.items[0].media.url,'attachment://'+liveQuote.files[0].name);
-    assert.deepEqual(credit,{type:ComponentType.TextDisplay,content:'-# Video posted by **@\u2060notes**'});
+    assert.deepEqual(playerFrame(liveQuote).map(c=>c.type),[ComponentType.MediaGallery,ComponentType.MediaGallery]);
     assert.equal(player.items[0].media.url,video.url);
     const source=await twitterPostFromMessage(timelineMessage(liveQuote),async endpoint=>{
         assert.ok(endpoint.endsWith('/125'));
@@ -391,9 +392,8 @@ test('a failed quote translation keeps the original quote, video credit and nati
         const result=await preview(fields,translator,black);
         assert.equal(result.files.length,1);
         assert.ok(result.files[0].attachment.equals(expected.files[0].attachment));
-        assert.equal(result.files[0].description,main.author.name+' @ridge\n'+main.text+'\n\nQuoting Notes @notes\n'+original);
-        const [,credit,player]=playerFrame(result);
-        assert.equal(credit.content,'-# Video posted by **@\u2060ridge**');
+        assert.equal(result.files[0].description,main.author.name+' @ridge\nVideo\n'+main.text+'\n\nQuoting Notes @notes\n'+original);
+        const [,player]=playerFrame(result);
         assert.equal(player.items[0].media.url,video.url);
     }
 });
@@ -994,10 +994,9 @@ test('a video-only post and its text quote share one caption above the native pl
     const result=await preview({text:'',media:{all:[video]},quote},undefined,black);
     const parts=playerFrame(result);
     assert.equal(result.files.length,1);
-    assert.equal(parts.length,3);
-    assert.equal(parts[0].items[0].description,'Ridge @ridge\n\nQuoting Notes @notes\nMorning!');
-    assert.deepEqual(parts[1],{type:ComponentType.TextDisplay,content:'-# Video posted by **@\u2060ridge**'});
-    assert.equal(parts[2].items[0].media.url,video.url);
+    assert.equal(parts.length,2);
+    assert.equal(parts[0].items[0].description,'Ridge @ridge\nVideo\n\nQuoting Notes @notes\nMorning!');
+    assert.equal(parts[1].items[0].media.url,video.url);
     const source=await twitterPostFromMessage(timelineMessage(result),async endpoint=>{
         assert.ok(endpoint.endsWith('/101'));
         return response({media:{videos:[video]}});
@@ -1005,19 +1004,59 @@ test('a video-only post and its text quote share one caption above the native pl
     assert.equal(source.clip.clip_url,video.url);
 });
 
-test('video credits distinguish self-quotes, missing handles, replies and standalone clips', async()=>{
+test('only the video owner’s byline changes when the same account appears twice', async()=>{
+    const film={media:{all:[video]}};
+    const self={...quote,author:main.author};
+    const author={name:main.author.name,handle:main.author.screen_name};
+    const plain=await renderTweetCaption({...author,text:main.text,quoted:false},
+        {...black,videoFrame:true},{...author,text:self.text,quoted:true});
+    const base=await loadImage(plain.buffer);
+    const ctx=createCanvas(base.width,base.height).getContext('2d');
+    const pixels=img=>{
+        ctx.drawImage(img,0,0);
+        return Buffer.from(ctx.getImageData(0,0,img.width,img.height).data);
+    };
+    const original=pixels(base);
+    for(const quoted of [false,true]) {
+        const result=await preview(quoted?{quote:{...self,...film}}:{quote:self,...film},undefined,black);
+        assert.equal(playerFrame(result)[1].items[0].media.url,video.url);
+        const marked=pixels(await loadImage(result.files[0].attachment));
+        assert.equal(marked.length,original.length);
+        // The two header centers are 18 and 107 units down the trimmed 574-unit card.
+        const row=y=>Math.round(y*base.width/574)*base.width*4;
+        const center=quoted?107:18;
+        assert.ok(!original.equals(marked));
+        assert.ok(original.subarray(0,row(center-12)).equals(marked.subarray(0,row(center-12))));
+        assert.ok(original.subarray(row(center+12)).equals(marked.subarray(row(center+12))));
+    }
+});
+
+test('either video owner keeps the same space for a long conversation',async()=>{
+    const text=Array(14).fill('Along the ridge.').join('\n');
     const film={media:{all:[video]}};
     for(const quoted of [false,true]) {
-        const self={...quote,author:main.author,...(quoted?film:{})};
-        const result=await preview({quote:self,...(quoted?{}:film)},undefined,black);
-        assert.equal(playerFrame(result)[1].content,
-            '-# Video posted by **@\u2060ridge** · '+(quoted?'quoted post':'linked post'));
+        const result=await preview({text,quote:{...quote,text,...(quoted?film:{})},...(quoted?{}:film)},undefined,black);
+        assert.equal(result.files.length,1);
+        assert.equal(result.files[0].description.split(text).length,3);
+        assert.equal(playerFrame(result)[1].items[0].media.url,video.url);
     }
+});
+
+test('a quoted GIF delivered as an MP4 gets no video marker',async()=>{
+    const result=await preview({quote:{...quote,media:{all:[{...gif,type:'video'}]}}},undefined,black);
+    assert.doesNotMatch(result.files[0].description,/Video/);
+    assert.equal(playerFrame(result)[1].items[0].media.url,'https://gif.fxtwitter.com/tweet_video/Loop.webp');
+});
+
+test('video attribution works without a handle, in replies and on standalone clips', async()=>{
+    const film={media:{all:[video]}};
     const missing=await preview({quote:{...quote,...film,author:{name:'@everyone',screen_name:'bad **name**'}}},undefined,black);
-    assert.equal(playerFrame(missing)[1].content,'-# Video from the quoted post');
+    assert.match(missing.files[0].description,/Quoting @everyone\nVideo\nMorning!/);
+    assert.equal(playerFrame(missing)[1].items[0].media.url,video.url);
     const reply=await discordTweetPreview(links,async url=>response(url.endsWith('/101')
         ?{...main,...film,replying_to:{status:'125'}}:quote),undefined,true,black);
-    assert.equal(playerFrame(reply)[1].content,'-# Video posted by **@\u2060ridge**');
+    assert.match(reply.files[0].description,/Reply · Ridge @ridge\nVideo\nThe view at six\./);
+    assert.equal(playerFrame(reply)[1].items[0].media.url,video.url);
     const solo=await preview(film,undefined,black);
     assert.equal(playerFrame(solo).length,3);
     assert.deepEqual(playerFrame(solo)[1],{type:ComponentType.TextDisplay,content:main.text});

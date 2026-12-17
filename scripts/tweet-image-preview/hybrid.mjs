@@ -19,12 +19,13 @@ function fixture(sample) {
   const main = status(sample.post,'122');
   if (sample.post.quote) main.quote = status(sample.post.quote,'125');
   const now = Math.floor(Date.now()/1000);
-  main.created_timestamp = now - (sample.key==='reply' ? 38*60 : 12*3600);
-  if (main.quote) main.quote.created_timestamp = now - (sample.key==='reply' ? 12*3600 : 36*3600);
+  const reply = sample.key==='reply' || sample.key==='reply-clip';
+  main.created_timestamp = now - (reply ? 38*60 : 12*3600);
+  if (main.quote) main.quote.created_timestamp = now - (reply ? 12*3600 : 36*3600);
   if (sample.key==='note' || sample.key==='photo-note') {
     main.quote.community_note={text:'Only the north approach has reopened. The south entrance remains closed while the trail crew replaces the steps.'};
   }
-  if (sample.key==='reply') {
+  if (reply) {
     main.replying_to={status:main.quote.id};
     main.quote.replying_to={status:'100'};
     main.quote.author.verification={verified:true,type:'organization'};
@@ -45,8 +46,9 @@ function fixture(sample) {
     main.quote.quote.created_timestamp = main.quote.created_timestamp - 3600;
   } else if (sample.key === 'portrait' || sample.key === 'vertical') {
     main.media.all = [{type:'video',url:portrait,alt_text:'A flower in the breeze'}];
-  } else if (sample.key === 'quoted-clip') {
+  } else if (['quoted-clip','self-clip','no-handle'].includes(sample.key)) {
     main.quote.media.all = [{type:'video',url:flower,alt_text:'Wildflowers moving in the breeze'}];
+    if (sample.key === 'self-clip') main.quote.author = main.author;
   } else if (sample.key === 'solo' || sample.key === 'untranslated') {
     main.media.all = [{type:'video',url:rabbit,alt_text:'A rabbit in the grass'}];
     if (sample.key === 'untranslated') main.quote.lang='zh';
@@ -54,7 +56,7 @@ function fixture(sample) {
     main.media.all = [{type:'video',url:rabbit,alt_text:'A rabbit in the grass'}];
     main.quote.media.all = [{type:'video',url:flower,alt_text:'A flower in the breeze'}];
     main.quote.author.verification = main.author.verification;
-  } else if (['film','highlights','silent','translated-video','long-video'].includes(sample.key)) {
+  } else if (['film','reply-clip','highlights','silent','translated-video','long-video'].includes(sample.key)) {
     if (sample.key === 'film') main.card = {url:'https://example.org/?trail=wildflowers'};
     if (sample.key === 'translated-video') main.community_note={text:'Only the north trail has reopened. The bridge is still closed.'};
     main.media.all = [{type:'video',url:flower,alt_text:'A flower in the breeze'}];

@@ -914,7 +914,6 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         const parent = sections[0], quote = sections[1];
         const previous = parts[0].parent;
         const context = previous && section(previous);
-        const creditPlayer = compact && !!(quote || context);
         const contextPhotos = previous && context && !context.fallback
             ? await photoDetails([previous], [context.media], options).catch(() => null) : null;
         // Keep the linked post as the command source. Parent clips and
@@ -941,13 +940,13 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
             media.map(m => galleryItem(m, !!parts[i].post.possibly_sensitive, descriptions).entry));
         // A missing quote or parent is still a conversation. Keep those cards
         // and MP4-backed looping GIFs on their existing timeline layout.
-        const standalone = compact && !parts[0].post.quote && !parts[0].post.replying_to?.status
-            && isTwitterVideoUrl(galleries[0][0].data.media?.url ?? '');
-        const display: Caption[] = sections.map(({caption, media}) => ({
+        const singleVideo = compact && isTwitterVideoUrl(galleries[owner][0].data.media?.url ?? '');
+        const standalone = singleVideo && !parts[0].post.quote && !parts[0].post.replying_to?.status;
+        const display: Caption[] = sections.map(({caption}, i) => ({
             ...caption,
             ...(standalone ? { text: '', title: undefined, note: undefined } : {}),
             engagement: compact ? undefined : caption.engagement,
-            videoDescription: compact && !creditPlayer && media.length ? 'Video' : undefined,
+            videoDescription: singleVideo && i === owner ? 'Video' : undefined,
         }));
         // Two playable clips can share a native gallery in post/quote order.
         const videoPair = black && !!quote && sections.every(({ media, fallback }, i) =>
@@ -1003,17 +1002,6 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
                 });
                 card.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(videos));
             } else if (!detail && galleries[i].length) {
-                if (creditPlayer) {
-                    // Attach the credit to the same gallery that supplies the MP4.
-                    // A handle alone is ambiguous when someone quotes themselves.
-                    const { handle, quoted } = sections[i].caption;
-                    const repeated = [context, ...sections].some(other => other && other !== sections[i]
-                        && other.caption.handle.toLowerCase() === handle.toLowerCase());
-                    const role = quoted ? 'quoted post' : context ? 'reply' : 'linked post';
-                    const credit = handle ? `Video posted by **@\u2060${handle}**${repeated ? ' · ' + role : ''}`
-                        : 'Video from the ' + role;
-                    addText('-# ' + credit);
-                }
                 card.addMediaGalleryComponents(...nativeGalleries(galleries[i]));
             }
         }

@@ -103,7 +103,7 @@ export interface Caption {
     verification?: Verification;
     engagement?: Engagement;
     photos?: { image: Image; alt?: string }[];
-    // Describe the adjacent player in the demo transcript only.
+    // A single video on a shared card marks this author's byline.
     videoDescription?: 'Video' | 'Video 1' | 'Video 2';
     innerQuote?: Caption & {thumbnail?: Image; mediaType?: string};
 }
@@ -313,8 +313,11 @@ function drawPhotos(ctx: SKRSContext2D, block: ReturnType<typeof layout>, border
 }
 
 const translationIcon = new Path2D('M1 3.5h8M5 1v2.5M7.5 3.5Q6.5 8 1 11M2.5 5.5Q4 8 6.5 9.5M7 14l3.5-8 3.5 8M8.2 11.3h4.6');
+const playIcon = new Path2D('M-3.5 -6 L6 0 L-3.5 6 Z');
+const playRadius = 11, playGap = 10;
 
-function timelineByline(ctx: SKRSContext2D, block: ReturnType<typeof layout> | ReturnType<typeof innerLayout>, c: typeof colors.dark) {
+function timelineByline(ctx: SKRSContext2D, block: ReturnType<typeof layout> | ReturnType<typeof innerLayout>,
+    c: typeof colors.dark, video = false) {
     const { part, inset, right, top } = block;
     const { name, handle, quoted, verification } = part;
     const x = quoted ? inset + ('left' in block ? 24 : 28) : inset;
@@ -324,7 +327,9 @@ function timelineByline(ctx: SKRSContext2D, block: ReturnType<typeof layout> | R
     const verified = verification?.verified === true;
     const user = name && handle ? '@' + handle : '';
     ctx.font = font(21);
-    const end = right - (quoted ? 0 : 28);
+    // Reserve room before shortening either name. Keep the icon beside the
+    // account, even when the post has no handle or timestamp.
+    const end = right - (quoted ? 0 : 28) - (video ? playGap + 2 * playRadius : 0);
     const baseline = center + 7;
     const dateWidth = ctx.measureText(suffix).width;
     const room = end - x - dateWidth - (verified ? 25 : 0) - 6;
@@ -341,7 +346,18 @@ function timelineByline(ctx: SKRSContext2D, block: ReturnType<typeof layout> | R
     ctx.font = font(21);
     ctx.fillStyle = c.quiet;
     if (user) next += 6;
-    ctx.fillText(cut(ctx, user, end - next - dateWidth) + suffix, next, baseline);
+    const metadata = cut(ctx, user, end - next - dateWidth) + suffix;
+    ctx.fillText(metadata, next, baseline);
+    if (video) {
+        ctx.save();
+        ctx.translate(next + ctx.measureText(metadata).width + playGap + playRadius, center);
+        ctx.beginPath();
+        ctx.arc(0, 0, playRadius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = c.paper;
+        ctx.fill(playIcon);
+        ctx.restore();
+    }
     if (block.translation) {
         ctx.save();
         const left = 'fullWidth' in block ? block.textX : inset;
@@ -425,7 +441,8 @@ function drawInnerQuote(ctx: SKRSContext2D, inner: ReturnType<typeof innerLayout
     drawNote(ctx, note, inset, right, noteY, c);
 }
 
-function draw(ctx: SKRSContext2D, block: ReturnType<typeof layout>, [avatar, innerAvatar]: (Image | null)[], c: typeof colors.discord) {
+function draw(ctx: SKRSContext2D, block: ReturnType<typeof layout>, [avatar, innerAvatar]: (Image | null)[],
+    c: typeof colors.discord, video: boolean) {
     const { part, inset, size, avatarSize, top, headline, body, rowHeight, gap, start, height, width, timeline } = block;
     const { quoted, name, handle } = part;
     if (quoted && timeline) {
@@ -444,7 +461,7 @@ function draw(ctx: SKRSContext2D, block: ReturnType<typeof layout>, [avatar, inn
     drawAvatar(ctx, part, avatar, c, timeline, avatarX, top, avatarSize);
 
     if (timeline) {
-        timelineByline(ctx, block, c);
+        timelineByline(ctx, block, c, video);
     } else {
         const x = inset + avatarSize + 7;
         const right = width - inset - (quoted ? 0 : 26);
@@ -517,7 +534,10 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     // A standalone clip can use the entire player width below its byline.
     // Leave the avatar column clear for thread connectors and nested cards.
     const fullWidth = !!(timeline && options.videoFrame && parts.length === 1 && !part.quoted && !part.photos?.length);
-    const maxHeight = !timeline ? 640 : part.videoDescription ? 960 : 1500;
+    // Preserve the full conversation budget regardless of which author has the clip.
+    const videoByline = parts.length > 1 ? parts.findIndex(p => p.videoDescription === 'Video') : -1;
+    const compactVideo = part.videoDescription && videoByline < 0;
+    const maxHeight = !timeline ? 640 : compactVideo ? 960 : 1500;
     const engagement = timeline ? part.engagement : undefined;
     const gap = timeline ? 0 : 8;
     const topPad = timeline && part.quoted ? 12 : 0;
@@ -530,7 +550,7 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     const rows = blocks.reduce((sum, b) => sum + b.body.length, 0);
     const measuredHeight = blocks.reduce((sum, b) => sum + b.height, 0);
     const tallPhoto = rows > 20 && blocks.some(b => b.grid.height) && measuredHeight > 800;
-    if (allowExcerpt && (overflow || rows > 30 || tallPhoto || (part.videoDescription && measuredHeight > maxHeight))) {
+    if (allowExcerpt && (overflow || rows > 30 || tallPhoto || (compactVideo && measuredHeight > maxHeight))) {
         // Share twelve lines between authors. A short post leaves the rest
         // for its quote. A standalone post has room for fourteen lines.
         let remaining = blocks.length === 1 ? 14 : 12;
@@ -595,7 +615,7 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     ctx.translate(-trimX, topPad - trimY);
     for (const [i, block] of blocks.entries()) {
         ctx.save();
-        draw(ctx, block, avatars[i], c);
+        draw(ctx, block, avatars[i], c, i === videoByline);
         if (parts[i] === parent) {
             ctx.fillStyle = c.edge;
             const startY = block.top + block.avatarSize + 4;

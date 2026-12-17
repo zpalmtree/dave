@@ -319,7 +319,7 @@ function hybrid(title,components,sample) {
       clickable(card,entry,'caption',()=>openImage([entry],0));
     } else if(part.items) {
       gallery(card,part.items);
-    } else if(part.content.startsWith('-# Video ') || part.content.startsWith('-# **1** ')) {
+    } else if(part.content.startsWith('-# **1** ')) {
       const line=document.createElement('div');
       line.className='video-credit';
       for(const [index,segment] of part.content.slice(3).split('**').entries()) {
@@ -396,7 +396,7 @@ if(group==='galleries' && !flat && theme==='dark') {
 if(group==='media' && theme==='dark') {
   find('main').className='text';
   find('h1').textContent='Video and quote posts';
-  find('#intro').textContent='Standalone videos use an image header and selectable Discord text. Quotes and replies keep their image captions. Videos start muted.';
+  find('#intro').textContent='In quotes and replies, the video icon marks the author who posted the clip. Videos start muted.';
 }
 if(group==='players') {
   find('h1').textContent='One clip, '+(players.length===3?'three':'two')+' layouts';
@@ -423,7 +423,7 @@ if(group==='players') {
   for(const sample of sets[group]) {
     if(sample.timelineOnly && (flat || theme!=='dark')) continue;
     if(flat) show(sample.title,sample.versions[theme],sample.key);
-    else hybrid(theme==='dark' && sample.key==='film'?'Video with a quoted post':sample.title,sample.hybrid[theme],sample);
+    else hybrid(sample.title,sample.hybrid[theme],sample);
   }
 } else {
   find('#intro').textContent=flat?'Preview a text or photo post in all three themes.':'Preview an X post with expandable images and playable media.';
