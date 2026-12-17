@@ -19,7 +19,7 @@ const preview = async post=>discordTweetPreview(tweetLinks('https://x.com/ridge/
     requestFor(post),undefined,true,{theme:'dark',descriptions:true,
         photo:async()=>loadImage(createCanvas(32,43).toBuffer('image/png'))});
 
-test('a four-line post leaves eight quote lines and opens the complete text with its original photo',async()=>{
+test('a four-line post leaves eight quote lines and a photo without a button',async()=>{
     const post={...main,quote};
     const result=await preview(post);
     assert.equal(result.files.length,1);
@@ -29,10 +29,11 @@ test('a four-line post leaves eight quote lines and opens the complete text with
     assert.equal(file.description.split('Quoting Notes @notes\n')[1].split('\nPhoto')[0].split('\n').length,8);
     assert.match(file.description,/…\nPhoto$/);
     assert.ok((await loadImage(file.attachment)).height<=800);
-    const button=result.components[1].components[0];
-    assert.equal(button.label,'Read full post');
-    assert.equal(button.custom_id,'tweet:read:101');
-    const [page]=await tweetReaderPages('101',requestFor(post));
+    assert.deepEqual(result.components.map(c=>c.type),[ComponentType.MediaGallery]);
+});
+
+test('previously posted buttons still open the complete text with its original photo',async()=>{
+    const [page]=await tweetReaderPages('101',requestFor({...main,quote}));
     assert.equal(page[0].content.split('\n').slice(1).join('\n'),main.text);
     assert.equal(page[2].content.split('\n').slice(1).join('\n'),quote.text);
     assert.equal(page[3].items[0].media.url,photo.url);
@@ -42,7 +43,7 @@ test('the text-only threshold counts wrapped lines and the photo threshold also 
     const rows=n=>Array(n).fill('Trail open.').join('\n');
     for (const [n,withPhoto,short] of [[30,false,false],[31,false,true],[20,true,false],[21,true,true]]) {
         const result=await preview({...main,text:rows(n),media:withPhoto?quote.media:undefined});
-        assert.equal(result.components.length,short?2:1);
+        assert.deepEqual(result.components.map(c=>c.type),[ComponentType.MediaGallery]);
         assert.equal(result.files[0].description.includes('…'),short);
     }
 });

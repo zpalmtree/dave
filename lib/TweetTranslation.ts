@@ -1,6 +1,6 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import {
-    type APIEmbed, ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, ContainerBuilder,
+    type APIEmbed, AttachmentBuilder, ContainerBuilder,
     escapeMarkdown, MediaGalleryBuilder, MediaGalleryItemBuilder,
     MessageFlags, SeparatorBuilder, TextDisplayBuilder,
 } from 'discord.js';
@@ -897,7 +897,7 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         // Decide per link so other cards in the same message retain their theme.
         const player = clips.some(item => item.type === 'video') ||
             (separate && context.media.some(item => item.type === 'video'));
-        const captionOptions = black ? { ...options, videoFrame: !!player || options.videoFrame, fullPostButton: true } : options;
+        const captionOptions = black ? { ...options, videoFrame: !!player || options.videoFrame, allowExcerpt: true } : options;
         const owner = !parent.media.length && quote?.media.length ? 1 : 0;
         const sourceId = parts[owner].post.id;
         // Check the filename budget before downloading an entire album.
@@ -919,16 +919,14 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         if (videoPair) {
             // Give paired clips their own complete captions if they don't fit together.
             whole = await renderTweetCaption({ ...parent.caption, videoDescription: 'Video 1' },
-                { ...captionOptions, fullPostButton: false }, { ...quote.caption, videoDescription: 'Video 2' }, before);
+                { ...captionOptions, allowExcerpt: false }, { ...quote.caption, videoDescription: 'Video 2' }, before);
         } else if (!whole && quote && (compact || (!parent.media.length && (black || !quote.media.length)))) {
             // Keep the two authors together, even for a video-only post.
             whole = await renderTweetCaption(display[0], captionOptions, display[1], before);
         }
         const images = whole ? [whole] : await Promise.all(display.map((caption, i) =>
             renderTweetCaption(caption, captionOptions, undefined, i === 0 ? before : undefined)));
-        let shortened = false;
-        const addCaption = (image: {buffer: Buffer; alt: string; shortened: boolean}, i: number) => {
-            shortened ||= image.shortened;
+        const addCaption = (image: {buffer: Buffer; alt: string}, i: number) => {
             const name = firstName ?? `x-caption-${files.length}-${i}-${parts[i].post.id}.png`;
             firstName = null;
             const file = new AttachmentBuilder(image.buffer, { name });
@@ -998,13 +996,6 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         if (black && index) components.push(new SeparatorBuilder().setDivider(true).toJSON());
         if (black && !player) components.push(...json.components);
         else components.push(json);
-        // The attachment filename tracks the media owner. The reader always
-        // opens the linked post, even when the quote owns the only photo.
-        if (shortened) {
-            const button = new ButtonBuilder().setCustomId('tweet:read:' + parts[0].post.id)
-                .setLabel('Read full post').setStyle(ButtonStyle.Secondary);
-            components.push(new ActionRowBuilder<ButtonBuilder>().addComponents(button).toJSON());
-        }
     }
     return { flags: MessageFlags.IsComponentsV2 as const, files, components, allowedMentions: { parse: [] as never[] } };
 }
