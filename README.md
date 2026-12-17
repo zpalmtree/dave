@@ -164,6 +164,38 @@ You can disable functions in `lib/CommandDefinitions.ts` if you can't be bothere
 * Youtube API: https://developers.google.com/youtube/v3/docs
 * Weather API: https://openweathermap.org/price
 
+## Personal stream alerts
+
+Dave mentions only the bot operator (`config.god`) when a watched channel goes
+live. Place the following settings in `~/.config/dave-stream-watch.json` or use
+`STREAM_WATCH_CONFIG_FILE` to select another file. Replace the example IDs with
+the bot user ID and a server text channel ID. Restart the bot after changes.
+Only the selected bot runs the watcher. Removing the file disables it on restart.
+
+```json
+{
+  "botUserId": "100000000000000001",
+  "channelId": "100000000000000002",
+  "targets": [
+    { "twitch": "Jerma985" },
+    { "twitch": "JermasLavaLamp" },
+    { "twitch": "xQc", "kick": "xqc" }
+  ]
+}
+```
+
+Every minute Dave checks public Twitch status via IVR and any paired Kick
+channels via Kick's channel endpoint. Provider caching or outages can delay
+alerts. These requests send only public channel names. Simulcasts share one
+ping and include links to the feeds live at detection. Starts less than five
+minutes apart for the same target count as one session. Failed sends retry
+while live. The adjacent `.state.json` stores the activation time and up to
+100 recent broadcast identifiers, channel names and start times. Keep it across
+restarts. First activation silently records streams already in progress.
+
+Run `yarn build && node scripts/serve-stream-watch-showcase.mjs` for the
+[fixture preview](http://localhost:8769/). It never posts to Discord.
+
 ## Codex reset alerts
 
 The optional watcher uses direct account polling as its only source. The desktop
