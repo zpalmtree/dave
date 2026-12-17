@@ -160,6 +160,13 @@ export async function samples(assets) {
       {timelineOnly:true,key:'vertical',title:'Portrait video',post:author(ridge,
         'The trail was still covered in snow last week. Today the first flowers are opening by the lake.',[])},
       {timelineOnly:true,key:'solo',title:'Landscape video',post:author(ridge,'We had company at the trailhead.',[])},
+      {timelineOnly:true,key:'silent',title:'Video without a caption',post:author(ridge,'',[])},
+      {timelineOnly:true,key:'translated-video',title:'Translation with a Community Note',post:{
+        ...author(ridge,'The trail is open again. Look for bluebells by the river.',[]),
+        original:{lang:'es',text:'El sendero ha reabierto. Busca campanillas junto al río.'},
+      }},
+      {timelineOnly:true,key:'long-video',title:'Long video caption',post:author(ridge,
+        Array.from({length:28},(_,i)=>'Stop '+(i+1)+' · '+landscapes[i%landscapes.length][1]).join('\n'),[])},
       {timelineOnly:true,...example('untranslated','Video with a quote when translation is unavailable',
         'We spotted one just past the trailhead.',[],'山道上有兔子吗？',[])},
       {timelineOnly:true,...example('portrait','The person quoting posted the video','',[],

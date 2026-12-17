@@ -93,13 +93,17 @@ use multiple rows in reading order. The renderer fits up to 20 photos across
 the linked post and quote. Larger sets, failed downloads and sets whose
 original image keys won't fit in the filename use native galleries of up to
 ten items each in the same message.
-The renderer sizes captions for phone screens. At a 356px message width, body
-text appears at about 14px on black cards and 15px inside the padded video
-frame. Wrapped bullets line up under the first word. Standalone video captions
-use the full width below the byline and share the native player's dark background.
-The bot draws these captions at 1,024 pixels wide to reduce blur. Captions with
-photos keep their higher resolution for zooming. Tall video captions can switch
-to an excerpt when they exceed 960 layout pixels.
+
+For a standalone video, the bot draws the avatar, byline and any translation
+label in a short image. The title, caption and Community Note appear as native
+Discord text above the player. The text wraps to the available width and follows
+the reader's font settings. Paragraphs use compact spacing, and arrow or bullet
+lists use Discord bullets. Very long captions show an excerpt. A video without
+text goes directly below the header.
+
+Replies, quotes and mixed media retain their image captions. The bot draws
+video headers and captions at 1,024 pixels wide to reduce blur. Captions with
+photos keep their higher resolution for zooming.
 When the post and quote share a card, Discord text above the player identifies the source.
 Paired clips have numbered credits in post and quote order. A divider separates
 independent X links in the same message.

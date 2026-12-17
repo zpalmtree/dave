@@ -122,10 +122,10 @@ test('timeline post and quote wrap to the right of the avatar',async()=>{
     assert.equal(pixel(578,175),'ff0000');
 });
 
-test('body text stays legible after fitting the PNG into a phone message column',async()=>{
+test('body text on image cards stays legible after fitting the PNG into a phone message column',async()=>{
     // Measure capital letters at chat width, independent of the PNG's device scale.
-    for (const [width,media] of [[356,undefined],[324,{all:[video]}]]) {
-        const result=await preview({text:'H\nH',media},undefined,{theme:'dark'});
+    for (const [width,fields] of [[356,{}],[324,{media:{all:[video]},quote}]]) {
+        const result=await preview({text:'H\nH',...fields},undefined,{theme:'dark'});
         const png=await loadImage(result.files[0].attachment);
         const height=Math.round(png.height*width/png.width);
         const ctx=createCanvas(width,height).getContext('2d');
@@ -138,7 +138,7 @@ test('body text stays legible after fitting the PNG into a phone message column'
             if(bands.at(-1)?.end!==y) bands.push({start:y});
             bands.at(-1).end=y+1;
         }
-        // The last two bands before the action icons are the two H glyphs.
+        // The two bands after the byline are the two H glyphs.
         const [,first,second]=bands;
         for(const band of [first,second]) assert.ok(band.end-band.start>=9);
         assert.ok(second.start-first.end>=6);
@@ -165,26 +165,87 @@ test('wrapped list items align under the first word and the next paragraph reset
     rows.forEach((line,i)=>assert.ok(ctx.measureText(line).width+(indents[i]??0)<=width));
 });
 
-test('a multi-paragraph video list fits in full above the native player',async()=>{
+test('a standalone video puts the byline, native paragraphs, compact list and player in order',async()=>{
     const text=['Our new guide to the lakeside trail is ready for the weekend.','',
         'Five stops along the way','',...Array(5).fill('→ Wildflowers on the north side of the footbridge'),
         '','Watch the video for a closer look at the trail ⬇️'].join('\n');
     const result=await preview({text,media:{all:[video]}},undefined,black);
-    const [caption,player]=playerFrame(result);
-    assert.equal(caption.items[0].description,'Ridge @ridge\nVideo\n'+text);
+    const [caption,intro,list,end,player]=playerFrame(result);
+    assert.equal(caption.items[0].description,'Ridge @ridge\nVideo');
+    const paragraphs=text.split('\n\n');
+    assert.deepEqual([intro,list,end],[paragraphs[0],paragraphs[1]+'\n'+paragraphs[2].replace(/^→ /gm,'- '),paragraphs[3]]
+        .map(content=>({type:ComponentType.TextDisplay,content})));
     const png=await loadImage(result.files[0].attachment);
-    assert.equal(png.width,1024);
-    // At a 324px player width even five two-line bullets fit within 350px.
-    assert.ok(Math.round(png.height*324/png.width)<=350);
+    assert.deepEqual([png.width,png.height],[1024,103]);
+    assert.equal(player.items[0].media.url,video.url);
+    const source=await twitterPostFromMessage(timelineMessage(result),async endpoint=>{
+        assert.ok(endpoint.endsWith('/101'));
+        return response({media:{videos:[video]}});
+    });
+    assert.equal(source.clip.clip_url,video.url);
+});
+
+test('a very long standalone caption keeps a native excerpt and the player',async()=>{
+    const text=Array(28).fill('Along the ridge.').join('\n');
+    const result=await preview({text,media:{all:[video]}},undefined,black);
+    const [,caption,player]=playerFrame(result);
+    assert.match(caption.content,/^(Along the ridge\.\n){13}…$/);
     assert.equal(player.items[0].media.url,video.url);
 });
 
-test('when the larger type fills the video caption, keep an excerpt and the native player',async()=>{
-    const text=Array(28).fill('Along the ridge.').join('\n');
-    const result=await preview({text,media:{all:[video]}},undefined,black);
-    const [caption,player]=playerFrame(result);
-    assert.match(caption.items[0].description,/\nVideo\n(Along the ridge\.\n){13}Along the ridge\.…$/);
-    assert.equal(player.items[0].media.url,video.url);
+test('video headers preserve translation labels and render no duplicate title, body or Community Note',async()=>{
+    const post={text:'',lang:'fr',article:{title:'Le sentier',preview_text:'Tournez ici.'},
+        media:{all:[video]},community_note:{text:'Porte fermée.'}};
+    const result=await preview(post,async()=>'The trail\n\nTurn here.',black);
+    const [header,title,body,note,clip]=playerFrame(result);
+    assert.equal(header.items[0].description,'Ridge @ridge\nVideo\nTranslated from French');
+    assert.deepEqual([title.content,body.content,note.content],['**The trail**','Turn here.','**Community Note**\nPorte fermée.']);
+    const expected=await renderTweetCaption({name:'Ridge',handle:'ridge',quoted:false,text:'',translatedFrom:'French'},
+        {theme:'dark',videoFrame:true});
+    assert.ok(result.files[0].attachment.equals(expected.buffer));
+    assert.equal(clip.items[0].media.url,video.url);
+});
+
+test('native video captions neutralize mentions, Discord formatting and links, and keep spoiler controls',async()=>{
+    const post={text:'@everyone **bold** <@123> <#456>\n>>> quote\n-# subtext\n• First\n* Second https://example.org/',
+        media:{all:[video]},possibly_sensitive:true,lang:'es'};
+    const result=await preview(post,async()=>'',{theme:'dark'});
+    const [header,body,clip]=playerFrame(result);
+    assert.equal(body.content,'@\u2060everyone \\*\\*bold\\*\\* <\u2060@\u2060123> <\u2060#456>\n\\>>> quote\n\\-# subtext\n- First\n- Second');
+    assert.deepEqual(result.allowedMentions.parse,[]);
+    assert.equal(header.items[0].description,undefined);
+    assert.equal(result.files[0].description,null);
+    assert.equal(clip.items[0].spoiler,true);
+});
+
+test('standalone video batches share Discord text and component limits without losing their players',async()=>{
+    const links=tweetLinks([101,102,103,104].map(id=>'https://x.com/ridge/status/'+id).join(' '));
+    const text=Array.from({length:10},(_,i)=>'Stop '+i+' '+('🌲'.repeat(50))).join('\n\n');
+    const result=await discordTweetPreview(links,async url=>response({...main,id:url.split('/').at(-1),
+        text,media:{all:[video]},community_note:{text:'Open. '.repeat(120)}}),undefined,true,{theme:'dark'});
+    const pieces=result.components.flatMap(c=>[c,...(c.components??[])]);
+    const body=pieces.map(c=>c.content??'').join('');
+    assert.ok(pieces.length<=40 && body.length<=4000 && body.isWellFormed());
+    assert.equal(result.files.length,4);
+    assert.equal(pieces.filter(c=>c.items?.[0].media.url===video.url).length,4);
+    assert.equal(pieces.filter(c=>c.content?.includes('Stop 0')).length,4);
+    assert.equal(pieces.filter(c=>c.content?.includes('Community Note')).length,4);
+    const short=await preview({text:Array(9).fill('A paragraph.').join('\n\n'),media:{all:[video]}},undefined,black);
+    const blocks=playerFrame(short).slice(1,-1);
+    assert.equal(blocks.length,6);
+    assert.equal(blocks.map(c=>c.content).join('\n\n'),Array(9).fill('A paragraph.').join('\n\n'));
+});
+
+test('no empty text component for a silent caption, and no new layout for GIFs or unavailable context',async()=>{
+    const fields={media:{all:[video]}};
+    const empty=await preview({...fields,text:''},undefined,black);
+    assert.deepEqual(playerFrame(empty).map(c=>c.type),[ComponentType.MediaGallery,ComponentType.MediaGallery]);
+    for(const other of [{media:{all:[{...gif,type:'video'}]}},{replying_to:{status:'999'}},{quote:{type:'tombstone'}}]) {
+        const result=await preview({...fields,...other},undefined,black);
+        const [caption,media]=playerFrame(result);
+        assert.ok(caption.items[0].description.endsWith(main.text));
+        assert.equal(media.type,ComponentType.MediaGallery);
+    }
 });
 
 test('a 1,023-character quote still renders completely on one card without a Discord ALT overlay',async()=>{
@@ -958,37 +1019,40 @@ test('video credits distinguish self-quotes, missing handles, replies and standa
         ?{...main,...film,replying_to:{status:'125'}}:quote),undefined,true,black);
     assert.equal(playerFrame(reply)[1].content,'-# Video posted by **@\u2060ridge**');
     const solo=await preview(film,undefined,black);
-    assert.equal(playerFrame(solo).length,2);
-    assert.match(solo.files[0].description,/\nVideo\n/);
+    assert.equal(playerFrame(solo).length,3);
+    assert.deepEqual(playerFrame(solo)[1],{type:ComponentType.TextDisplay,content:main.text});
+    assert.match(solo.files[0].description,/\nVideo$/);
     // The accessible demo transcript can name the video without painting that word on the byline.
-    const plain=await renderTweetCaption({name:'Ridge',handle:'ridge',text:main.text,quoted:false},{...black,videoFrame:true});
+    const plain=await renderTweetCaption({name:'Ridge',handle:'ridge',text:'',quoted:false},{...black,videoFrame:true});
     assert.ok(solo.files[0].attachment.equals(plain.buffer));
 });
 
-test('video captions match the Discord frame with a small inset and legible secondary text',async()=>{
+test('video image headers match the Discord frame with a small inset and legible secondary text',async()=>{
     const result=await preview({media:{all:[video]}},undefined,black);
     const png=await loadImage(result.files[0].attachment);
-    assert.deepEqual([png.width,png.height],[1024,164]);
+    assert.deepEqual([png.width,png.height],[1024,103]);
     const ctx=createCanvas(png.width,png.height).getContext('2d');
     ctx.drawImage(png,0,0);
     const pixel=(x,y)=>Buffer.from(ctx.getImageData(x,y,1,1).data).toString('hex');
     for(const x of [0,png.width-1]) for(const y of [0,png.height-1]) assert.equal(pixel(x,y),'393a41ff');
     assert.equal(pixel(12,45),'5e606bff');
     assert.ok(Buffer.from(ctx.getImageData(220,20,180,48).data).includes(Buffer.from('c0c2cbff','hex')));
-    assert.ok(Buffer.from(ctx.getImageData(12,96,350,56).data).includes(Buffer.from('f3f4f6ff','hex')));
-    assert.equal(playerFrame(result)[1].items[0].media.url,video.url);
+    assert.ok(Buffer.from(ctx.getImageData(100,20,108,48).data).includes(Buffer.from('f3f4f6ff','hex')));
+    assert.equal(playerFrame(result)[2].items[0].media.url,video.url);
 });
 
-test('two-line video captions render directly at thumbnail width without reducing embedded photos',async()=>{
+test('two-line video captions stay native while reply photos keep their full resolution',async()=>{
     const fields={text:'The first bend in the trail.\nWatch for the bridge.',media:{all:[video]}};
     const result=await preview(fields,undefined,black);
     const caption=await loadImage(result.files[0].attachment);
-    assert.deepEqual([caption.width,caption.height],[1024,225]);
-    assert.equal(playerFrame(result)[1].items[0].media.url,video.url);
+    assert.deepEqual([caption.width,caption.height],[1024,103]);
+    assert.equal(playerFrame(result)[1].content,fields.text);
+    assert.equal(playerFrame(result)[2].items[0].media.url,video.url);
     const reply=await discordTweetPreview(links,async url=>response(url.endsWith('/101')
         ?{...main,...fields,replying_to:{status:quote.id}}:{...quote,media:{all:[photo]}}),
         undefined,true,{...black,photo:async()=>swatch('green')});
     assert.equal((await loadImage(reply.files[0].attachment)).width,1148);
+    assert.ok(reply.files[0].description.includes(fields.text));
     assert.equal(playerFrame(reply).at(-1).items[0].media.url,video.url);
 });
 

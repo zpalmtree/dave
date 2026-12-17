@@ -58,11 +58,15 @@ form p{margin-top:10px;font-size:14px}
 }
 .message{background:#393a41;border:1px solid #45464d;border-radius:12px;padding:12px;display:grid;gap:9px}
 .message.dark{background:none;border:0;padding:0;max-width:598px}.message.light{background:#fff;border-color:#cdd3d5}
-.message.dark.framed{background:#393a41;border:1px solid #45464d;padding:12px}
+.message.dark.framed{background:#393a41;border:1px solid #45464d;padding:16px;gap:10px;grid-template-columns:minmax(0,1fr)}
+.native-text{color:#f2f3f5;overflow-wrap:anywhere;white-space:pre-wrap;font:16px/1.375 "Segoe UI",Arial,sans-serif}
+.native-text ul{margin:0;padding-left:1.25em}
+.native-text li::marker{font-size:.85em}
 /* Reserve the same space as Discord's avatar column and player padding. */
 @media(max-width:480px){
   .message.dark{width:calc(100% - 52px);margin-inline:auto}
   .message.dark.framed{padding:15px}
+  .native-text{font-size:18px}
 }
 .framed .gallery:not(.multiple):has(video){justify-self:start;max-width:100%}
 .framed .gallery:not(.multiple) video{width:auto;max-width:100%;height:auto;max-height:350px}
@@ -273,6 +277,32 @@ function gallery(parent,items) {
     }
   }
 }
+// Mirror the bot's limited TextDisplay formatting without interpreting
+// arbitrary post text as HTML or exposing clickable Markdown.
+function videoText(card,content) {
+  const block=document.createElement('div');
+  block.className='native-text';
+  const plain=text=>text.replace(/\\([\\*_~|>\x60[\]()#-])/g,'$1');
+  let list;
+  for (const line of content.split('\n')) {
+    if (line.startsWith('- ')) {
+      if (!list) {
+        list=document.createElement('ul');
+        block.append(list);
+      }
+      const item=document.createElement('li');
+      item.textContent=plain(line.slice(2));
+      list.append(item);
+    } else {
+      list=null;
+      const bold=line.startsWith('**') && line.endsWith('**');
+      const row=document.createElement(bold?'strong':'div');
+      row.textContent=plain(bold?line.slice(2,-2):line) || '\u200b';
+      block.append(row);
+    }
+  }
+  card.append(block);
+}
 function hybrid(title,components,sample) {
   const fig=figure(title);
   const card=document.createElement('section');
@@ -323,12 +353,12 @@ function hybrid(title,components,sample) {
           source.showModal();
         };
       }
-    } else {
+    } else if (part.content==='>>> *Quoted post unavailable*') {
       const notice=document.createElement('p');
       notice.className='notice';
       notice.textContent='Quoted post unavailable';
       card.append(notice);
-    }
+    } else videoText(card,part.content);
   }
 }
 function show(title,version,key) {
@@ -366,7 +396,7 @@ if(group==='galleries' && !flat && theme==='dark') {
 if(group==='media' && theme==='dark') {
   find('main').className='text';
   find('h1').textContent='Video and quote posts';
-  find('#intro').textContent='On phones, the preview leaves room for Discord’s avatar column. Select a caption to enlarge it. Videos start muted.';
+  find('#intro').textContent='Standalone videos use an image header and selectable Discord text. Quotes and replies keep their image captions. Videos start muted.';
 }
 if(group==='players') {
   find('h1').textContent='One clip, '+(players.length===3?'three':'two')+' layouts';
