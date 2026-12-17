@@ -506,14 +506,19 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
         Promise.all([getAvatar(part.avatar), getAvatar(part.innerQuote?.avatar)])));
     const framed = timeline && options.videoFrame;
     const c = framed ? videoColors : colors[options.theme ?? 'discord'];
-    // Keep extra detail for zooming into small tiles, within the same canvas
-    // pixel budget as a full-height 2x card.
-    const detailed = blocks.some(b => b.grid.tiles.length > 1 && b.grid.tiles.some(t => t.image.width > t.w * 2));
-    const scale = detailed && height * 9 <= maxHeight * 4 ? 3 : 2;
     // The native player container already provides outer padding. Remove
     // the redundant margins without changing line wrapping or quote indents.
     const trimX = framed ? 12 : 0, trimY = framed ? 8 : 0;
-    const canvas = createCanvas((width - 2 * trimX) * scale, (height - 2 * trimY) * scale);
+    const contentWidth = width - 2 * trimX;
+    // Keep extra detail for zooming into small tiles, within the same canvas
+    // pixel budget as a full-height 2x card.
+    const detailed = blocks.some(b => b.grid.tiles.length > 1 && b.grid.tiles.some(t => t.image.width > t.w * 2));
+    const photoScale = detailed && height * 9 <= maxHeight * 4 ? 3 : 2;
+    // Match the observed Discord thumbnail width to avoid resampling the
+    // lettering twice. Preserve full detail if a parent includes photos.
+    const captionOnly = framed && blocks.every(b => !b.grid.tiles.length);
+    const scale = captionOnly ? 1024 / contentWidth : photoScale;
+    const canvas = createCanvas(Math.round(contentWidth * scale), Math.round((height - 2 * trimY) * scale));
     const ctx = canvas.getContext('2d');
     ctx.scale(scale, scale);
     ctx.fillStyle = c.paper;

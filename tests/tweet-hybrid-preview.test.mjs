@@ -156,7 +156,7 @@ test('a quoted video is credited above the player even when Discord ALT descript
     const fields={likes:22,quote:{...quote,media:{all:[{...video,alt_text:'Trail video'}]}}};
     const visible=await preview(fields,undefined,black);
     assert.equal(visible.files[0].description,'Ridge @ridge\nThe view at six.\n\nQuoting Notes @notes\nMorning!');
-    assert.equal((await loadImage(visible.files[0].attachment)).height,282);
+    assert.equal((await loadImage(visible.files[0].attachment)).height,252);
     assert.equal(await captionBackground(visible.files[0]),'393a41ff');
     const liveQuote=await preview(fields,undefined,{theme:'dark'});
     const [caption,credit,player]=playerFrame(liveQuote);
@@ -824,7 +824,7 @@ test('paired clips show the outer post timestamp and counts once, with no extra 
     assert.equal(credit.content,'-# **1** @\u2060ridge  ·  **2** @\u2060notes');
     assert.equal(result.files.length,1);
     const png=await loadImage(result.files[0].attachment);
-    assert.deepEqual([png.width,png.height],[1148,346]);
+    assert.deepEqual([png.width,png.height],[1024,309]);
     assert.equal(card.items[0].description,'Ridge @ridge\nVideo 1\nThe view at six.\n'+
         '3:50 PM · Mar 21, 2006 · 7,451 views · Replies 18 · Reposts 49 · Likes 1,320 · Bookmarks 73\n\n'+
         'Quoting Notes @notes\nVideo 2\nMorning!');
@@ -833,12 +833,13 @@ test('paired clips show the outer post timestamp and counts once, with no extra 
     const ctx=createCanvas(png.width,png.height).getContext('2d');
     ctx.drawImage(png,0,0);
     // Inline date and six action icons under the quoted post.
-    const ink=(x,y,w,h)=>ctx.getImageData(2*x,2*y,2*w,2*h).data.some((v,i)=>i%4===0&&v>75);
+    const scale=png.width/574;
+    const ink=(x,y,w,h)=>ctx.getImageData(scale*x,scale*y,scale*w,scale*h).data.some((v,i)=>i%4===0&&v>75);
     assert.ok(ink(178,5,64,20));
     for(const x of [52,198,344,489,520,551]) assert.ok(ink(x,149,19,20));
-    assert.equal(Buffer.from(ctx.getImageData(104,200,1,1).data).toString('hex'),'5e606bff');
+    assert.equal(Buffer.from(ctx.getImageData(Math.round(52*scale),100*scale,1,1).data).toString('hex'),'5e606bff');
     const missing=await preview({...fields,views:-1,bookmarks:null,reposts:1.5,created_timestamp:1142974214000},undefined,black);
-    assert.equal((await loadImage(missing.files[0].attachment)).height,346);
+    assert.equal((await loadImage(missing.files[0].attachment)).height,png.height);
     assert.doesNotMatch(missing.files[0].description,/views|Bookmarks|Reposts|2006/);
     assert.match(missing.files[0].description,/Replies 18 · Likes 1,320/);
 });
@@ -895,15 +896,28 @@ test('video credits distinguish self-quotes, missing handles, replies and standa
 test('video captions match the Discord frame with a small inset and legible secondary text',async()=>{
     const result=await preview({media:{all:[video]}},undefined,black);
     const png=await loadImage(result.files[0].attachment);
-    assert.deepEqual([png.width,png.height],[1148,104]);
+    assert.deepEqual([png.width,png.height],[1024,93]);
     const ctx=createCanvas(png.width,png.height).getContext('2d');
     ctx.drawImage(png,0,0);
     const pixel=(x,y)=>Buffer.from(ctx.getImageData(x,y,1,1).data).toString('hex');
     for(const x of [0,png.width-1]) for(const y of [0,png.height-1]) assert.equal(pixel(x,y),'393a41ff');
-    assert.equal(pixel(12,50),'5e606bff');
+    assert.equal(pixel(12,45),'5e606bff');
     assert.ok(Buffer.from(ctx.getImageData(185,10,140,40).data).includes(Buffer.from('c0c2cbff','hex')));
     assert.ok(Buffer.from(ctx.getImageData(104,54,350,40).data).includes(Buffer.from('f3f4f6ff','hex')));
     assert.equal(playerFrame(result)[1].items[0].media.url,video.url);
+});
+
+test('two-line video captions render directly at thumbnail width without reducing embedded photos',async()=>{
+    const fields={text:'The first bend in the trail.\nWatch for the bridge.',media:{all:[video]}};
+    const result=await preview(fields,undefined,black);
+    const caption=await loadImage(result.files[0].attachment);
+    assert.deepEqual([caption.width,caption.height],[1024,128]);
+    assert.equal(playerFrame(result)[1].items[0].media.url,video.url);
+    const reply=await discordTweetPreview(links,async url=>response(url.endsWith('/101')
+        ?{...main,...fields,replying_to:{status:quote.id}}:{...quote,media:{all:[photo]}}),
+        undefined,true,{...black,photo:async()=>swatch('green')});
+    assert.equal((await loadImage(reply.files[0].attachment)).width,1148);
+    assert.equal(playerFrame(reply).at(-1).items[0].media.url,video.url);
 });
 
 test('GIFs, multiple attachments and long captions stay with their own galleries',async()=>{
