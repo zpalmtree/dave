@@ -388,8 +388,14 @@ async function caption(post: Post, translator: typeof translate) {
     const clippedBody = trimVisual(text, PRE_TRANSLATE_ROWS, PRE_TRANSLATE_CHARS, false);
     const wasClipped = clippedBody !== text || text.endsWith('…');
     const source = [title, clippedBody].filter(Boolean).join('\n\n');
-    const translated = await translator(source);
-    if (!translated.trim()) return null;
+    let translated: string;
+    try {
+        translated = await translator(source);
+    } catch (error) {
+        console.warn('[Twitter] Translation skipped', error instanceof Error ? error.name : 'unknown error');
+        return null;
+    }
+    if (typeof translated !== 'string' || !translated.trim()) return null;
     const ensureEllipsis = (body: string) =>
         wasClipped && body && !body.endsWith('…') ? body.replace(/\.{2,}$/, '').trimEnd() + '…' : body;
     if (title) {
@@ -488,17 +494,7 @@ async function fetchStatus(id: string, request: typeof fetch, timeout = 5000) {
     return { post, thread: Array.isArray(payload.thread) ? payload.thread as Post[] : [] };
 }
 
-async function postPart(item: Post, quoted: boolean, translator: typeof translate): Promise<PostPart | null> {
-    const body = await caption(item, translator);
-    if (!body) return null;
-    return {
-        post: item,
-        title: body.title, text: plainText(body.text), imageText: body.text,
-        language: body.language, quoted,
-    };
-}
-
-async function previewFor(id: string, request: typeof fetch, translator: typeof translate, includeContext: boolean): Promise<PostPart[] | null> {
+async function previewFor(id: string, request: typeof fetch, translator: typeof translate, timeline: boolean): Promise<PostPart[] | null> {
     const result = await fetchStatus(id, request);
     if (!result) return null;
     const { post, thread } = result;
@@ -506,23 +502,34 @@ async function previewFor(id: string, request: typeof fetch, translator: typeof 
     if (post.quote?.type === 'status' && /^\d{1,20}$/.test(post.quote.id)) posts.push(post.quote);
     const distinct = (id?: string): id is string =>
         typeof id === 'string' && /^\d{1,20}$/.test(id) && !posts.some(p => p.id === id);
+    async function postPart(item: Post, quoted: boolean): Promise<PostPart | null> {
+        // Keep the original under its own byline if translation fails.
+        // Other captions and media on this timeline card can still render.
+        const body = await caption(item, translator) ?? (timeline ? { ...articleText(item), language: undefined } : null);
+        if (!body) return null;
+        return {
+            post: item,
+            title: body.title, text: plainText(body.text), imageText: body.text,
+            language: body.language, quoted,
+        };
+    }
     async function parentPart() {
         const parentId = post.replying_to?.status;
-        if (!includeContext || !distinct(parentId)) return;
+        if (!timeline || !distinct(parentId)) return;
         const parent = thread.find(p => p?.id === parentId) ?? (await fetchStatus(parentId, request, 3000))?.post;
-        if (parent?.type === 'status') return postPart(parent, false, translator);
+        if (parent?.type === 'status') return postPart(parent, false);
     }
     async function innerQuote() {
         const quote = posts[1];
-        if (!includeContext || !quote || quote.id === id) return;
+        if (!timeline || !quote || quote.id === id) return;
         // FxTwitter normally flattens the embedded quote. Look it up once,
         // without following its parent, its replies or a further quote.
         const inner = quote.quote ?? thread.find(p => p?.id === quote.id)?.quote
             ?? (await fetchStatus(quote.id, request, 2500))?.post.quote;
-        if (inner?.type === 'status' && distinct(inner.id)) return postPart(inner, true, translator);
+        if (inner?.type === 'status' && distinct(inner.id)) return postPart(inner, true);
     }
     const [parts, parent, inner] = await Promise.all([
-        Promise.all(posts.map((p, i) => postPart(p, i > 0, translator))),
+        Promise.all(posts.map((p, i) => postPart(p, i > 0))),
         parentPart().catch(() => null), innerQuote().catch(() => null),
     ]);
     if (parts.some(p => !p)) return null;
@@ -579,10 +586,10 @@ function legacyCards(parts: PostPart[] | null, cardCount = 1) {
     };
 }
 
-async function loadPosts(links: TweetLink[], request: typeof fetch, translator: typeof translate, includeContext = false) {
+async function loadPosts(links: TweetLink[], request: typeof fetch, translator: typeof translate, timeline = false) {
     return Promise.all(links.slice(0, MAX_LOOKUPS).map(link =>
-        previewFor(link.id, request, translator, includeContext).catch(error => {
-            console.warn('[Twitter] Translation skipped', error?.name);
+        previewFor(link.id, request, translator, timeline).catch(error => {
+            console.warn('[Twitter] Post lookup failed', error?.name);
             return null;
         })));
 }

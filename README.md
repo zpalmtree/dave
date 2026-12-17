@@ -62,8 +62,10 @@ The bot checks the language of the linked post, its quote and its immediate
 parent separately. It sends non-English public captions to Gemini and displays
 the English translation in place of the original. Timeline cards label each
 translated caption with its source language, such as “Translated from French”.
-Captions over 4,000 characters skip translation. Community Notes stay in the
-language supplied by FxTwitter. The local link preview skips translation.
+Captions over 4,000 characters skip translation. If a translation is unavailable,
+the timeline card keeps that author's original text alongside the media and any
+successful translations. Community Notes stay in the language supplied by
+FxTwitter. The local link preview skips translation.
 
 ### X previews in Discord
 
@@ -84,8 +86,8 @@ use multiple rows in reading order. The renderer fits up to 20 photos across
 the linked post and quote. Larger sets, failed downloads and sets whose
 original image keys won't fit in the filename use native galleries of up to
 ten items each in the same message.
-Video captions use the dark Discord container color and tighter margins so
-the text and native player share one frame. The color is baked into the PNG
+Video captions use slightly larger, brighter text on the dark Discord container
+color so the caption and native player share one frame. The color is baked into the PNG
 to keep the text readable on other themes. Text and photo cards stay black.
 When the post and quote share a card, Discord text above the player identifies the source.
 Paired clips have numbered credits in post and quote order. A divider separates
