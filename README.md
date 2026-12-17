@@ -93,10 +93,13 @@ use multiple rows in reading order. The renderer fits up to 20 photos across
 the linked post and quote. Larger sets, failed downloads and sets whose
 original image keys won't fit in the filename use native galleries of up to
 ten items each in the same message.
-Video captions use slightly larger, brighter text on the dark Discord container
-color so the caption and native player share one frame. The bot draws these captions
-at 1,024 pixels wide to reduce blur in Discord's inline preview. Captions containing
-photos keep their higher resolution for zooming. Text and photo cards stay black.
+The renderer sizes captions for phone screens. At a 356px message width, body
+text appears at about 14px on black cards and 15px inside the padded video
+frame. Wrapped bullets line up under the first word. Standalone video captions
+use the full width below the byline and share the native player's dark background.
+The bot draws these captions at 1,024 pixels wide to reduce blur. Captions with
+photos keep their higher resolution for zooming. Tall video captions can switch
+to an excerpt when they exceed 960 layout pixels.
 When the post and quote share a card, Discord text above the player identifies the source.
 Paired clips have numbered credits in post and quote order. A divider separates
 independent X links in the same message.
@@ -108,7 +111,8 @@ For the renderer, install Liberation Sans, DejaVu Sans, Noto Color Emoji, IPAGot
 WenQuanYi Zen Hei (Debian package `fonts-wqy-zenhei`) for the bot user before
 starting the process. Run `yarn build && node scripts/tweet-image-preview/serve.mjs`
 to [preview replies and quotes](http://localhost:4199/?set=text),
-[check photo galleries](http://localhost:4199/?set=galleries) or
+[check photo galleries](http://localhost:4199/?set=galleries),
+[check video captions on mobile](http://localhost:4199/?set=media) or
 [compare video layouts](http://localhost:4199/?set=players). The combined MP4
 example uses local FFmpeg and the sample clip in `artifacts/tweet-options/flower.mp4`.
 

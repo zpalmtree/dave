@@ -54,8 +54,8 @@ function fixture(sample) {
     main.media.all = [{type:'video',url:rabbit,alt_text:'A rabbit in the grass'}];
     main.quote.media.all = [{type:'video',url:flower,alt_text:'A flower in the breeze'}];
     main.quote.author.verification = main.author.verification;
-  } else if (sample.key === 'film') {
-    main.card = {url:'https://example.org/?trail=wildflowers'};
+  } else if (sample.key === 'film' || sample.key === 'highlights') {
+    if (sample.key === 'film') main.card = {url:'https://example.org/?trail=wildflowers'};
     main.media.all = [{type:'video',url:flower,alt_text:'A flower in the breeze'}];
   } else if (sample.key === 'motion') {
     main.quote.media.all = [{type:'gif',url:gif,alt_text:'A marmot at the lookout'}];
