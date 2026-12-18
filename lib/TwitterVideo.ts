@@ -145,8 +145,8 @@ function previewCards(message: MessageWithLinks) {
     let pending: PreviewPart[] = [];
     for (const part of message.components ?? []) {
         if (part.type === ComponentType.Container || part.type === ComponentType.Separator) {
-            // Tall photo posts put the quoted author's gallery inside its own
-            // frame. Its x-caption byline continues the preceding x-post.
+            // Older tall photo posts put the quote in its own frame.
+            // Its x-caption byline continues the preceding x-post.
             if (part.type === ComponentType.Container && postFile.test(galleryFile(pending[0])) &&
                 captionFile.test(galleryFile(part.components[0]))) {
                 pending.push(...part.components);

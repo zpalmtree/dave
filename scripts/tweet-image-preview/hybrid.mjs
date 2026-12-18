@@ -45,7 +45,7 @@ function fixture(sample) {
       main.quote.author=main.author;
       main.quote.created_timestamp=now-400*86400;
     }
-  } else if (sample.key==='quoted-landscape') {
+  } else if (sample.key==='quoted-landscape' || sample.key==='quoted-screen') {
     delete main.author.verification;
     main.quote.author.verification = {verified:true,type:'individual'};
     main.quote.created_timestamp = now - 7*3600;

@@ -15,9 +15,6 @@ const videoColors = {
     ...colors.dark, paper: colors.discord.paper, ink:'#f3f4f6', body:'#f3f4f6',
     quiet:'#c0c2cb', edge:'#5e606b', accent:'#76aff6',
 };
-// The other author sits directly on the channel. Use the channel color
-// only around the lettering so message highlights can show through.
-const channelColors = { ...colors.dark, paper:'#313238', quiet:videoColors.quiet };
 // X mark from Simple Icons 13.21.0, icons/x.svg
 export const mark = new Path2D('M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z');
 const Segmenter = (Intl as unknown as {
@@ -87,7 +84,6 @@ export type PhotoSize = 'small' | 'medium' | 'large';
 export interface CaptionOptions {
     theme?: keyof typeof colors;
     videoFrame?: boolean;
-    channelBackground?: boolean;
     allowExcerpt?: boolean;
     descriptions?: boolean;
     avatar?: (url: string) => Promise<Image | null>;
@@ -359,8 +355,9 @@ function timelineByline(ctx: SKRSContext2D, block: RenderBlock | ReturnType<type
     c: typeof colors.dark, {video = false, menu = !block.part.quoted} = {}) {
     const { part, inset, right, top } = block;
     const { name, handle, quoted, verification } = part;
-    const x = quoted ? inset + ('left' in block ? 24 : 28) : inset;
-    const center = top + ('fullWidth' in block && block.fullWidth ? block.avatarSize / 2 : 13);
+    const fullWidth = 'fullWidth' in block && block.fullWidth;
+    const x = quoted && !fullWidth ? inset + ('left' in block ? 24 : 28) : inset;
+    const center = top + (fullWidth ? block.avatarSize / 2 : 13);
     const date = timelineDate(part.created);
     const suffix = date ? ' · ' + date : '';
     const verified = verification?.verified === true;
@@ -557,60 +554,55 @@ function draw(ctx: SKRSContext2D, block: RenderBlock, [avatar, innerAvatar]: (Im
         block.height - noteHeight(block.note), c);
 }
 
-// Discord already separates the caption, frame and player. Inspect just the
-// outer rows so descenders, emoji and Community Notes keep their full height.
-function trimMediaCaption(source: Canvas, onChannel: boolean) {
+// Trim the gap above the player without clipping descenders, emoji or notes.
+function trimMediaCaption(source: Canvas) {
     const {width, height} = source;
     const ctx = source.getContext('2d');
     const band = Math.min(48, Math.floor(height / 2));
-    const padding = (bottom: boolean) => {
-        const {data} = ctx.getImageData(0, bottom ? height - band : 0, width, band);
-        for (let row = 0; row < band; row++) {
-            const start = (bottom ? band - row - 1 : row) * width * 4;
-            for (let i = start + 3; i < start + width * 4; i += 4) {
-                if (data[i]) return Math.max(0, row - 6);
-            }
-        }
-        return Math.max(0, band - 6);
-    };
-    const top = onChannel ? padding(false) : 0;
-    const result = createCanvas(width, height - top - padding(true));
+    const {data} = ctx.getImageData(0, height - band, width, band);
+    let i = data.length - 1;
+    while (i >= 0 && !data[i]) i -= 4;
+    const clearRows = Math.floor((data.length - 1 - i) / (width * 4));
+    const result = createCanvas(width, height - Math.max(0, clearRows - 6));
     const out = result.getContext('2d');
-    if (onChannel) {
-        // Outline the lettering for light themes.
-        const r = 4, d = Math.round(r / Math.SQRT2);
-        for (const [x, y] of [[-r,0],[r,0],[0,-r],[0,r],[-d,-d],[d,-d],[-d,d],[d,d]]) {
-            out.drawImage(source, x, y - top);
-        }
-        out.globalCompositeOperation = 'source-in';
-    }
-    out.fillStyle = onChannel ? channelColors.paper : videoColors.paper;
+    out.fillStyle = videoColors.paper;
     out.fillRect(0, 0, width, result.height);
-    out.globalCompositeOperation = 'source-over';
-    out.drawImage(source, 0, -top);
+    out.drawImage(source, 0, 0);
     return result;
 }
 
 // Draw directly at the same resolution as player captions. A 400px strip
 // gets enlarged on high-DPI displays. Size the contents independently so
 // a 600px message still shows a 28px avatar and a compact name.
-function mediaByline(block: RenderBlock, avatar: Image | null, onChannel: boolean) {
-    const scale = 1.5, avatarSize = 32, inset = 4;
+function mediaByline(block: RenderBlock, avatar: Image | null) {
+    const scale = 1.5, avatarSize = 32, inset = 4, gap = 9;
     const start = inset + avatarSize + (block.translation ? 6 + translationLead : 0);
     const canvas = createCanvas(captionPixels, Math.round((start + inset) * scale));
     const ctx = canvas.getContext('2d');
-    const c = onChannel ? channelColors : videoColors;
-    if (!onChannel) {
-        ctx.fillStyle = c.paper;
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-    }
+    const c = videoColors;
+    ctx.fillStyle = c.paper;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.scale(scale, scale);
-    drawAvatar(ctx, block.part, avatar, c, true, inset, inset, avatarSize);
+    // Bend from the parent avatar's centerline into the quoted avatar.
+    // Keep the connector in the byline so it costs no text or media width.
+    const avatarX = block.part.quoted ? inset + avatarSize + gap : inset;
+    if (block.part.quoted) {
+        const center = inset + avatarSize / 2;
+        ctx.beginPath();
+        ctx.moveTo(center, 2);
+        ctx.arcTo(center, center, avatarX - gap, center, 10);
+        ctx.lineTo(avatarX - gap, center);
+        ctx.strokeStyle = colors.dark.quiet;
+        ctx.lineWidth = 3;
+        ctx.lineCap = 'round';
+        ctx.stroke();
+    }
+    drawAvatar(ctx, block.part, avatar, c, true, avatarX, inset, avatarSize);
     timelineByline(ctx, {
-        ...block, avatarSize, fullWidth: true, top: inset, inset: inset + avatarSize + 9,
-        right: captionPixels / scale - inset, textX: inset, start,
+        ...block, avatarSize, fullWidth: true, top: inset, inset: avatarX + avatarSize + gap,
+        right: captionPixels / scale - inset, textX: avatarX, start,
     }, c, {menu: false});
-    return onChannel ? trimMediaCaption(canvas, true) : canvas;
+    return canvas;
 }
 
 // Merge consecutive bylines where possible. Native media always follows
@@ -689,14 +681,13 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     const avatars = await Promise.all(blocks.map(({part}) =>
         Promise.all([getAvatar(part.avatar), getAvatar(part.innerQuote?.avatar)])));
     const framed = timeline && options.videoFrame;
-    const onChannel = !!(timeline && !framed && options.channelBackground);
-    if ((framed || onChannel) && parts.length === 1 && !part.quoted && !part.title && !part.text &&
+    if (framed && parts.length === 1 && !part.title && !part.text &&
         !part.note && !part.photos?.length && !part.innerQuote && !engagement) {
-        const canvas = mediaByline(blocks[0], avatars[0][0], onChannel);
+        const canvas = mediaByline(blocks[0], avatars[0][0]);
         return {buffer: await canvas.encode('png'), alt};
     }
-    const c = framed ? videoColors : onChannel ? channelColors : colors[options.theme ?? 'discord'];
-    const trimCaption = onChannel || (fullWidth && !!(part.title || part.text || part.note));
+    const c = framed ? videoColors : colors[options.theme ?? 'discord'];
+    const trimCaption = fullWidth && !!(part.title || part.text || part.note);
     // The native player container already provides outer padding. Remove
     // the redundant margins without changing line wrapping or quote indents.
     const trimX = framed ? 12 : 0, trimY = framed ? 8 : 0;
@@ -731,6 +722,6 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     if (showActions && engagement) {
         drawEngagement(ctx, engagement, c.quiet, column, bottomPad, width - column - rightPad);
     }
-    const buffer = await (trimCaption ? trimMediaCaption(canvas, onChannel) : canvas).encode('png');
+    const buffer = await (trimCaption ? trimMediaCaption(canvas) : canvas).encode('png');
     return buffer.length > 8 * 1024 * 1024 ? null : { buffer, alt };
 }

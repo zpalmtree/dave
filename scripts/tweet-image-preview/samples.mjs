@@ -127,6 +127,16 @@ export async function samples(assets) {
         'If you had one morning here, where would you go?',[]),
     ],
     photos:[
+      {timelineOnly:true,key:'quoted-screen',title:'Conversation above a quoted screenshot',post:{
+        ...author(ridge,[
+          'Jo: “How far to the top?”',
+          'Sam: “Three miles.”',
+          'Jo: “That’s what you said two hours ago.”',
+          'Sam: “I have an update.”',
+        ].join('\n\n'),[]),
+        quote:{...notes,text:'We took a photo of the sign for the record.',ids:['thread'],photos:[thread],
+          captions:['Two hikers compare the distance on a pair of trail signs.']},
+      }},
       {timelineOnly:true,key:'link-photo',title:'Article above an earlier photo',post:{
         ...author(ridge,'They really did close the old trail. I thought the sign was left over from last winter.',[]),
         quote:{...ridge,text:'Found the turnoff just past the bridge. Can anyone tell if this trail is still open?',...phonePhoto},
