@@ -15,6 +15,8 @@ const videoColors = {
     ...colors.dark, paper: colors.discord.paper, ink:'#f3f4f6', body:'#f3f4f6',
     quiet:'#c0c2cb', edge:'#5e606b', accent:'#76aff6',
 };
+// The other author's caption sits directly on the dark channel background.
+const channelColors = { ...colors.dark, paper:'#313238', quiet:videoColors.quiet };
 // X mark from Simple Icons 13.21.0, icons/x.svg
 export const mark = new Path2D('M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z');
 const Segmenter = (Intl as unknown as {
@@ -84,6 +86,7 @@ export type PhotoSize = 'small' | 'medium' | 'large';
 export interface CaptionOptions {
     theme?: keyof typeof colors;
     videoFrame?: boolean;
+    channelBackground?: boolean;
     allowExcerpt?: boolean;
     descriptions?: boolean;
     avatar?: (url: string) => Promise<Image | null>;
@@ -594,7 +597,7 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     const avatars = await Promise.all(blocks.map(({part}) =>
         Promise.all([getAvatar(part.avatar), getAvatar(part.innerQuote?.avatar)])));
     const framed = timeline && options.videoFrame;
-    const c = framed ? videoColors : colors[options.theme ?? 'discord'];
+    const c = framed ? videoColors : timeline && options.channelBackground ? channelColors : colors[options.theme ?? 'discord'];
     // The native player container already provides outer padding. Remove
     // the redundant margins without changing line wrapping or quote indents.
     const trimX = framed ? 12 : 0, trimY = framed ? 8 : 0;

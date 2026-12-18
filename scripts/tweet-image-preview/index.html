@@ -59,6 +59,8 @@ form p{margin-top:10px;font-size:14px}
 .message{background:#393a41;border:1px solid #45464d;border-radius:12px;padding:12px;display:grid;gap:9px}
 .message.dark{background:none;border:0;padding:0;max-width:598px}.message.light{background:#fff;border-color:#cdd3d5}
 .message.dark.framed{background:#393a41;border:1px solid #45464d;padding:16px;gap:10px;grid-template-columns:minmax(0,1fr)}
+.message.dark.conversation{background:#313238;gap:8px;overflow:hidden;grid-template-columns:minmax(0,1fr)}
+.conversation>.message.dark.framed{width:100%;margin:0}
 .native-text{color:#f2f3f5;overflow-wrap:anywhere;white-space:pre-wrap;font:16px/1.375 "Segoe UI",Arial,sans-serif}
 .native-text ul{margin:0;padding-left:1.25em}
 .native-text li::marker{font-size:.85em}
@@ -307,13 +309,21 @@ function hybrid(title,components,sample) {
   const fig=figure(title);
   const card=document.createElement('section');
   card.className='message '+theme;
-  if (components[0]?.type===17) {
+  if (components.length===1 && components[0].type===17) {
     card.classList.add('framed');
-    components=[...components[0].components,...components.slice(1)];
-  }
+    components=components[0].components;
+  } else if(components.some(part=>part.type===17)) card.classList.add('conversation');
   fig.append(card);
+  renderParts(card,components,sample);
+}
+function renderParts(card,components,sample) {
   for(const [i,part] of components.entries()) {
-    if(part.items?.[0].caption) {
+    if(part.type===17) {
+      const frame=document.createElement('section');
+      frame.className='message '+theme+' framed';
+      card.append(frame);
+      renderParts(frame,part.components,sample);
+    } else if(part.items?.[0].caption) {
       const item=part.items[0];
       const entry={src:item.media.url,alt:item.description,name:'caption-'+i+'.png'};
       clickable(card,entry,'caption',()=>openImage([entry],0));
@@ -396,7 +406,7 @@ if(group==='galleries' && !flat && theme==='dark') {
 if(group==='media' && theme==='dark') {
   find('main').className='text';
   find('h1').textContent='Video and quote posts';
-  find('#intro').textContent='In quotes and replies, the video icon marks the author who posted the clip. Videos start muted.';
+  find('#intro').textContent='The video and its author share a frame. The other post sits above or below it. Videos start muted.';
 }
 if(group==='players') {
   find('h1').textContent='One clip, '+(players.length===3?'three':'two')+' layouts';

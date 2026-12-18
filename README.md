@@ -105,11 +105,14 @@ the reader's font settings. Paragraphs use compact spacing, and arrow or bullet
 lists use Discord bullets. Very long captions show an excerpt. A video without
 text goes directly below the header.
 
-Replies, quotes and mixed media retain their image captions. The bot draws
-video headers and captions at 1,024 pixels wide to reduce blur. Captions with
-photos keep their higher resolution for zooming.
-When a quote or reply shares a caption with another post, a small video icon
-marks the author who supplied the clip. The player follows the caption directly.
+For a post and quote with one video, the frame groups the player with its
+author. When the quoted author posted the video, the comment appears above
+the frame and both posts use X-style image captions. When the main author
+posted it, the video keeps its selectable caption and the quote follows the
+frame. Reply threads keep their connected captions with a small video icon
+beside the author who supplied the clip. The bot draws the caption inside the
+player frame at 1,024 pixels wide. Captions with photos keep their higher
+resolution for zooming.
 Paired clips have numbered credits in post and quote order. A divider separates
 independent X links in the same message.
 Videos, GIFs and spoilers keep Discord's controls. The bot omits media

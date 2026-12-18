@@ -1,6 +1,6 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import {
-    type APIEmbed, AttachmentBuilder, ContainerBuilder,
+    type APIEmbed, type APIMediaGalleryComponent, AttachmentBuilder, ContainerBuilder,
     escapeMarkdown, MediaGalleryBuilder, MediaGalleryItemBuilder,
     MessageFlags, SeparatorBuilder, TextDisplayBuilder,
 } from 'discord.js';
@@ -844,7 +844,7 @@ async function quoteThumbnail(post: Post, options: CaptionOptions) {
 // Keep Discord's regular text size and wrapping between the image byline and
 // player. The body is already escaped in previewFor. Only introduce our own
 // list markers, never let a post turn into a Discord quote or small print.
-function videoTextBlocks(part: PostPart, note: string | undefined, cardCount: number) {
+function videoTextBlocks(part: PostPart, note: string | undefined, cardCount: number, separateQuote: boolean) {
     const literal = (text: string) => text.replace(/</g, '<\u2060').replace(/^([ \t]*)(?=>|-#\s)/gm, '$1\\');
     const budget = Math.floor(4000 / cardCount);
     const title = part.title ? trimVisual(literal(plainText(part.title)), 3, 200) : '';
@@ -860,8 +860,8 @@ function videoTextBlocks(part: PostPart, note: string | undefined, cardCount: nu
     const body = trimVisual(text, visualRows(text) > 26 ? 14 : 26, available);
     const paragraphs = body ? body.split('\n\n') : [];
     // Four links share 40 components. Reserve the container, byline, player
-    // and inter-post divider per link. Group excess paragraphs without loss.
-    const slots = 6 - (heading ? 1 : 0) - (footer ? 1 : 0);
+    // and inter-post divider per link, plus a gallery for a separate quote.
+    const slots = (separateQuote ? 5 : 6) - (heading ? 1 : 0) - (footer ? 1 : 0);
     if (paragraphs.length > slots) {
         const tail = paragraphs.splice(slots - 1);
         paragraphs.push(tail.join('\n\n'));
@@ -941,10 +941,15 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         // A missing quote or parent is still a conversation. Keep those cards
         // and MP4-backed looping GIFs on their existing timeline layout.
         const singleVideo = compact && isTwitterVideoUrl(galleries[owner][0].data.media?.url ?? '');
-        const standalone = singleVideo && !parts[0].post.quote && !parts[0].post.replying_to?.status;
+        // Let Discord's frame enclose just the post with the video. Keep reply
+        // threads together so a parent and the linked reply stay connected.
+        const separateQuote = singleVideo && !!quote && !context && !parts[0].post.replying_to?.status;
+        const nativeText = singleVideo && owner === 0 && !parts[0].post.replying_to?.status &&
+            (!parts[0].post.quote || separateQuote);
         const display: Caption[] = sections.map(({caption}, i) => ({
             ...caption,
-            ...(standalone ? { text: '', title: undefined, note: undefined } : {}),
+            ...(nativeText && i === owner ? { text: '', title: undefined, note: undefined } : {}),
+            ...(separateQuote ? { quoted: false } : {}),
             engagement: compact ? undefined : caption.engagement,
             videoDescription: singleVideo && i === owner ? 'Video' : undefined,
         }));
@@ -957,23 +962,33 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
             // Give paired clips their own complete captions if they don't fit together.
             whole = await renderTweetCaption({ ...parent.caption, videoDescription: 'Video 1' },
                 { ...captionOptions, allowExcerpt: false }, { ...quote.caption, videoDescription: 'Video 2' }, before);
-        } else if (!whole && quote && (compact || (!parent.media.length && (black || !quote.media.length)))) {
+        } else if (!whole && !separateQuote && quote && (compact || (!parent.media.length && (black || !quote.media.length)))) {
             // Keep the two authors together, even for a video-only post.
             whole = await renderTweetCaption(display[0], captionOptions, display[1], before);
         }
-        const images = whole ? [whole] : await Promise.all(display.map((caption, i) =>
-            renderTweetCaption(caption, captionOptions, undefined, i === 0 ? before : undefined)));
+        const images = whole ? [whole] : await Promise.all(display.map((caption, i) => {
+            const style = separateQuote && i !== owner
+                ? { ...captionOptions, videoFrame: false, channelBackground: true } : captionOptions;
+            return renderTweetCaption(caption, style, undefined, i === 0 ? before : undefined);
+        }));
+        const outside: APIMediaGalleryComponent[] = [];
         const addCaption = (image: {buffer: Buffer; alt: string}, i: number) => {
-            const name = firstName ?? `x-caption-${files.length}-${i}-${parts[i].post.id}.png`;
-            firstName = null;
+            // Only the framed caption gets x-post-*. Reply commands ignore
+            // x-caption-* outside the container, even when it comes first.
+            const unframed = separateQuote && i !== owner;
+            const name = (!unframed && firstName) || `x-caption-${files.length}-${i}-${parts[i].post.id}.png`;
+            if (!unframed) firstName = null;
             const file = new AttachmentBuilder(image.buffer, { name });
             const item = new MediaGalleryItemBuilder().setURL('attachment://' + name);
-            if (descriptions && image.alt.length <= 1024) {
-                file.setDescription(image.alt);
-                item.setDescription(image.alt);
+            const alt = separateQuote && parts[i].quoted ? 'Quoting ' + image.alt : image.alt;
+            if (descriptions && alt.length <= 1024) {
+                file.setDescription(alt);
+                item.setDescription(alt);
             }
             files.push(file);
-            card.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(item));
+            const gallery = new MediaGalleryBuilder().addItems(item);
+            if (unframed) outside.push(gallery.toJSON());
+            else card.addMediaGalleryComponents(gallery);
         };
         if (separate && previous && context) {
             const image = await renderTweetCaption({ ...context.caption, engagement: undefined }, captionOptions);
@@ -988,7 +1003,9 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
             // Replies resolve the media owner from this filename.
             const i = whole ? owner : indexInPost;
             addCaption(image, i);
-            if (standalone) videoTextBlocks(parts[0], parent.caption.note, results.length).forEach(addText);
+            if (nativeText && i === owner) {
+                videoTextBlocks(parts[0], parent.caption.note, results.length, separateQuote).forEach(addText);
+            }
             if (whole && videoPair) {
                 const first = parent.caption.handle, second = quote.caption.handle;
                 const credit = first && second && first.toLowerCase() !== second.toLowerCase()
@@ -1016,8 +1033,10 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         // frame. A divider separates independent links, never parts of a post.
         const json = card.toJSON();
         if (black && index) components.push(new SeparatorBuilder().setDivider(true).toJSON());
+        if (owner === 1) components.push(...outside);
         if (black && !player) components.push(...json.components);
         else components.push(json);
+        if (owner === 0) components.push(...outside);
     }
     return { flags: MessageFlags.IsComponentsV2 as const, files, components, allowedMentions: { parse: [] as never[] } };
 }
