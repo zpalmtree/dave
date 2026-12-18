@@ -1,6 +1,6 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import {
-    type APIEmbed, ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, ContainerBuilder,
+    type APIEmbed, AttachmentBuilder, ContainerBuilder,
     escapeMarkdown, MediaGalleryBuilder, MediaGalleryItemBuilder,
     MessageFlags, SeparatorBuilder, TextDisplayBuilder,
 } from 'discord.js';
@@ -10,6 +10,7 @@ import { AI_MODELS } from './AIModels.js';
 import { config } from './Config.js';
 import { isTwitterGifVideoUrl } from './GifVideo.js';
 import { recordTokenSpend } from './TokenSpend.js';
+import { tweetUploadBytes } from './TweetMedia.js';
 import { isTwitterImageUrl, isTwitterVideoUrl, MAX_CARD_PHOTOS, tweetPostFilename } from './TwitterVideo.js';
 import type { Caption, CaptionOptions, PhotoSize } from './TweetCaption.js';
 import type { Verification } from './TweetTimeline.js';
@@ -859,8 +860,8 @@ function originalPhotoURL(source: string) {
     return url.href;
 }
 
-// Only ordinary photo albums can move behind a button. Spoilers, clips and
-// GIFs keep their own controls. Recheck the same rules on every private view.
+// Only ordinary photo albums can be combined. Spoilers, clips and GIFs
+// keep their own controls. Older private album buttons use the same check.
 function albumPhotos(post: Post) {
     const { media } = postDetails(post);
     if (post.possibly_sensitive || media.length < 5 || media.length > MAX_CARD_PHOTOS ||
@@ -884,7 +885,10 @@ async function photoDetails(parts: PostPart[], media: Media[][], options: Captio
         if (parts[i].post.possibly_sensitive || group.some(item => item.type !== 'photo' ||
             !item.url?.startsWith('https://pbs.twimg.com/media/') || !isTwitterImageUrl(item.url))) return null;
     }
+    return downloadPhotos(media, options);
+}
 
+async function downloadPhotos(media: Media[][], options: CaptionOptions, albumSize?: PhotoSize) {
     const { loadPostPhoto } = await import('./TweetCaption.js');
     const load = async (item: Media, size: PhotoSize) => {
         const image = await (options.photo ?? loadPostPhoto)(originalPhotoURL(item.url!), size);
@@ -895,7 +899,7 @@ async function photoDetails(parts: PostPart[], media: Media[][], options: Captio
     // Full-size downloads are wasteful for small tiles. Limit requests
     // across both authors and retain source order as each batch completes.
     const requests = media.flatMap(group => {
-        const size = group.length > 4 ? 'small' : group.length > 1 ? 'medium' : 'large';
+        const size = albumSize ?? (group.length > 4 ? 'small' : group.length > 1 ? 'medium' : 'large');
         return group.map(item => () => load(item, size));
     });
     const photos: Awaited<ReturnType<typeof load>>[] = [];
@@ -903,6 +907,21 @@ async function photoDetails(parts: PostPart[], media: Media[][], options: Captio
         photos.push(...await Promise.all(requests.slice(i, i + 5).map(request => request())));
     }
     return media.map(group => photos.splice(0, group.length));
+}
+
+// A 4K canvas and its decoded inputs are much larger than the JPEG. If
+// another message is already building one, send Discord's regular gallery.
+let renderingAlbum = false;
+async function combineAlbum(media: Media[], options: CaptionOptions, maxBytes: number) {
+    if (renderingAlbum || maxBytes <= 0) return null;
+    renderingAlbum = true;
+    try {
+        const { renderTweetAlbum } = await import('./TweetCaption.js');
+        const [photos] = await downloadPhotos([media], options, media.length <= 8 ? 'large' : 'medium');
+        return await renderTweetAlbum(photos, maxBytes);
+    } finally {
+        renderingAlbum = false;
+    }
 }
 
 // A nested preview gets at most one small still. Never send its gallery
@@ -1018,12 +1037,12 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         const album = black && quote && !post.replying_to?.status ? albumPhotos(parts[1].post) : undefined;
         const albumName = album && tweetPostFilename(index, sourceId, album.map(m => m.url));
         // Check the filename budget before downloading an entire album.
-        const photoName = black && !albumName && clips.length && !sections.some(s => s.fallback) && clips.every(m => m.type === 'photo')
+        const photoName = black && !album && clips.length && !sections.some(s => s.fallback) && clips.every(m => m.type === 'photo')
             ? tweetPostFilename(index, sourceId, clips.map(m => m.url ?? '')) : null;
         // A long post or portrait can make the whole card unreadably small.
         // Use FxTwitter's dimensions to skip the download when possible.
         const photoPost = photoName && simplePhotoPost && clips.every(m => m.url?.startsWith('https://pbs.twimg.com/media/'));
-        const useNative = !!albumName || !!article || (photoPost ? needsNativePhotoText(sections) : false);
+        const useNative = !!album || !!article || (photoPost ? needsNativePhotoText(sections) : false);
         const photos = photoName && !useNative
             ? await photoDetails(parts, sections.map(s => s.media), options).catch(() => null) : null;
         const nativePhoto = useNative ?? !!(photos && needsNativePhotoText(sections, photos));
@@ -1033,8 +1052,7 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         const detail = photos && !nativePhoto ? await renderTweetCaption({
             ...parent.caption, photos: photos[0],
         }, captionOptions, quote && { ...quote.caption, photos: photos[1] }, before).catch(() => null) : null;
-        let firstName = albumName || (black ? (detail ? photoName : tweetPostFilename(index, sourceId, [])) : null);
-        const galleries = sections.map(({ media }, i) => i === 1 && albumName ? [] :
+        const galleries = sections.map(({ media }, i) =>
             media.map(m => galleryItem(nativePhoto && m.type === 'photo' ? { ...m, url: originalPhotoURL(m.url!) } : m,
                 !!parts[i].post.possibly_sensitive, descriptions).entry));
         // A photo gallery alongside a player still needs readable captions.
@@ -1065,9 +1083,17 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
                 renderTweetCaption(caption, captionOptions, undefined, i === 0 ? before : undefined))),
             splitInner && renderMediaQuote(splitInner, options).catch(() => null),
         ]);
-        const addCaption = ({buffer, alt}: {buffer: Buffer; alt: string}, i: number) => {
+        // Never lose an author's byline or native media to make room for a grid.
+        const reserved = files.length + images.length + (innerImage ? 1 : 0) + 2 * (results.length - index - 1);
+        const imageBytes = images.reduce((total, image) => total + (image?.buffer.length ?? 0), innerImage?.buffer.length ?? 0);
+        const combined = album && albumName && reserved < 10
+            ? await combineAlbum(album, options, Math.floor(tweetUploadBytes / results.length) - imageBytes).catch(() => null)
+            : null;
+        if (combined) galleries[1] = [];
+        let firstName = black ? (combined ? albumName : detail ? photoName : tweetPostFilename(index, sourceId, [])) : null;
+        const addImage = ({buffer, alt}: {buffer: Buffer; alt: string}, i: number, filename?: string) => {
             // The first byline identifies the media source for the whole frame.
-            const name = firstName || `x-caption-${files.length}-${i}-${parts[i].post.id}.png`;
+            const name = filename || firstName || `x-caption-${files.length}-${i}-${parts[i].post.id}.png`;
             firstName = null;
             const file = new AttachmentBuilder(buffer, { name });
             const item = new MediaGalleryItemBuilder().setURL('attachment://' + name);
@@ -1081,7 +1107,7 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         if (separate && previous && context) {
             const image = await renderTweetCaption({ ...context.caption, engagement: undefined }, captionOptions);
             if (image) {
-                addCaption(image, 0);
+                addImage(image, 0);
                 const media = context.media.map(m => galleryItem(m, !!previous.post.possibly_sensitive, descriptions).entry);
                 card.addMediaGalleryComponents(...nativeGalleries(media));
             }
@@ -1095,13 +1121,13 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         const budget = Math.floor((4000 / results.length - (article?.link.length ?? 0)) / authors) - 2;
         if (budget < 40) return null;
         const available = Math.floor(40 / results.length) - 2 - sections.length - galleryCount
-            - (albumName ? 2 : 0) - (innerImage ? 1 : 0);
+            - (combined ? 1 : 0) - (innerImage ? 1 : 0);
         const maxBlocks = Math.min(6, Math.floor(available / authors));
         for (const [indexInPost, image] of images.entries()) {
             if (!image || files.length >= 10) return null;
             // Replies resolve the media owner from this filename.
             const i = whole ? owner : indexInPost;
-            addCaption(image, i);
+            addImage(image, i);
             if (selectable[i]) {
                 const link = article?.index === i ? article.link : undefined;
                 mediaTextBlocks(parts[i], sections[i].caption.note, budget, maxBlocks, link).forEach(addText);
@@ -1110,14 +1136,8 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
                 card.addMediaGalleryComponents(...nativeGalleries(galleries[i]));
             }
         }
-        if (albumName) {
-            // Include the link index because two posts can quote the same album.
-            const button = new ButtonBuilder().setStyle(ButtonStyle.Secondary)
-                .setLabel('View ' + quote.media.length + ' photos')
-                .setCustomId('tweet:album:' + parts[1].post.id + ':' + index);
-            card.addActionRowComponents(new ActionRowBuilder<ButtonBuilder>().addComponents(button));
-        }
-        if (innerImage) addCaption(innerImage, 1);
+        if (combined) addImage(combined, 1, `x-album-${index}-${parts[1].post.id}.jpg`);
+        if (innerImage) addImage(innerImage, 1);
         if (parts.length === 1 && parts[0].post.quote) {
             addText('>>> *Quoted post unavailable*');
         }
