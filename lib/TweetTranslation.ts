@@ -942,7 +942,7 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         const article = simplePhotoPost ? photoQuoteLink(parts, sections) : undefined;
         if (article) sections[article.index].media = [];
         const clips = sections.flatMap(s => s.media);
-        const compact = black && clips.length === 1 && clips[0].type === 'video';
+        const singleClip = black && clips.length === 1 && clips[0].type === 'video';
         const parent = sections[0], quote = sections[1];
         const previous = parts[0].parent;
         const context = previous && section(previous);
@@ -971,33 +971,25 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
             ...parent.caption, photos: photos[0],
         }, captionOptions, quote && { ...quote.caption, photos: photos[1] }, before).catch(() => null) : null;
         let firstName = black ? (detail ? photoName : tweetPostFilename(index, sourceId, [])) : null;
-        // Check the resolved URL too, since a GIF can arrive as an MP4.
         const galleries = sections.map(({ media }, i) =>
             media.map(m => galleryItem(nativePhoto ? { ...m, url: originalPhotoURL(m.url!) } : m,
                 !!parts[i].post.possibly_sensitive, descriptions).entry));
-        // A missing quote or parent is still a conversation. Keep those cards
-        // and MP4-backed looping GIFs on their existing timeline layout.
-        const singleVideo = compact && isTwitterVideoUrl(galleries[owner][0].data.media?.url ?? '');
-        // Both authors share one Discord frame. Keep a nested quote with
-        // its caption so the excerpt and thumbnail stay below that author.
-        const nativeText = sections.map(({caption}) => nativePhoto || (singleVideo &&
+        // One player per author. Keep the quote below the first player even
+        // for self-quotes. A looping GIF resolves to a WebP, not a player.
+        const videoCaptions = black && clips.length > 0 && sections.every(({media}, i) =>
+            !media.length || (media.length === 1 && media[0].type === 'video' &&
+                isTwitterVideoUrl(galleries[i][0].data.media?.url ?? '')));
+        // Reply threads and nested quotes need their connected image captions.
+        const nativeText = sections.map(({caption}) => nativePhoto || (videoCaptions &&
             !post.replying_to?.status && (!post.quote || !!quote) && !caption.innerQuote));
-        const display: Caption[] = sections.map(({caption}, i) => ({
+        const display: Caption[] = sections.map(({caption, media}, i) => ({
             ...caption,
             ...(nativeText[i] ? { text: '', title: undefined, note: undefined } : {}),
-            engagement: compact || nativePhoto ? undefined : caption.engagement,
-            videoDescription: singleVideo && i === owner ? 'Video' : undefined,
+            engagement: singleClip || videoCaptions || nativePhoto ? undefined : caption.engagement,
+            hasVideo: videoCaptions && media.length > 0,
         }));
-        // Two playable clips can share a native gallery in post/quote order.
-        const videoPair = black && !!quote && sections.every(({ media, fallback }, i) =>
-            !fallback && media.length === 1 && media[0].type === 'video' &&
-            isTwitterVideoUrl(galleries[i][0].data.media?.url ?? ''));
         let whole = detail;
-        if (videoPair) {
-            // Give paired clips their own complete captions if they don't fit together.
-            whole = await renderTweetCaption({ ...parent.caption, videoDescription: 'Video 1' },
-                { ...captionOptions, allowExcerpt: false }, { ...quote.caption, videoDescription: 'Video 2' }, before);
-        } else if (!whole && !nativeText[0] && quote && (compact || (!parent.media.length && (black || !quote.media.length)))) {
+        if (!whole && !nativeText[0] && quote && (singleClip || (!parent.media.length && (black || !quote.media.length)))) {
             // Keep the two authors together, even for a video-only post.
             whole = await renderTweetCaption(display[0], captionOptions, display[1], before);
         }
@@ -1043,19 +1035,7 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
                 const link = article?.index === i ? article.link : undefined;
                 mediaTextBlocks(parts[i], sections[i].caption.note, budget, maxBlocks, link).forEach(addText);
             }
-            if (whole && videoPair) {
-                const first = parent.caption.handle, second = quote.caption.handle;
-                const credit = first && second && first.toLowerCase() !== second.toLowerCase()
-                    ? `**1** @\u2060${first}  ·  **2** @\u2060${second}`
-                    : '**1** Linked post  ·  **2** Quoted post';
-                addText('-# ' + credit);
-                const videos = galleries.map(([entry], index) => {
-                    if (!descriptions) return entry;
-                    const label = index === 0 ? 'Video 1 · Post' : 'Video 2 · Quote';
-                    return entry.setDescription([label, entry.data.description].filter(Boolean).join('\n'));
-                });
-                card.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(videos));
-            } else if (!detail && galleries[i].length) {
+            if (!detail && galleries[i].length) {
                 card.addMediaGalleryComponents(...nativeGalleries(galleries[i]));
             }
         }

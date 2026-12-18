@@ -210,6 +210,15 @@ export async function samples(assets) {
       }},
     ],
     media:[
+      {key:'clips',title:'Two videos from the same author',post:{
+        ...author(ridge,'A rabbit came to visit just after we filmed the flowers.',[]),
+        original:{lang:'ja',text:'花を撮影した直後、ウサギが遊びに来ました。'},
+        quote:{...author(ridge,'The first flowers opened this morning, just past the bend in the trail.',[]),
+          original:{lang:'ja',text:'今朝、登山道のカーブを曲がったところで最初の花が咲きました。'}},
+      }},
+      {timelineOnly:true,...example('two-authors','One video from each author',
+        'We spotted a rabbit near those flowers.',[],'The first blooms of spring.',[])},
+      {timelineOnly:true,...example('hidden-clip','Video-only posts with a hidden quote video','',[],'',[])},
       {timelineOnly:true,...example('quoted-clip','Video from the quoted post',
         'This is why we took the longer route.',[],'Wildflowers on the north trail this morning.',[])},
       {timelineOnly:true,...example('wrapped-comment','Three lines above a quoted video',
@@ -253,12 +262,6 @@ export async function samples(assets) {
       }},
       {timelineOnly:true,key:'long-video',title:'Long video caption',post:author(ridge,
         Array.from({length:28},(_,i)=>'Stop '+(i+1)+' · '+landscapes[i%landscapes.length][1]).join('\n'),[])},
-      {timelineOnly:true,...example('two-authors','One video from each author',
-        'We spotted a rabbit near those flowers.',[],'The first blooms of spring.',[])},
-      {key:'clips',title:'Two videos from the same author',post:{
-        ...author(ridge,'A visitor showed up on the trail just after we stopped filming the flowers.',[]),
-        quote:author(ridge,'The first flowers opened this morning, just past the bend in the trail.',[]),
-      }},
       example('motion','GIF inside the quote','Found my new alarm clock.',[],'Good morning from the lookout.',[]),
       example('hidden','Spoiler and quoted photo','A surprise behind the trees.',[1],'Just past the boathouse.',[3]),
     ],

@@ -128,16 +128,15 @@ the reader's font settings. Paragraphs use compact spacing, and arrow or bullet
 lists use Discord bullets. Very long captions show an excerpt. A video without
 text goes directly below the header.
 
-For a post and quote with one video, both authors share the same frame and
-labeled divider as tall photo quotes. The player sits directly below the
-caption of the author who posted the clip. Both captions are selectable
+When a post, its quote or both have a video, each player sits directly
+below its own caption. The linked post and its clip come first, followed
+by the “Quoted post” divider, the quoted caption and its clip. Both posts
+share one frame, even for a self-quote. Both captions are selectable
 unless a nested quote needs an image for its excerpt and thumbnail.
 Reply threads keep their connected captions with a small video icon
 beside the author who supplied the clip. Full image captions inside the
 player frame use a 1,024-pixel canvas. Captions with photos keep their higher
-resolution for zooming.
-Paired clips have numbered credits in post and quote order. A divider separates
-independent X links in the same message.
+resolution for zooming. A divider separates independent X links in the same message.
 Videos, GIFs and spoilers keep Discord's controls. The bot omits media
 descriptions on these Discord cards to avoid the mobile ALT overlay.
 If a photo cannot load or the post is too tall, the bot can use native galleries.

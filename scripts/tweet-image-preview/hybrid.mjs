@@ -69,10 +69,11 @@ function fixture(sample) {
   } else if (sample.key === 'solo' || sample.key === 'untranslated') {
     main.media.all = [{type:'video',url:rabbit,alt_text:'A rabbit in the grass'}];
     if (sample.key === 'untranslated') main.quote.lang='zh';
-  } else if (sample.key === 'clips' || sample.key === 'two-authors') {
+  } else if (['clips','two-authors','hidden-clip'].includes(sample.key)) {
     main.media.all = [{type:'video',url:rabbit,alt_text:'A rabbit in the grass'}];
     main.quote.media.all = [{type:'video',url:flower,alt_text:'A flower in the breeze'}];
     main.quote.author.verification = main.author.verification;
+    if (sample.key === 'hidden-clip') main.quote.possibly_sensitive = true;
   } else if (['film','reply-clip','highlights','silent','translated-video','long-video'].includes(sample.key)) {
     if (sample.key === 'film') main.card = {url:'https://example.org/?trail=wildflowers'};
     if (sample.key === 'translated-video') main.community_note={text:'Only the north trail has reopened. The bridge is still closed.'};
