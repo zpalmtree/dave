@@ -274,6 +274,21 @@ function layout(ctx: SKRSContext2D, part: Caption, options: CaptionOptions, thum
 
 const descriptionLimit = 1024;
 
+// Discord fits the entire attachment into a roughly 350px-high preview.
+// At that height, keep at least 14px of the timeline's 24px body type.
+// Missing CDN dimensions can be checked again after decoding the image.
+export function needsNativePhotoText(part: Caption, photo: {width?: number; height?: number}) {
+    if (!part.text && !part.title && !part.note) return false;
+    const {width, height} = photo;
+    if (!width || !height || !Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1) return null;
+    const maxHeight = 350 * postType.size / 14;
+    const photoHeight = Math.round((timelineWidth - column - rightPad) * height / width);
+    const mediaHeight = 12 + photoHeight + (part.engagement ? 32 : 0);
+    if (mediaHeight >= maxHeight || part.text.length > 4096) return true;
+    const caption = layout(createCanvas(1, 1).getContext('2d'), part, {theme:'dark'}, false, false, false);
+    return caption.height + mediaHeight > maxHeight;
+}
+
 // Reserve the text first. Let short galleries use their natural height
 // and share the remaining space between the taller ones.
 function fitPhotos(blocks: ReturnType<typeof layout>[], height: number, limit: number) {

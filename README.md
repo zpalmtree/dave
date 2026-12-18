@@ -90,8 +90,14 @@ a single post or share 12 across authors, giving the longer author any
 unused lines. A single photo can appear beside the excerpt as a thumbnail.
 Use the X link in the original message to read the rest.
 
-The bot renders the post, photos and quote as one expandable image. Photo
-grids preserve each image's proportions, including pairs of screenshots.
+For a standalone post with one photo, the bot estimates the text size after
+fitting the card into a 350-pixel-high preview. If the text would drop below
+14 pixels, the bot uses selectable Discord text below the X byline and the
+original photo opens separately. These posts follow the same caption limits
+as standalone videos and omit the engagement row.
+
+Compact posts, photo-only posts and quotes normally appear as one expandable
+image. Photo grids preserve each image's proportions, including pairs of screenshots.
 Very wide pairs stack within the same image. Albums of five or more photos
 use multiple rows in reading order. The renderer fits up to 20 photos across
 the linked post and quote. Larger sets, failed downloads and sets whose

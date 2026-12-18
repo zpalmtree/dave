@@ -70,8 +70,8 @@ form p{margin-top:10px;font-size:14px}
   .message.dark.framed{padding:15px}
   .native-text{font-size:18px}
 }
-.framed .gallery:not(.multiple):has(video){justify-self:start;max-width:100%}
-.framed .gallery:not(.multiple) video{width:auto;max-width:100%;height:auto;max-height:350px}
+.framed .gallery:not(.multiple){justify-self:start;max-width:100%}
+.framed .gallery:not(.multiple) :is(img,video){width:auto;max-width:100%;height:auto;max-height:350px}
 .framed .notice{color:#bbb}
 .video-credit{font-size:13px;line-height:18px;color:#c5c7cf;overflow-wrap:anywhere}
 .video-credit strong{color:#f2f3f5}
@@ -110,6 +110,8 @@ main.single{grid-template-columns:minmax(0,624px)}
 main.text{grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr))}
 main.text figure{max-width:624px}
 main.text:has(.message.dark) figure{max-width:598px}
+main.photos .message:not(.framed) .caption{justify-self:start;max-width:100%}
+main.photos .message:not(.framed) .caption img{width:auto;max-width:100%;max-height:350px}
 @media(max-width:480px){.options .button:last-child:nth-child(odd){grid-column:1/-1}}
 @media(max-width:480px){dialog>div{padding:8px}dialog .arrows{gap:4px}dialog .arrows button{padding:0 7px}.options{display:grid;grid-template-columns:1fr 1fr}.message{padding:8px}.message .attribution{padding:0 3px}}
 </style>
@@ -281,7 +283,7 @@ function gallery(parent,items) {
 }
 // Mirror the bot's limited TextDisplay formatting without interpreting
 // arbitrary post text as HTML or exposing clickable Markdown.
-function videoText(card,content) {
+function mediaText(card,content) {
   const block=document.createElement('div');
   block.className='native-text';
   const plain=text=>text.replace(/\\([\\*_~|>\x60[\]()#-])/g,'$1');
@@ -368,7 +370,7 @@ function renderParts(card,components,sample) {
       notice.className='notice';
       notice.textContent='Quoted post unavailable';
       card.append(notice);
-    } else videoText(card,part.content);
+    } else mediaText(card,part.content);
   }
 }
 function show(title,version,key) {
@@ -394,9 +396,9 @@ if(group==='text' && !comparison) {
   find('#credit').textContent='Local preview · Sample posts open locally';
 }
 if(group==='photos' && !flat && theme==='dark') {
-  find('main').className='text';
+  find('main').className='text photos';
   find('h1').textContent='Photos in X posts';
-  find('#intro').textContent='Select a card to enlarge it. Each photo sits below its author’s text.';
+  find('#intro').textContent='Tall posts use selectable text. Open the photo on its own, or select a compact card to enlarge the entire post.';
 }
 if(group==='galleries' && !flat && theme==='dark') {
   find('main').className='text';

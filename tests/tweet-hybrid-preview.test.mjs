@@ -827,10 +827,56 @@ test('spoilers and mixed media skip photo downloads',async()=>{
     assert.equal(calls,0);
 });
 
-test('very tall photos in a post and its quote scale down together without pushing the quote out',async()=>{
+test('a portrait photo keeps the full caption selectable and the original photo expandable',async()=>{
+    const text=['The first report came in just before sunrise. We could see the lights along the ridge from the cabin.',
+        'When we left the lake, the trail was clear. By the time we reached the bridge, a few inches of snow had already covered the steps.',
+        'Our group took the lower trail home. The last person down left this drawing in the visitor book for anyone heading out tomorrow.',
+        'Thanks to @everyone who made it back to check on us.'].join('\n\n');
+    const portrait={...photo,url:photo.url+'?name=small',width:1152,height:2048};
+    let calls=0;
+    const result=await preview({text,media:{all:[portrait]}},undefined,{...black,photo:async()=>{calls++;return null;}});
+    assert.equal(calls,0);
+    const [header,...blocks]=playerFrame(result);
+    const gallery=blocks.pop();
+    assert.equal(header.items[0].description,'Ridge @ridge');
+    assert.deepEqual(blocks,text.replace('@','@\u2060').split('\n\n').map(content=>({type:ComponentType.TextDisplay,content})));
+    assert.deepEqual(result.allowedMentions.parse,[]);
+    assert.equal(gallery.items[0].media.url,photo.url+'?name=orig');
+    assert.equal(gallery.items[0].description,photo.alt_text);
+    assert.equal(result.files.length,1);
+    const png=await loadImage(result.files[0].attachment);
+    assert.deepEqual([png.width,png.height],[1024,103]);
+    const msg=timelineMessage(result);
+    assert.deepEqual(getImageURLsFromMessage(msg),[photo.url+'?name=orig']);
+    const source=await twitterPostFromMessage(msg,async endpoint=>{
+        assert.ok(endpoint.endsWith('/101'));
+        return response({media:{photos:[photo]}});
+    });
+    assert.equal(source.image.url,photo.url);
+});
+
+test('the caption and photo together determine readability, including when dimensions are missing',async()=>{
+    const options={...black,photo:()=>swatch('red',18)};
+    const media={all:[{...photo,width:1600,height:900}]};
+    const short=await preview({media},undefined,options);
+    await cardPixels(short);
+    const text='We followed the lakeside path all the way to the new bridge. '.repeat(6).trim();
+    const long=await preview({text,media},undefined,options);
+    assert.equal(playerFrame(long)[1].content,text);
+    const tall=await preview({media:{all:[photo]},lang:'fr',text:'Bonjour.',community_note:{text:'Dawn.'}},
+        async()=>'Good morning.',{...black,photo:()=>swatch('red',57)});
+    const [header,body,note,image]=playerFrame(tall);
+    assert.equal(header.items[0].description,'Ridge @ridge\nTranslated from French');
+    assert.equal(body.content,'Good morning.');
+    assert.equal(note.content,'**Community Note**\nDawn.');
+    assert.equal(image.items[0].media.url,photo.url+'?name=orig');
+});
+
+test('photo-only posts and quoted photos still fit in a single card without pushing the quote out',async()=>{
     const options={...black,photo:async url=>swatch(url.startsWith(photo.url)?'red':'blue',128)};
     for(const quoted of [false,true]) {
-        const result=await preview({media:{all:[photo]},quote:quoted?{...quote,media:{all:[second]}}:undefined},undefined,options);
+        const result=await preview({text:quoted?main.text:'',media:{all:[photo]},
+            quote:quoted?{...quote,media:{all:[second]}}:undefined},undefined,options);
         const {png,pixel}=await cardPixels(result);
         assert.ok(png.height<=3000);
         assert.equal(pixel(323,100),'ff0000');

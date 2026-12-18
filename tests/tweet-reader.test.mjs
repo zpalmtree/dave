@@ -41,12 +41,23 @@ test('previously posted buttons still open the complete text with its original p
     assert.equal(page[3].items[0].media.url,photo.url);
 });
 
-test('the text-only threshold counts wrapped lines and the photo threshold also checks height',async()=>{
+test('text-only and quoted photo cards keep their wrapped line thresholds',async()=>{
     const rows=n=>Array(n).fill('Trail open.').join('\n');
     for (const [n,withPhoto,short] of [[30,false,false],[31,false,true],[20,true,false],[21,true,true]]) {
-        const result=await preview({...main,text:rows(n),media:withPhoto?quote.media:undefined});
+        const result=await preview(withPhoto ? {...main,text:rows(1),quote:{...quote,text:rows(n-1)}} : {...main,text:rows(n)});
         assert.deepEqual(result.components.map(c=>c.type),[ComponentType.MediaGallery]);
         assert.equal(result.files[0].description.includes('…'),short);
+    }
+});
+
+test('standalone photos allow 26 lines of native text before showing an excerpt',async()=>{
+    for(const n of [21,26,27]) {
+        const text=Array(n).fill('Trail open.').join('\n');
+        const result=await preview({...main,text,media:quote.media});
+        assert.deepEqual(result.components.map(c=>c.type),[ComponentType.Container]);
+        const [,caption,photoGallery]=result.components[0].components;
+        assert.equal(caption.content,n>26?'Trail open.\n'.repeat(13)+'…':text);
+        assert.equal(photoGallery.items[0].media.url,photo.url);
     }
 });
 
