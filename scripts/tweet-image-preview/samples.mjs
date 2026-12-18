@@ -154,9 +154,10 @@ export async function samples(assets) {
         quote:{...notes,ids:['forest','lake'],photos:[forest,lake],captions:[landscapes[1][1],landscapes[3][1]],
           text:'We took the narrow path down through the trees. All morning we could hear someone chopping wood, but we never saw a house.\n\nAt the bottom, the trail comes out by a little cabin. The woodpile runs the full length of the porch.'},
       }},
-      {timelineOnly:true,key:'quoted-portrait',title:'Only the quote has a photo',post:{
+      {timelineOnly:true,key:'quoted-portrait',title:'Translated quote with a portrait photo',post:{
         ...author(ridge,'I remember that bend in the trail.',[]),
-        quote:{...notes,text:'Just past the footbridge, looking back toward the lake.',...phonePhoto},
+        quote:{...notes,text:'Just past the footbridge, looking back toward the lake.',...phonePhoto,
+          original:{lang:'fr',text:'Juste après la passerelle, en regardant vers le lac.'}},
       }},
       {timelineOnly:true,key:'photo-comment',title:'Photo above a text quote',post:{
         ...ridge,text:'Found it on the way back.',...phonePhoto,

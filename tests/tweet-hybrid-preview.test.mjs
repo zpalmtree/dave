@@ -994,7 +994,7 @@ test('photo quotes reserve room for complete links across long captions and comm
     assert.equal(body.match(/Community Note/g).length,4);
 });
 
-test('a curve leads into the quoted photo byline without extra rows or a second frame',async()=>{
+test('a labeled divider separates aligned photo bylines inside one frame',async()=>{
     const paragraphs=['We had the wrong name for the lake all summer. The map at the trailhead calls it Mirror Lake.',
         'Now I can see why.'];
     const fields={text:paragraphs.join('\n\n'),quote:{...quote,
@@ -1007,22 +1007,33 @@ test('a curve leads into the quoted photo byline without extra rows or a second 
     assert.equal(quoted.items[0].description,'Quoting Notes @notes');
     assert.equal(text.content,fields.quote.text);
     assert.equal(photos.items[0].media.url,photo.url+'?name=orig');
-    for(const [i,file] of result.files.entries()) {
-        const img=await loadImage(file.attachment);
-        assert.deepEqual([img.width,img.height],[1024,60]);
-        const ctx=createCanvas(img.width,img.height).getContext('2d');
-        ctx.drawImage(img,0,0);
-        const pixel=(x,y)=>Buffer.from(ctx.getImageData(x,y,1,1).data).toString('hex');
-        // The connector follows the first avatar's axis, then turns toward the second.
-        assert.equal(pixel(30,9),i?'a0a6acff':'5e606bff');
-        assert.equal(pixel(52,30),i?'a0a6acff':'5e606bff');
-        if(i) {
-            assert.equal(pixel(30,30),'393a41ff');
-            assert.equal(pixel(60,30),'393a41ff');
-            assert.equal(pixel(72,30),'5e606bff');
-        }
-    }
+    const [parent,child]=await Promise.all(result.files.map(f=>loadImage(f.attachment)));
+    assert.deepEqual([parent.width,parent.height,child.width,child.height],[1024,60,1024,111]);
+    const ctx=createCanvas(child.width,child.height).getContext('2d');
+    ctx.drawImage(child,0,0);
+    const pixel=(x,y)=>Buffer.from(ctx.getImageData(x,y,1,1).data).toString('hex');
+    // Rules on either side of the centered label, with clear space around it.
+    for(const x of [24,390,634,1000]) assert.equal(pixel(x,21),'5e606bff');
+    for(const x of [416,608]) assert.equal(pixel(x,21),'393a41ff');
+    assert.ok(Buffer.from(ctx.getImageData(430,0,164,46).data).includes(Buffer.from('c0c2cbff','hex')));
+    assert.equal(pixel(12,child.height-30),'5e606bff');
     assert.deepEqual(await Promise.all(result.files.map(captionBackground)),['393a41ff','393a41ff']);
+});
+
+test('quoted headers preserve the entire byline width and translation alignment',async()=>{
+    const author={name:'North Ridge Nature Reserve and Wildlife Observatory',handle:'northridgereserve',
+        verification:{verified:true,type:'organization'},translatedFrom:'French',text:''};
+    const [parent,child]=await Promise.all([false,true].map(async quoted=>{
+        const result=await renderTweetCaption({...author,quoted},{theme:'dark',videoFrame:true});
+        return loadImage(result.buffer);
+    }));
+    const ctx=createCanvas(parent.width,parent.height).getContext('2d');
+    ctx.drawImage(parent,0,0);
+    const pixels=()=>ctx.getImageData(0,0,parent.width,parent.height).data;
+    const original=pixels();
+    // Below the divider, every pixel should match the same author at the top.
+    ctx.drawImage(child,0,parent.height-child.height);
+    assert.deepEqual(pixels(),original);
 });
 
 test('a longer comment can push an otherwise compact quoted gallery over the readability limit',async()=>{

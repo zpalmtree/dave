@@ -402,7 +402,7 @@ if(group==='text' && !comparison) {
 if(group==='photos' && !flat && theme==='dark') {
   find('main').className='text photos';
   find('h1').textContent='Photos in X posts';
-  find('#intro').textContent='Tall posts and their quotes share a frame. Follow the curve to the quoted author, select a caption or open a photo at full size.';
+  find('#intro').textContent='Tall posts and their quotes share a frame. The “Quoted post” divider marks where the quote starts. Select a caption or open a photo at full size.';
 }
 if(group==='galleries' && !flat && theme==='dark') {
   find('main').className='text';
@@ -412,7 +412,7 @@ if(group==='galleries' && !flat && theme==='dark') {
 if(group==='media' && theme==='dark') {
   find('main').className='text';
   find('h1').textContent='Video and quote posts';
-  find('#intro').textContent='The curve leads to the quoted author. Each clip plays below its author’s caption. Videos start muted.';
+  find('#intro').textContent='Each clip plays below its author’s caption. The “Quoted post” divider marks where the quote starts. Videos start muted.';
 }
 if(group==='players') {
   find('h1').textContent='One clip, '+(players.length===3?'three':'two')+' layouts';

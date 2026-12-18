@@ -576,31 +576,32 @@ function trimMediaCaption(source: Canvas) {
 // a 600px message still shows a 28px avatar and a compact name.
 function mediaByline(block: RenderBlock, avatar: Image | null) {
     const scale = 1.5, avatarSize = 32, inset = 4, gap = 9;
-    const start = inset + avatarSize + (block.translation ? 6 + translationLead : 0);
+    const width = captionPixels / scale;
+    const top = inset + (block.part.quoted ? 34 : 0);
+    const start = top + avatarSize + (block.translation ? 6 + translationLead : 0);
     const canvas = createCanvas(captionPixels, Math.round((start + inset) * scale));
     const ctx = canvas.getContext('2d');
     const c = videoColors;
     ctx.fillStyle = c.paper;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.scale(scale, scale);
-    // Bend from the parent avatar's centerline into the quoted avatar.
-    // Keep the connector in the byline so it costs no text or media width.
-    const avatarX = block.part.quoted ? inset + avatarSize + gap : inset;
+    // Include the divider in the quote header so it stays with the author
+    // and uses no extra Discord component. Both bylines keep the same inset.
     if (block.part.quoted) {
-        const center = inset + avatarSize / 2;
-        ctx.beginPath();
-        ctx.moveTo(center, 2);
-        ctx.arcTo(center, center, avatarX - gap, center, 10);
-        ctx.lineTo(avatarX - gap, center);
-        ctx.strokeStyle = colors.dark.quiet;
-        ctx.lineWidth = 3;
-        ctx.lineCap = 'round';
-        ctx.stroke();
+        const label = 'Quoted post';
+        ctx.font = font(20, true);
+        const left = (width - ctx.measureText(label).width) / 2;
+        const line = left - 14 - inset;
+        ctx.fillStyle = c.edge;
+        ctx.fillRect(inset, 14, line, 1.5);
+        ctx.fillRect(width - inset - line, 14, line, 1.5);
+        ctx.fillStyle = c.quiet;
+        ctx.fillText(label, left, 21);
     }
-    drawAvatar(ctx, block.part, avatar, c, true, avatarX, inset, avatarSize);
+    drawAvatar(ctx, block.part, avatar, c, true, inset, top, avatarSize);
     timelineByline(ctx, {
-        ...block, avatarSize, fullWidth: true, top: inset, inset: avatarX + avatarSize + gap,
-        right: captionPixels / scale - inset, textX: avatarX, start,
+        ...block, avatarSize, fullWidth: true, top, inset: inset + avatarSize + gap,
+        right: width - inset, textX: inset, start,
     }, c, {menu: false});
     return canvas;
 }
