@@ -6,7 +6,7 @@ import { tweetMediaFilename } from './TwitterVideo.js';
 
 // Keep the upload small even for a batch. Files share one deadline and
 // download in parallel so unavailable media can't hold up the whole card.
-const uploadBytes = 8 * 1024 * 1024;
+export const tweetUploadBytes = 8 * 1024 * 1024;
 const downloadMs = 900;
 
 async function download(url: string, name: string, size: number, signal: AbortSignal, request: typeof fetch) {
@@ -39,7 +39,7 @@ export async function attachTweetMedia(card: TweetCard, request = fetch): Promis
             return name ? [{ item, name }] : [];
         });
     if (!items.length || items.length > 4 || card.files.length + items.length > 10) return card;
-    let remaining = uploadBytes;
+    let remaining = tweetUploadBytes;
     for (const file of card.files) {
         if (!Buffer.isBuffer(file.attachment)) return card;
         remaining -= file.attachment.length;

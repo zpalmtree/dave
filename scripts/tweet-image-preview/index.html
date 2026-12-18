@@ -97,23 +97,16 @@ a.tile{cursor:zoom-in}.tile video,.tile img{display:block;width:100%;height:100%
 dialog .arrows{display:flex;position:static;align-items:center;gap:8px;padding:0;flex-wrap:nowrap}
 dialog>div{flex-wrap:wrap;gap:7px;z-index:1}
 dialog .arrows button{min-height:32px;padding:0 9px}
-dialog>img{max-height:calc(90vh - 60px);object-fit:contain;background:#191b20}
 dialog .arrows span{font-size:13px}
 #source{width:min(540px,94vw);padding:14px}
 #source p{white-space:pre-wrap;overflow-wrap:anywhere;padding:14px 10px}
 #source img{max-height:50vh;object-fit:contain}
 #source .gallery{background:#2e2f35}
-#photo-reader{background:#313338;color:#f2f3f5;width:min(560px,94vw);padding:16px}
-#photo-reader header{border:0;padding:0 0 12px;gap:6px}
-#photo-reader article{display:grid;gap:12px}
-#photo-reader nav{display:flex;gap:6px;flex-wrap:wrap}
-#photo-reader p{color:#d0d2db;font-size:14px}
-#photo-reader button,#photo-reader nav a,.message .open-album{display:inline-flex;align-items:center;justify-content:center;justify-self:start;min-height:34px;padding:0 12px;background:#50525b;border:0;border-radius:6px;color:white;text-decoration:none;font:600 14px/1.2 "Segoe UI",system-ui,sans-serif}
-#photo-reader button:disabled{opacity:.45;cursor:default}
-#photo-reader button:enabled:hover,#photo-reader nav a:hover,.message .open-album:hover{background:#626571}
-#photo-reader .tile img{max-height:min(58vh,500px);object-fit:contain}
-#photo-reader .tile:has(img:only-child){min-height:80px}
-@media(max-width:480px){#photo-reader{padding:12px}#photo-reader nav a,#photo-reader button{padding:0 8px;font-size:13px}}
+#viewer .canvas{max-height:calc(90dvh - 72px);overflow:auto;background:#191b20;overscroll-behavior:contain}
+#viewer img{max-height:calc(90dvh - 72px);object-fit:contain}
+#viewer .album img{cursor:zoom-in}
+#viewer .album:not(.zoom) img{width:auto;max-width:100%;margin:auto}
+#viewer .zoom img{width:auto;max-height:none;cursor:zoom-out}
 main.single{grid-template-columns:minmax(0,624px)}
 main.text{grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr))}
 main.text figure{max-width:624px}
@@ -142,13 +135,9 @@ main.photos .message:not(.framed)>.caption img{width:auto;max-width:100%;max-hei
 <div class="sources" hidden></div>
 <main></main>
 <dialog id="source" aria-label="Sample source"><div><b></b><button type="button">Close</button></div><p></p><section></section></dialog>
-<dialog id="photo-reader" aria-label="Private photo gallery">
-  <header><b>Only you can see this reply</b><button type="button">Close</button></header>
-  <article></article>
-</dialog>
 <dialog id="viewer" aria-label="Full size image">
-  <div><a download target="_blank" rel="noreferrer">Download PNG</a><div class="arrows"><button id="prev" aria-label="Previous photo">←</button><span></span><button id="next" aria-label="Next photo">→</button></div><button class="close" type="button">Close</button></div>
-  <img alt="">
+  <div><a download target="_blank" rel="noreferrer">Download PNG</a><div class="arrows"><button id="prev" aria-label="Previous photo">←</button><span></span><button id="next" aria-label="Next photo">→</button></div><button id="zoom" type="button" hidden>Zoom in</button><button class="close" type="button">Close</button></div>
+  <section class="canvas"><img alt=""></section>
 </dialog>
 <footer><span id="credit">Local preview · Sample accounts · Photos from Unsplash</span><small>%%BUILD%%</small></footer>
 <script>
@@ -169,10 +158,7 @@ switcher.textContent = flat?'Interactive media →':'Compare single PNGs →';
 const close = find('#viewer .close');
 close.onclick=()=>viewer.close();
 find('#source button').onclick=()=>source.close();
-const reader=find('#photo-reader');
-find('#photo-reader button').onclick=()=>reader.close();
-reader.onclose=()=>reader.querySelector('article').replaceChildren();
-for (const dialog of [viewer,source,reader]) dialog.onclick = event=>{if(event.target===dialog) dialog.close()};
+for (const dialog of [viewer,source]) dialog.onclick = event=>{if(event.target===dialog) dialog.close()};
 source.onclose = ()=>{if(!source.open) find('#source section').replaceChildren()};
 let current = [], index = 0;
 viewer.onclose=()=>{
@@ -184,12 +170,29 @@ viewer.onclose=()=>{
 function openImage(images,position) {
   current=images;
   index=(position+images.length)%images.length;
-  const {src,alt,name}=images[index];
+  const {src,alt,name,album}=images[index];
+  const canvas=find('#viewer .canvas');
+  const zoom=find('#zoom');
+  canvas.className=album?'canvas album':'canvas';
+  canvas.scrollTo(0,0);
+  zoom.hidden=!album;
+  zoom.textContent='Zoom in';
+  function magnify(e) {
+    const img=find('#viewer img');
+    const bounds=img.getBoundingClientRect();
+    const x=e?(e.clientX-bounds.left)/bounds.width:0;
+    const y=e?(e.clientY-bounds.top)/bounds.height:0;
+    const active=canvas.classList.toggle('zoom');
+    zoom.textContent=active?'Fit image':'Zoom in';
+    if(active) canvas.scrollTo(img.width*x-canvas.clientWidth/2,img.height*y-canvas.clientHeight/2);
+  }
+  zoom.onclick=()=>magnify();
+  find('#viewer img').onclick=album?magnify:null;
   find('#viewer img').src=src;
   find('#viewer img').alt=alt;
   find('#viewer a').href=src;
   find('#viewer a').download=name;
-  find('#viewer a').textContent=name?'Download PNG':'Open original ↗';
+  find('#viewer a').textContent=album?'Download JPG':name?'Download PNG':'Open original ↗';
   if (!name) find('#viewer a').removeAttribute('download');
   find('.arrows').hidden=images.length<2;
   find('.arrows span').textContent=(index+1)+' / '+images.length;
@@ -199,6 +202,7 @@ function openImage(images,position) {
 find('#prev').onclick=()=>openImage(current,index-1);
 find('#next').onclick=()=>openImage(current,index+1);
 viewer.onkeydown=e=>{
+  if(current.length<2) return;
   if(e.key==='ArrowRight') openImage(current,index+1);
   if(e.key==='ArrowLeft') openImage(current,index-1);
 };
@@ -248,7 +252,8 @@ function gallery(parent,items) {
   parent.append(grid);
   const photos=[];
   for (const item of items) {
-    const entry={src:item.media.url,alt:item.description||'Photo'};
+    const entry={src:item.media.url,alt:item.description||'Photo',
+      album:item.album,name:item.album?'album.jpg':undefined};
     let el;
     if (/\.mp4(?:[?#]|$)/i.test(entry.src)) {
       el=document.createElement('div');
@@ -327,47 +332,6 @@ function mediaText(card,content) {
   }
   card.append(block);
 }
-function showAlbum(pages,page=0) {
-  const article=reader.querySelector('article');
-  article.replaceChildren();
-  const parts=pages?.[page];
-  if (!parts) article.textContent='This album is unavailable right now. Try again from the original card.';
-  for(const part of parts??[]) {
-    if(part.items) {
-      const status=document.createElement('p');
-      status.setAttribute('role','status');
-      status.textContent='Loading photo…';
-      article.append(status);
-      gallery(article,part.items);
-      const img=article.querySelector('img');
-      img.onload=()=>status.remove();
-      img.onerror=()=>{
-        img.closest('.gallery').remove();
-        status.textContent='This photo could not load. Try opening the original.';
-      };
-    } else if(part.type===1) {
-      const nav=document.createElement('nav');
-      for(const action of part.components) {
-        if(action.url) {
-          link(nav,action.label+' ↗',action.url).target='_blank';
-        } else {
-          const button=document.createElement('button');
-          button.textContent=action.label;
-          button.disabled=action.disabled;
-          button.onclick=()=>showAlbum(pages,Number(action.custom_id.split(':').at(-1)));
-          nav.append(button);
-        }
-      }
-      article.append(nav);
-    } else {
-      const label=document.createElement('span');
-      label.textContent=part.content;
-      label.setAttribute('aria-live','polite');
-      article.append(label);
-    }
-  }
-  if(!reader.open) reader.showModal();
-}
 function hybrid(title,components,sample) {
   const fig=figure(title);
   if(sample) fig.id=sample.key;
@@ -387,12 +351,6 @@ function renderParts(card,components,sample) {
       frame.className='message '+theme+' framed';
       card.append(frame);
       renderParts(frame,part.components,sample);
-    } else if(part.type===1) {
-      const button=document.createElement('button');
-      button.className='open-album';
-      button.textContent=part.components[0].label;
-      button.onclick=()=>showAlbum(part.pages);
-      card.append(button);
     } else if(part.items?.[0].caption) {
       const item=part.items[0];
       const entry={src:item.media.url,alt:item.description,name:'caption-'+i+'.png'};
@@ -460,12 +418,12 @@ if(group==='photos' && !flat && theme==='dark') {
 if(group==='galleries' && !flat && theme==='dark') {
   find('main').className='text';
   find('h1').textContent='Photo galleries in X posts';
-  find('#intro').textContent='Large quoted albums open privately, one photo at a time. Smaller sets stay in the post.';
+  find('#intro').textContent='Select a combined album to zoom in. If the bot cannot combine the photos, the full gallery stays in the message.';
 }
 if(group==='media' && theme==='dark') {
   find('main').className='text';
   find('h1').textContent='Video and quote posts';
-  find('#intro').textContent='Videos start muted. Select “View 8 photos” to browse the quoted album privately.';
+  find('#intro').textContent='Videos start muted. Open the combined photo grid and select a slide to zoom in.';
 }
 if(group==='players') {
   find('h1').textContent='One clip, '+(players.length===3?'three':'two')+' layouts';

@@ -1,7 +1,6 @@
 import {ComponentType} from 'discord.js';
 import {Response} from 'node-fetch';
 import {discordTweetPreview, tweetLinks} from '../../dist/TweetTranslation.js';
-import {tweetAlbumPages} from '../../dist/TweetReader.js';
 import {PreviewError,publicStatus} from './post.mjs';
 
 const prefix = 'https://pbs.twimg.com/media/landscape-';
@@ -95,7 +94,7 @@ function fixture(sample) {
 }
 
 // Show the actual Discord components. Only swap sample CDN addresses for local
-// assets and expose the caption attachments as browser-readable PNGs.
+// assets and expose the caption and album attachments in the browser.
 export async function hybridCard({sample, status, theme, assets}) {
   if (sample) status = fixture(sample);
   const options = {theme,descriptions:true};
@@ -108,7 +107,7 @@ export async function hybridCard({sample, status, theme, assets}) {
       post.media.all.forEach((item,i)=>photos.set(item.url,owner.photos[i]));
     }
     options.avatar = async url => avatars.get(url);
-    options.photo = async url => photos.get(url.split('?')[0]);
+    options.photo = async url => sample.key==='album-fallback' ? null : photos.get(url.split('?')[0]);
   }
   // Samples exercise translation with fixed answers. Pasted links stay in their original language.
   const translate = async text => [sample?.post,sample?.post.quote,sample?.post.quote?.quote].find(p=>p?.original?.text===text)?.text ?? '';
@@ -124,31 +123,22 @@ export async function hybridCard({sample, status, theme, assets}) {
   if (!message?.files) throw new PreviewError('This post needs the regular Discord layout. Try a shorter post with supported media.');
   const paths = new Map();
   for (const file of message.files) {
-    const path = sample ? '/'+sample.key+'-'+theme+'-'+file.name : 'data:image/png;base64,'+file.attachment.toString('base64');
+    const mime = file.name.endsWith('.jpg') ? 'image/jpeg' : 'image/png';
+    const path = sample ? '/'+sample.key+'-'+theme+'-'+file.name : 'data:'+mime+';base64,'+file.attachment.toString('base64');
     if (sample) assets.set(path,file.attachment);
     paths.set('attachment://'+file.name,path);
   }
   const components = message.components.flatMap(c=>c.type===ComponentType.Container?c.components:c);
-  // Demo pages use the direct quote already in the response. Only the
-  // selected image loads when opening or paging through the private view.
-  for (const row of components.filter(c=>c.type===ComponentType.ActionRow)) {
-    const id=row.components[0].custom_id.split(':')[2];
-    posts.set(id,status.quote);
-    row.pages = await tweetAlbumPages(id,request);
-    for (const page of row.pages??[]) {
-      components.push(...page.filter(c=>c.type===ComponentType.MediaGallery));
-      if (sample) {
-        const original = page.find(c=>c.type===ComponentType.ActionRow).components.find(b=>b.url);
-        original.url = '/'+new URL(original.url).pathname.split('/').at(-1);
-      }
-    }
-  }
   for (const part of components) {
     if (part.type !== ComponentType.MediaGallery) continue;
     for (const item of part.items) {
       const url = item.media.url;
       if (paths.has(url)) {
         item.media.url = paths.get(url);
+        if (url.startsWith('attachment://x-album-')) {
+          item.album = true;
+          continue;
+        }
         item.caption = true;
         item.description ??= [status,status.quote].filter(Boolean).map(p=>p.author?.name+'\n'+p.text).join('\n\n');
         item.owner = /x-caption-\d+-1-/.test(url) ? 1 : 0;

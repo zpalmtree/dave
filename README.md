@@ -106,12 +106,14 @@ the two authors, with both avatars aligned on the left. These previews
 omit the engagement row and share Discord's text budget between authors.
 Reply threads and sensitive photos keep their existing layouts.
 
-If the quoted post has five or more photos, a single “View photos” button
-shows the count and opens a private gallery in Discord. Previous and Next
-change the photo in that same reply. Open original links to the full-size
-image. The bot looks up the album by its post ID when you open it or change
-pages. Standalone albums, reply threads, spoilers, mixed media and albums
-whose original image keys cannot fit in the header filename stay inline.
+For a quote with 5 to 20 photos, the bot combines the album into one
+expandable JPEG below the selectable caption, even when the linked post
+has a video. The image preserves each photo's proportions and reading
+order, with up to 4,096 pixels on the longer edge for zooming. Image
+commands still use the originals. If a download fails, the renderer is
+busy or the album exceeds the attachment budget, Discord shows the
+originals in its regular gallery. Reply threads, spoilers and mixed-media
+albums keep their usual layouts. Old private gallery buttons still work.
 
 When one author shares an external link and the other shares photos, the
 link stays clickable under its author's text. The bot omits the website's

@@ -58,6 +58,7 @@ const photoKeys = String.raw`(?:\.(?:jpg|jpeg|png|webp)-[\w-]+){1,${MAX_CARD_PHO
 const validKeys = new RegExp('^' + photoKeys + '$');
 const postFile = new RegExp(String.raw`^x-post-\d+-(\d{1,20})(${photoKeys}|\.z-[\w-]{1,220})?\.png$`);
 const captionFile = /^x-caption-\d+-[01]-\d{1,20}\.png$/;
+const albumFile = /^x-album-\d+-\d{1,20}\.jpg$/;
 const uploadedPhoto = /^x-media-\d+-([\w-]+)\.(jpg|jpeg|png|webp)$/;
 const uploadedVideo = /^x-media-\d+\.mp4$/;
 
@@ -108,7 +109,8 @@ function originalKeys(keys = '') {
 
 export function isTweetPreviewFile(message: MessageWithLinks, name?: string | null) {
     return !!message.author?.id && message.author.id === message.client?.user?.id
-        && !!name && (postFile.test(name) || captionFile.test(name) || uploadedPhoto.test(name) || uploadedVideo.test(name));
+        && !!name && (postFile.test(name) || captionFile.test(name) || albumFile.test(name) ||
+            uploadedPhoto.test(name) || uploadedVideo.test(name));
 }
 
 type PreviewPart = ContainerComponent['components'][number] | Message['components'][number];
@@ -127,12 +129,13 @@ function captionSources(parts: readonly PreviewPart[]) {
         const originals = [...originalKeys(post[2]).matchAll(/\.(\w+)-([\w-]+)/g)].map(([, format, key]) => ({
             media: { url: `https://pbs.twimg.com/media/${key}.${format}?name=orig` }, spoiler: false,
         }));
-        const native = parts.slice(1).flatMap(part =>
-            part.type === ComponentType.MediaGallery && !captionFile.test(galleryFile(part)) ? part.items : []);
-        // A collapsed quote stores its album in the header. Keep any native
-        // media from the linked post ahead of these quoted originals.
-        const album = parts.some(p => p.type === ComponentType.ActionRow && p.components.some(c =>
-            c.type === ComponentType.Button && c.customId?.startsWith('tweet:album:')));
+        const native = parts.slice(1).flatMap(part => part.type === ComponentType.MediaGallery &&
+            !captionFile.test(galleryFile(part)) && !albumFile.test(galleryFile(part)) ? part.items : []);
+        // Combined albums and older private buttons store the quote's keys
+        // on the first byline. The linked author's media comes first.
+        const album = parts.some(p => albumFile.test(galleryFile(p)) ||
+            (p.type === ComponentType.ActionRow && p.components.some(c =>
+                c.type === ComponentType.Button && c.customId?.startsWith('tweet:album:'))));
         return [{ link: { id: post[1] }, items: album ? [...native, ...originals] : [...originals, ...native] }];
     }
     // Older cards and the other themes use source links in a text footer.

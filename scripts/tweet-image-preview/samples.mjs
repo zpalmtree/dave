@@ -198,11 +198,13 @@ export async function samples(assets) {
       example('both','Both authors posted photos','The fog finally lifted up here.',[2],'Still cloudy at the lake.',[3]),
     ],
     galleries:[
-      {timelineOnly:true,key:'album',title:'13 photos in a private gallery',post:{
+      {timelineOnly:true,key:'album',title:'13 quoted photos in one image',post:{
         ...author(ridge,'My favorite is the last one.',[]),
         quote:{...notes,text:'The view from camp and all twelve trail badges.',
           ids:[3,...albumIds],photos:[photos[3],...album],captions:[landscapes[3][1],...albumCaptions]},
       }},
+      {timelineOnly:true,...example('album-fallback','Native gallery if a photo fails to load',
+        'The whole trip in six photos.',[],'From the trailhead to the lake.',[0,1,2,3,4,5])},
       {key:'screens',title:'Two screenshots above a quoted photo',post:{
         ...ridge,name:'林晓东',text:'We found the missing mile.\n\nThe first trail report used the old route. The second includes the detour by the lake, which explains the extra distance.',
         ids:['thread','update'],photos:[thread,await loadImage(update.buffer)],
@@ -220,7 +222,7 @@ export async function samples(assets) {
       }},
     ],
     media:[
-      {timelineOnly:true,key:'video-album',title:'Video quoting an eight-photo album',post:{
+      {timelineOnly:true,key:'video-album',title:'Video with eight quoted photos in one image',post:{
         ...author(ridge,[
           '> Pack before sunrise',
           '> Walk to the old trailhead',

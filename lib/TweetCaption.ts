@@ -330,7 +330,7 @@ function fitPhotos(blocks: RenderBlock[], height: number, limit: number) {
     return height;
 }
 
-function drawPhotos(ctx: SKRSContext2D, block: RenderBlock, border: string) {
+function drawPhotos(ctx: SKRSContext2D, block: Pick<RenderBlock, 'grid' | 'photoX' | 'photoY'>, border: string) {
     const { tiles, width, height, scale } = block.grid;
     ctx.save();
     ctx.translate(block.photoX + width * (1 - scale) / 2, block.photoY);
@@ -349,6 +349,24 @@ function drawPhotos(ctx: SKRSContext2D, block: RenderBlock, border: string) {
         ctx.stroke();
     }
     ctx.restore();
+}
+
+// Keep the gallery separate from the selectable caption. Reuse the card's
+// uncropped rows, but spend the entire image resolution on the photos.
+export async function renderTweetAlbum(photos: NonNullable<Caption['photos']>, maxBytes: number) {
+    const grid = photoGrid(photos.map(p => p.image), 1024, false);
+    const scale = Math.min(4096 / Math.max(grid.width, grid.height),
+        Math.max(1, ...grid.tiles.map(tile => tile.image.width / tile.w)));
+    const canvas = createCanvas(Math.ceil(grid.width * scale), Math.ceil(grid.height * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = videoColors.paper;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.scale(scale, scale);
+    drawPhotos(ctx, {grid, photoX: 0, photoY: 0}, videoColors.edge);
+    const buffer = await canvas.encode('jpeg', 93);
+    if (buffer.length > maxBytes) return null;
+    const alt = photos.map((p, i) => p.alt || 'Photo ' + (i + 1)).join('\n');
+    return {buffer, alt};
 }
 
 const translationIcon = new Path2D('M1 3.5h8M5 1v2.5M7.5 3.5Q6.5 8 1 11M2.5 5.5Q4 8 6.5 9.5M7 14l3.5-8 3.5 8M8.2 11.3h4.6');

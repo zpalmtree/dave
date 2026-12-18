@@ -3,7 +3,7 @@ import test from 'node:test';
 import {ComponentType, ContainerComponent, MediaGalleryComponent, MessageFlags, TextDisplayComponent} from 'discord.js';
 import {Response} from 'node-fetch';
 import {createCanvas, loadImage} from 'canvas';
-import {font, lines, renderTweetCaption} from '../dist/TweetCaption.js';
+import {font, lines, renderTweetAlbum, renderTweetCaption} from '../dist/TweetCaption.js';
 import {attachTweetMedia} from '../dist/TweetMedia.js';
 import {timelineDate} from '../dist/TweetTimeline.js';
 import {discordTweetPreview, tweetLinks} from '../dist/TweetTranslation.js';
@@ -684,11 +684,12 @@ test('the third author can have one thumbnail and a translation without changing
 test('large quoted albums and nested excerpts share the component and file budgets for four links',async()=>{
     const batch=tweetLinks([101,102,103,104].map(id=>'https://x.com/ridge/status/'+id).join(' '));
     const result=await discordTweetPreview(batch,async url=>response({...main,id:url.split('/').at(-1),
-        quote:{...quote,media:{all:album(8)},quote:inner}}),undefined,true,black);
+        quote:{...quote,media:{all:album(8)},quote:inner}}),undefined,true,{...black,photo:()=>swatch('lime',64)});
     const flatten=c=>[c,...(c.components??[]).flatMap(flatten)];
     const pieces=result.components.flatMap(flatten);
     assert.ok(pieces.length<=40 && result.files.length<=10);
-    assert.equal(pieces.filter(c=>c.label==='View 8 photos').length,4);
+    assert.equal(pieces.filter(c=>c.type===ComponentType.ActionRow).length,0);
+    assert.equal(pieces.filter(c=>c.items?.length===8).length+result.files.filter(f=>f.name.startsWith('x-album-')).length,4);
     assert.equal(result.files.filter(f=>f.description?.includes('Quoting Trail @trail')).length,4);
 });
 
@@ -1230,7 +1231,7 @@ test('tall photo batches respect component and text limits across authors and ga
     const note={text:'Check the latest trail conditions. '.repeat(20)};
     const result=await discordTweetPreview(links,async url=>response({...main,id:url.split('/').at(-1),
         text,community_note:note,media:{all:items.slice(0,1)},
-        quote:{...quote,text,community_note:note,media:{all:items.slice(1)}}}),undefined,true,{theme:'dark'});
+        quote:{...quote,text,community_note:note,media:{all:items.slice(1)}}}),undefined,true,black);
     const pieces=result.components.flatMap(c=>[c,...(c.components??[])]);
     const body=pieces.map(c=>c.content??'').join('');
     assert.ok(pieces.length<=40 && body.length<=4000);
@@ -1551,29 +1552,44 @@ test('two-line video captions stay native while reply photos keep their full res
     assert.equal(playerFrame(reply).at(-1).items[0].media.url,video.url);
 });
 
-test('a long video self-quote keeps literal markers, aligned headers and one private album button',async()=>{
+test('a video self-quote keeps readable captions, its player and one uncropped four-by-two photo grid',async()=>{
     const text=Array.from({length:19},(_,i)=>'> Trail marker '+(i+1)+' along the river').join('\n');
     const photos=Array.from({length:8},(_,i)=>({...photo,url:'https://pbs.twimg.com/media/trail'+i+'.jpg'}));
     const album={...quote,author:main.author,text:'The map of our route.',media:{all:photos}};
     const nested={...quote,id:'130',text:'Watch for this turn.',media:{all:[second]}};
     const downloads=[];
+    const colors=['#ff0000','#00ff00','#0000ff','#ffffff','#00ffff','#ff00ff','#ffff00','#000000'];
     const result=await discordTweetPreview(links,async url=>response(url.endsWith('/101')
         ?{...main,text:text+'\n\nWe made it.',media:{all:[video]},quote:album}
-        :{...album,quote:nested}),undefined,true,{...black,photo:async url=>{downloads.push(url);return swatch('lime')}});
-    const [header,markers,end,clip,byline,body,row]=playerFrame(result);
+        :{...album,quote:nested}),undefined,true,{...black,photo:async (url,size)=>{
+            downloads.push([url,size]);
+            return swatch(colors[photos.findIndex(p=>url.startsWith(p.url))],64);
+        }});
+    const [header,markers,end,clip,byline,body,grid]=playerFrame(result);
     assert.equal(header.items[0].description,'Ridge @ridge\nVideo');
     assert.equal(markers.content,text.replace(/^>/gm,'\\>'));
     assert.equal(end.content,'We made it.');
     assert.equal(clip.items[0].media.url,video.url);
     assert.equal(byline.items[0].description,'Quoting Ridge @ridge');
     assert.equal(body.content,album.text);
-    assert.deepEqual(downloads,[]);
-    assert.equal(row.type,ComponentType.ActionRow);
-    assert.deepEqual(row.components.map(c=>[c.label,c.custom_id]),[['View 8 photos','tweet:album:125:0']]);
-    assert.equal(result.files.length,2);
+    assert.deepEqual(downloads,photos.map(p=>[p.url+'?name=orig','large']));
+    assert.equal(grid.type,ComponentType.MediaGallery);
+    assert.deepEqual(grid.items.map(i=>i.media.url),['attachment://x-album-0-125.jpg']);
+    assert.equal(result.files.length,3);
+    const file=result.files[2];
+    assert.equal(file.name,'x-album-0-125.jpg');
+    const sheet=await loadImage(file.attachment);
+    assert.ok(Math.abs(sheet.width-sheet.height)<10);
+    const pixels=createCanvas(sheet.width,sheet.height).getContext('2d');
+    pixels.drawImage(sheet,0,0);
+    for(const [i,color] of colors.entries()){
+        const [x,y]=[(i%4+.5)*sheet.width/4,(Math.floor(i/4)+.5)*sheet.height/2];
+        const actual=pixels.getImageData(x,y,1,1).data;
+        assert.ok(Buffer.from(color.slice(1),'hex').every((v,j)=>Math.abs(actual[j]-v)<5));
+    }
     assert.equal(playerFrame(result).length,7);
     assert.deepEqual(getImageURLsFromMessage(uploadedMessage(result)),photos.map(p=>p.url+'?name=orig'));
-    const [first,quoted]=await Promise.all(result.files.map(f=>loadImage(f.attachment)));
+    const [first,quoted]=await Promise.all(result.files.slice(0,2).map(f=>loadImage(f.attachment)));
     assert.deepEqual([first.height,quoted.height],[60,111]);
     const ctx=createCanvas(quoted.width,quoted.height).getContext('2d');
     ctx.drawImage(quoted,0,0);
@@ -1602,26 +1618,74 @@ test('a photo above a quoted video uses native captions even without a nested lo
     assert.ok(clip.items[0].spoiler);
 });
 
-test('four videos quoting the same album reserve distinct buttons and stay within component limits',async()=>{
+test('four video links respect file limits and use native galleries when a grid would displace a byline',async()=>{
     const batch=tweetLinks([101,102,103,104].map(id=>'https://x.com/ridge/status/'+id).join(' '));
     const text=Array(10).fill('Tall caption.').join('\n\n');
     const result=await discordTweetPreview(batch,async url=>response({...main,id:url.split('/').at(-1),text,
-        media:{all:[video]},quote:{...quote,text,media:{all:album(5)}}}),undefined,true,black);
+        media:{all:[video]},quote:{...quote,text,media:{all:album(5)}}}),undefined,true,{...black,photo:()=>swatch('red')});
     const flatten=c=>[c,...(c.components??[]).flatMap(flatten)];
     const pieces=result.components.flatMap(flatten);
-    assert.ok(pieces.length<=40 && result.files.length===8);
+    assert.ok(pieces.length<=40 && result.files.length===10);
     assert.equal(pieces.filter(c=>c.items?.[0].media.url===video.url).length,4);
-    const buttons=pieces.filter(c=>c.type===ComponentType.Button);
-    assert.deepEqual(buttons.map(b=>b.custom_id),[0,1,2,3].map(i=>'tweet:album:125:'+i));
-    assert.ok(buttons.every(b=>b.label==='View 5 photos'));
+    assert.equal(pieces.filter(c=>c.type===ComponentType.Button).length,0);
+    assert.equal(pieces.filter(c=>c.items?.length===5).length,2);
+    assert.deepEqual(result.files.filter(f=>f.name.startsWith('x-album-')).map(f=>f.name),
+        ['x-album-0-125.jpg','x-album-1-125.jpg']);
 });
 
-test('an album button is only for large, non-sensitive photo quotes with recoverable image keys',async()=>{
+test('a native photo before a combined album stays first in reply commands, even after upload',async()=>{
+    const items=album(13);
+    const urls=[photo,...items].map(p=>p.url+'?name=orig');
+    const result=await preview({media:{all:[photo]},quote:{...quote,media:{all:items}}},
+        undefined,{...black,photo:async (url,size)=>{
+            assert.equal(size,'medium');
+            return swatch('red');
+        }});
+    assert.match(result.files[0].name,/^x-post-0-101\.z-/);
+    assert.equal(result.files[2].name,'x-album-0-125.jpg');
+    assert.deepEqual(getImageURLsFromMessage(timelineMessage(result)),urls);
+    const bytes=createCanvas(16,16).toBuffer('image/jpeg');
+    const sent=await attachTweetMedia(result,async()=>new Response(bytes,{headers:{'content-type':'image/jpeg'}}));
+    assert.equal(sent.files.length,4);
+    assert.deepEqual(getImageURLsFromMessage(uploadedMessage(sent)),urls);
+});
+
+test('one failed download restores all eight originals in a native gallery',async()=>{
+    const items=album(8);
+    const card=await preview({quote:{...quote,media:{all:items}}},undefined,
+        {...black,photo:async url=>url.startsWith(items[5].url)?null:swatch('red')});
+    const urls=items.map(p=>p.url+'?name=orig');
+    assert.equal(card.files.length,2);
+    assert.equal(card.files[0].name,'x-post-0-125.png');
+    assert.deepEqual(playerFrame(card).at(-1).items.map(i=>i.media.url),urls);
+    assert.deepEqual(getImageURLsFromMessage(uploadedMessage(card)),urls);
+    const image=await swatch('red');
+    assert.equal(await renderTweetAlbum(items.map(()=>({image})),1),null);
+});
+
+test('a second album during a render uses a native gallery and leaves the next render available',async()=>{
+    const fields={quote:{...quote,media:{all:album(5)}}};
+    const options={...black,photo:()=>swatch('lime',64)};
+    let concurrent;
+    const first=await preview(fields,undefined,{...black,photo:async()=>{
+        concurrent ??= preview(fields,undefined,options);
+        await concurrent;
+        return swatch('red',64);
+    }});
+    assert.equal(first.files[2].name,'x-album-0-125.jpg');
+    assert.equal(playerFrame(await concurrent).at(-1).items.length,5);
+    assert.equal((await preview(fields,undefined,options)).files[2].name,'x-album-0-125.jpg');
+});
+
+test('small, sensitive, mixed and unkeyed photo quotes keep their native galleries',async()=>{
     const tooLong=album(5);
     tooLong[0].url='https://pbs.twimg.com/media/'+'a'.repeat(226)+'.jpg';
     for(const [items,hidden] of [[album(4),false],[album(6),true],[[...album(5),gif],false],[tooLong,false],[album(21),false]]) {
-        const result=await preview({media:{all:[video]},quote:{...quote,possibly_sensitive:hidden,media:{all:items}}},undefined,black);
+        const downloads=[];
+        const result=await preview({media:{all:[video]},quote:{...quote,possibly_sensitive:hidden,media:{all:items}}},
+            undefined,{...black,photo:async url=>{downloads.push(url);return swatch('red')}});
         const parts=playerFrame(result);
+        assert.deepEqual(downloads,[]);
         assert.ok(!parts.some(c=>c.type===ComponentType.ActionRow));
         assert.ok(parts.at(-1).items.every(item=>item.spoiler===hidden));
     }
