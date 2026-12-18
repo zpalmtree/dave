@@ -176,7 +176,7 @@ test('a standalone video puts the byline, native paragraphs, compact list and pl
     assert.deepEqual([intro,list,end],[paragraphs[0],paragraphs[1]+'\n'+paragraphs[2].replace(/^→ /gm,'- '),paragraphs[3]]
         .map(content=>({type:ComponentType.TextDisplay,content})));
     const png=await loadImage(result.files[0].attachment);
-    assert.deepEqual([png.width,png.height],[400,35]);
+    assert.deepEqual([png.width,png.height],[1024,60]);
     assert.equal(player.items[0].media.url,video.url);
     const source=await twitterPostFromMessage(timelineMessage(result),async endpoint=>{
         assert.ok(endpoint.endsWith('/101'));
@@ -203,6 +203,8 @@ test('video headers preserve translation labels and render no duplicate title, b
     const expected=await renderTweetCaption({name:'Ridge',handle:'ridge',quoted:false,text:'',translatedFrom:'French'},
         {theme:'dark',videoFrame:true});
     assert.ok(result.files[0].attachment.equals(expected.buffer));
+    const png=await loadImage(result.files[0].attachment);
+    assert.deepEqual([png.width,png.height],[1024,108]);
     assert.equal(clip.items[0].media.url,video.url);
 });
 
@@ -878,7 +880,7 @@ test('a portrait photo keeps the full caption selectable and the original photo 
     assert.equal(gallery.items[0].description,photo.alt_text);
     assert.equal(result.files.length,1);
     const png=await loadImage(result.files[0].attachment);
-    assert.deepEqual([png.width,png.height],[400,35]);
+    assert.deepEqual([png.width,png.height],[1024,60]);
     const msg=timelineMessage(result);
     assert.deepEqual(getImageURLsFromMessage(msg),[photo.url+'?name=orig']);
     const source=await twitterPostFromMessage(msg,async endpoint=>{
@@ -957,7 +959,7 @@ test('a comment and its quoted photo use matching compact bylines above native t
     assert.equal(frame.components[2].items[0].media.url,photo.url+'?name=orig');
     for(const file of result.files) {
         const img=await loadImage(file.attachment);
-        assert.deepEqual([img.width,img.height],[400,35]);
+        assert.deepEqual([img.width,img.height],[1024,60]);
     }
     assert.deepEqual(await Promise.all(result.files.map(captionBackground)),['00000000','393a41ff']);
 });
@@ -1282,25 +1284,28 @@ test('video attribution works without a handle, in replies and on standalone cli
     assert.ok(solo.files[0].attachment.equals(plain.buffer));
 });
 
-test('the compact video byline aligns the name and metadata with the avatar',async()=>{
+test('a high-density byline keeps the name centered and the avatar compact at chat width',async()=>{
     const result=await preview({media:{all:[video]}},undefined,black);
     const png=await loadImage(result.files[0].attachment);
-    assert.deepEqual([png.width,png.height],[400,35]);
+    // At 125% display scaling and 125% zoom, avoid enlarging the source pixels.
+    assert.ok(png.width>=600*1.25*1.25);
+    const scale=600/png.width;
+    assert.equal(Math.round(png.height*scale),35);
     const ctx=createCanvas(png.width,png.height).getContext('2d');
     ctx.drawImage(png,0,0);
     const pixel=(x,y)=>Buffer.from(ctx.getImageData(x,y,1,1).data).toString('hex');
     for(const x of [0,png.width-1]) for(const y of [0,png.height-1]) assert.equal(pixel(x,y),'393a41ff');
-    assert.equal(pixel(8,17),'5e606bff');
-    assert.ok(Buffer.from(ctx.getImageData(89,0,80,35).data).includes(Buffer.from('c0c2cbff','hex')));
-    assert.ok(Buffer.from(ctx.getImageData(36,0,50,35).data).includes(Buffer.from('f3f4f6ff','hex')));
+    assert.equal(pixel(12,30),'5e606bff');
+    assert.ok(Buffer.from(ctx.getImageData(170,0,120,png.height).data).includes(Buffer.from('c0c2cbff','hex')));
+    assert.ok(Buffer.from(ctx.getImageData(62,0,105,png.height).data).includes(Buffer.from('f3f4f6ff','hex')));
     const ink=[];
     for(let y=0;y<png.height;y++) {
-        if(ctx.getImageData(36,y,50,1).data.some((v,i)=>i%4===0 && v>130)) ink.push(y);
+        if(ctx.getImageData(62,y,105,1).data.some((v,i)=>i%4===0 && v>130)) ink.push(y);
     }
     assert.ok(Math.abs((ink[0]+ink.at(-1))/2-png.height/2)<2);
-    assert.ok(ink.length>=11 && ink.length<=17);
+    assert.ok(ink.length*scale>=16 && ink.length*scale<=21);
     // A compact byline has no decorative overflow menu in the middle of a message.
-    assert.ok(ctx.getImageData(375,0,25,35).data.every((v,i)=>v===[57,58,65,255][i%4]));
+    assert.ok(ctx.getImageData(png.width-64,0,64,png.height).data.every((v,i)=>v===[57,58,65,255][i%4]));
     assert.equal(playerFrame(result)[2].items[0].media.url,video.url);
 });
 
@@ -1308,7 +1313,7 @@ test('two-line video captions stay native while reply photos keep their full res
     const fields={text:'The first bend in the trail.\nWatch for the bridge.',media:{all:[video]}};
     const result=await preview(fields,undefined,black);
     const caption=await loadImage(result.files[0].attachment);
-    assert.deepEqual([caption.width,caption.height],[400,35]);
+    assert.deepEqual([caption.width,caption.height],[1024,60]);
     assert.equal(playerFrame(result)[1].content,fields.text);
     assert.equal(playerFrame(result)[2].items[0].media.url,video.url);
     const reply=await discordTweetPreview(links,async url=>response(url.endsWith('/101')
