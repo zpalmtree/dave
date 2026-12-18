@@ -73,10 +73,9 @@ Both bots render X timeline cards in Discord channels where they can attach file
 Posts under 24 hours old show their age when the image was generated (for
 example, `12h`). Older posts show the date in New York time.
 A linked reply includes its immediate parent when available. The bot never walks
-the rest of the thread. For a quote, it can look up the quoted post once to find a
-second quote. This appears inside the first quote as a short excerpt with a
-thumbnail when available. Sensitive thumbnails are omitted. Published Community
-Notes appear under the relevant post when supplied by FxTwitter.
+the rest of the thread. A quote preview stops at the directly quoted post,
+even when that post quotes someone else. Published Community Notes appear
+under the relevant post when supplied by FxTwitter.
 
 The original message keeps its X link. With Manage Messages permission, the bot
 asks Discord to hide the original embed as soon as it starts the lookup. If
@@ -97,7 +96,14 @@ text under their X byline, followed by their original photos. Both posts
 share one Discord frame. A thin divider labeled “Quoted post” separates
 the two authors, with both avatars aligned on the left. These previews
 omit the engagement row and share Discord's text budget between authors.
-Reply threads, nested quotes and sensitive photos keep their existing layouts.
+Reply threads and sensitive photos keep their existing layouts.
+
+If the quoted post has five or more photos, a single “View photos” button
+shows the count and opens a private gallery in Discord. Previous and Next
+change the photo in that same reply. Open original links to the full-size
+image. The bot looks up the album by its post ID when you open it or change
+pages. Standalone albums, reply threads, spoilers, mixed media and albums
+whose original image keys cannot fit in the header filename stay inline.
 
 When one author shares an external link and the other shares photos, the
 link stays clickable under its author's text. The bot omits the website's
@@ -111,7 +117,7 @@ Spoilers and looping GIFs stay on their existing delivery paths.
 
 Compact posts, photo-only posts and quotes normally appear as one expandable
 image. Photo grids preserve each image's proportions, including pairs of screenshots.
-Very wide pairs stack within the same image. Albums of five or more photos
+Very wide pairs stack within the same image. Inline albums of five or more photos
 use multiple rows in reading order. The renderer fits up to 20 photos across
 the linked post and quote. Larger sets, failed downloads and sets whose
 original image keys won't fit in the filename use native galleries of up to
@@ -131,10 +137,7 @@ text goes directly below the header.
 When a post or its quote has a video, both captions use selectable Discord
 text, including when the other post has a photo album. Each author's media
 appears below their caption. Both posts share one frame with aligned avatars
-and a “Quoted post” divider, even for a self-quote. A nested quote gets a
-compact excerpt and thumbnail below the quoted caption. If a batch needs
-the remaining attachments for author headers, the excerpt shares an image
-with the quoted caption.
+and a “Quoted post” divider, even for a self-quote.
 Reply threads keep their connected captions with a small video icon
 beside the author who supplied the clip. Full image captions inside the
 player frame use a 1,024-pixel canvas. Captions with photos keep their higher

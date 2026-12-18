@@ -107,7 +107,7 @@ export async function samples(assets) {
         original:{lang:'es',text:'El lago sigue congelado, incluso en abril.'},
         quote:author(notes,'How does the trail look this morning?',[]),
       }},
-      {timelineOnly:true,key:'depth',title:'A quote inside a quote',post:{
+      {timelineOnly:true,key:'depth',title:'Only the direct quote appears',post:{
         ...author(ridge,'The ridge trail is worth the climb.',[]),
         quote:{...author(notes,'We made it just before the clouds rolled in. This is the view from the last bend in the trail.',[]),
           quote:author(scout,'A clear morning above the tree line.',[2])},
@@ -188,7 +188,7 @@ export async function samples(assets) {
       example('both','Both authors posted photos','The fog finally lifted up here.',[2],'Still cloudy at the lake.',[3]),
     ],
     galleries:[
-      {timelineOnly:true,key:'album',title:'13 images inside one quote',post:{
+      {timelineOnly:true,key:'album',title:'13 photos in a private gallery',post:{
         ...author(ridge,'My favorite is the last one.',[]),
         quote:{...notes,text:'The view from camp and all twelve trail badges.',
           ids:[3,...albumIds],photos:[photos[3],...album],captions:[landscapes[3][1],...albumCaptions]},

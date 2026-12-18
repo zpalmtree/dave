@@ -1,6 +1,7 @@
 import {ComponentType} from 'discord.js';
 import {Response} from 'node-fetch';
 import {discordTweetPreview, tweetLinks} from '../../dist/TweetTranslation.js';
+import {tweetAlbumPages} from '../../dist/TweetReader.js';
 import {PreviewError,publicStatus} from './post.mjs';
 
 const prefix = 'https://pbs.twimg.com/media/landscape-';
@@ -99,11 +100,10 @@ export async function hybridCard({sample, status, theme, assets}) {
   if (sample) status = fixture(sample);
   const options = {theme,descriptions:true};
   if (sample) {
-    options.avatar = async url => url.includes('/122/') ? sample.post.avatar
-      : url.includes('/130/') ? sample.post.quote.quote.avatar : sample.post.quote.avatar;
+    options.avatar = async url => url.includes('/122/') ? sample.post.avatar : sample.post.quote.avatar;
     const photos = new Map();
-    for (const post of [status,status.quote,status.quote?.quote].filter(Boolean)) {
-      const owner=post===status ? sample.post : post===status.quote ? sample.post.quote : sample.post.quote.quote;
+    for (const post of [status,status.quote].filter(Boolean)) {
+      const owner=post===status ? sample.post : sample.post.quote;
       post.media.all.forEach((item,i)=>photos.set(item.url,owner.photos[i]));
     }
     options.photo = async url => photos.get(url.split('?')[0]);
@@ -115,8 +115,7 @@ export async function hybridCard({sample, status, theme, assets}) {
     const id=url.split('/').at(-1);
     if(!posts.has(id)) posts.set(id,sample?status.parent ?? status.quote:await publicStatus(id));
     const post=posts.get(id);
-    const data=sample?post:{...post,lang:'und',quote:post.quote && {...post.quote,lang:'und',
-      quote:post.quote.quote && {...post.quote.quote,lang:'und'}}};
+    const data=sample?post:{...post,lang:'und',quote:post.quote && {...post.quote,lang:'und'}};
     return new Response(JSON.stringify({code:200,status:data}));
   };
   const message = await discordTweetPreview(tweetLinks('https://x.com/i/status/'+status.id),request,translate,true,options);
@@ -128,6 +127,20 @@ export async function hybridCard({sample, status, theme, assets}) {
     paths.set('attachment://'+file.name,path);
   }
   const components = message.components.flatMap(c=>c.type===ComponentType.Container?c.components:c);
+  // Demo pages use the direct quote already in the response. Only the
+  // selected image loads when opening or paging through the private view.
+  for (const row of components.filter(c=>c.type===ComponentType.ActionRow)) {
+    const id=row.components[0].custom_id.split(':')[2];
+    posts.set(id,status.quote);
+    row.pages = await tweetAlbumPages(id,request);
+    for (const page of row.pages??[]) {
+      components.push(...page.filter(c=>c.type===ComponentType.MediaGallery));
+      if (sample) {
+        const original = page.find(c=>c.type===ComponentType.ActionRow).components.find(b=>b.url);
+        original.url = '/'+new URL(original.url).pathname.split('/').at(-1);
+      }
+    }
+  }
   for (const part of components) {
     if (part.type !== ComponentType.MediaGallery) continue;
     for (const item of part.items) {

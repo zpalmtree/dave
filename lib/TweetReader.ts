@@ -1,11 +1,12 @@
 import {
-    ActionRowBuilder, ButtonBuilder, ButtonStyle, ComponentType, type Interaction, MessageFlags, SeparatorBuilder, TextDisplayBuilder,
+    ActionRowBuilder, ButtonBuilder, ButtonStyle, ComponentType, type Interaction, MediaGalleryBuilder, MessageFlags,
+    SeparatorBuilder, TextDisplayBuilder,
     type APIMessageTopLevelComponent,
 } from 'discord.js';
 import fetch from 'node-fetch';
 
 import { isPrivacyOptedOut } from './Privacy.js';
-import { tweetReaderSections } from './TweetTranslation.js';
+import { tweetAlbumItems, tweetReaderSections } from './TweetTranslation.js';
 
 // Leave space for the byline and page counter. Keep paragraph breaks where
 // possible, and never split a surrogate pair or a Markdown escape.
@@ -56,11 +57,32 @@ export async function tweetReaderPages(id: string, request = fetch) {
     return pages;
 }
 
+export async function tweetAlbumPages(id: string, request = fetch) {
+    const items = await tweetAlbumItems(id, request);
+    if (!items) return null;
+    return items.map((item, i) => {
+        const turn = (label: string, page: number) => new ButtonBuilder()
+            .setStyle(ButtonStyle.Secondary).setLabel(label)
+            .setDisabled(page < 0 || page >= items.length)
+            .setCustomId('tweet:photo:' + id + ':' + page);
+        const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+            turn('Previous', i - 1), turn('Next', i + 1),
+            new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('Open original').setURL(item.data.media!.url),
+        );
+        return [
+            new TextDisplayBuilder().setContent('Photo ' + (i + 1) + ' of ' + items.length).toJSON(),
+            new MediaGalleryBuilder().addItems(item).toJSON(),
+            row.toJSON(),
+        ];
+    });
+}
+
 export async function handleTweetReader(interaction: Interaction, request = fetch) {
     if (!interaction.isButton()) return false;
     const open = /^tweet:read:(\d{1,20})$/.exec(interaction.customId);
-    const turn = /^tweet:page:(\d{1,20}):(\d{1,4})$/.exec(interaction.customId);
-    const id = open?.[1] ?? turn?.[1];
+    const album = /^tweet:album:(\d{1,20}):[0-3]$/.exec(interaction.customId);
+    const turn = /^tweet:(page|photo):(\d{1,20}):(\d{1,4})$/.exec(interaction.customId);
+    const id = open?.[1] ?? album?.[1] ?? turn?.[2];
     if (!id || (turn && !interaction.message.flags.has(MessageFlags.Ephemeral))) return false;
     if (isPrivacyOptedOut(interaction.user.id)) {
         await interaction.reply({ flags: MessageFlags.Ephemeral, content: 'Your privacy opt-out is active.' });
@@ -68,8 +90,10 @@ export async function handleTweetReader(interaction: Interaction, request = fetc
     }
     if (turn) await interaction.deferUpdate();
     else await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-    const pages = await tweetReaderPages(id, request).catch(() => null);
-    const components = pages?.[turn ? Number(turn[2]) : 0];
+    const photos = album || turn?.[1] === 'photo';
+    const load = photos ? tweetAlbumPages : tweetReaderPages;
+    const pages = await load(id, request).catch(() => null);
+    const components = pages?.[turn ? Number(turn[3]) : 0];
     if (components && !isPrivacyOptedOut(interaction.user.id)) {
         const reply = { flags: MessageFlags.IsComponentsV2 as const, components, allowedMentions: { parse: [] as never[] } };
         try {
@@ -83,7 +107,8 @@ export async function handleTweetReader(interaction: Interaction, request = fetc
         }
         return true;
     }
-    const content = 'This post is unavailable right now. Try again from the original card.';
+    const content = photos ? 'This album is unavailable right now. Try again from the original card.'
+        : 'This post is unavailable right now. Try again from the original card.';
     if (turn) await interaction.followUp({ flags: MessageFlags.Ephemeral, content });
     else await interaction.editReply({ content });
     return true;
