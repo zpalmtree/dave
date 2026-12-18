@@ -98,6 +98,10 @@ in its own frame below the linked post. These previews omit the engagement
 row and share Discord's text budget between authors. Reply threads, nested
 quotes and sensitive media keep their existing layouts.
 
+When one author shares an external link and the other shares photos, the
+link stays clickable under its author's text. The bot omits the website's
+preview banner so the photo gallery and image replies use the actual photos.
+
 Compact posts, photo-only posts and quotes normally appear as one expandable
 image. Photo grids preserve each image's proportions, including pairs of screenshots.
 Very wide pairs stack within the same image. Albums of five or more photos
