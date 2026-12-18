@@ -103,8 +103,7 @@ export interface Caption<Photo = Image> {
     verification?: Verification;
     engagement?: Engagement;
     photos?: { image: Photo; alt?: string }[];
-    // A single video on a shared card marks this author's byline.
-    videoDescription?: 'Video' | 'Video 1' | 'Video 2';
+    hasVideo?: boolean;
     innerQuote?: Caption & {thumbnail?: Image; mediaType?: string};
 }
 
@@ -266,7 +265,7 @@ function layout<Photo extends Dimensions>(ctx: SKRSContext2D, part: Caption<Phot
     const byline = [part.name, part.handle && '@' + part.handle].filter(Boolean).join(' ') || 'X post';
     const labels = photos.map((p, i) => p.alt || (photos.length === 1 ? 'Photo' : 'Photo ' + (i + 1)));
     const attribution = (quoted ? 'Quoting ' : '') + byline;
-    const alt = [attribution, part.videoDescription, translation, part.title, maxRows ? body.join('\n') : part.text,
+    const alt = [attribution, part.hasVideo && 'Video', translation, part.title, maxRows ? body.join('\n') : part.text,
         ...labels, inner?.alt].filter(Boolean).join('\n');
     return { part, alt, note, inner, contentHeight, translation, inset, size, avatarSize, top, headline, body, rowHeight, gap, start, height, width,
         right: edge, timeline, grid, photoX, photoY, thumbnail, textX, fullWidth, indents };
@@ -623,8 +622,8 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     // Leave the avatar column clear for thread connectors and nested cards.
     const fullWidth = !!(timeline && options.videoFrame && parts.length === 1 && !part.quoted && !part.photos?.length);
     // Preserve the full conversation budget regardless of which author has the clip.
-    const videoByline = parts.length > 1 ? parts.findIndex(p => p.videoDescription === 'Video') : -1;
-    const compactVideo = part.videoDescription && videoByline < 0;
+    const videoByline = parts.length > 1 ? parts.findIndex(p => p.hasVideo) : -1;
+    const compactVideo = part.hasVideo && parts.length === 1;
     const maxHeight = !timeline ? 640 : compactVideo ? 960 : 1500;
     const engagement = timeline ? part.engagement : undefined;
     const gap = timeline ? 0 : 8;

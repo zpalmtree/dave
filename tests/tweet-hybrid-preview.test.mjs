@@ -1274,76 +1274,76 @@ test('older black cards with link footers still resolve their original images an
     assert.equal(source.image.url,second.url);
 });
 
-test('two videos from the same author use role credits above the gallery and no labels in the PNG',async()=>{
+test('a self-quote places each player under its own translated caption in one frame',async()=>{
     const clip={...video,alt_text:'A flower opening'};
     const other={type:'video',formats:[{bitrate:100,url:'https://video.twimg.com/ext_tw_video/456/vid/grass.mp4'}]};
-    const fields={media:{all:[clip]},quote:{...quote,author:main.author,media:{all:[other]}}};
-    const payload=await preview(fields,undefined,black);
-    assert.equal(payload.files.length,1);
+    const fields={lang:'ja',text:'今日の花。',media:{all:[clip]},
+        quote:{...quote,lang:'ja',author:main.author,text:'昨日の花。',media:{all:[other]}}};
+    const translate=async text=>text===fields.text?'Today’s flowers.':'Yesterday’s flowers.';
+    const payload=await preview(fields,translate,black);
     const parts=playerFrame(payload);
-    assert.deepEqual(parts.map(c=>c.type),[ComponentType.MediaGallery,ComponentType.TextDisplay,ComponentType.MediaGallery]);
-    const [card,credit,gallery]=parts;
-    assert.equal(credit.content,'-# **1** Linked post  ·  **2** Quoted post');
-    const plain=await preview({quote:{...quote,author:main.author}},undefined,{...black,videoFrame:true});
-    assert.ok(plain.files[0].attachment.equals(payload.files[0].attachment));
-    assert.equal(card.items[0].description,'Ridge @ridge\nVideo 1\nThe view at six.\n\nQuoting Ridge @ridge\nVideo 2\nMorning!');
-    assert.deepEqual(gallery.items.map(i=>i.media.url),[clip.url,other.formats[0].url]);
-    assert.deepEqual(gallery.items.map(i=>i.description),['Video 1 · Post\nA flower opening','Video 2 · Quote']);
-    const message=timelineMessage(payload);
-    assert.deepEqual(getImageURLsFromMessage(message),[]);
-    const source=await twitterPostFromMessage(message,async endpoint=>{
-        assert.equal(endpoint,'https://api.fxtwitter.com/2/status/101');
-        return response({media:{videos:[clip]}});
-    });
-    assert.equal(source.clip.clip_url,clip.url);
-    const hidden=await preview({...fields,quote:{...fields.quote,possibly_sensitive:true}},undefined,black);
-    assert.deepEqual(playerFrame(hidden)[2].items.map(i=>i.spoiler),[false,true]);
-    const original=await preview(fields);
+    const {MediaGallery:gallery,TextDisplay:body}=ComponentType;
+    assert.deepEqual(parts.map(c=>c.type),[gallery,body,gallery,gallery,body,gallery]);
+    assert.deepEqual(parts.map(c=>c.content??c.items.map(i=>i.media.url)),[
+        ['attachment://x-post-0-101.png'],'Today’s flowers.',[clip.url],
+        ['attachment://x-caption-1-1-125.png'],'Yesterday’s flowers.',[other.formats[0].url],
+    ]);
+    assert.deepEqual(payload.files.map(f=>f.description),[
+        'Ridge @ridge\nVideo\nTranslated from Japanese','Quoting Ridge @ridge\nVideo\nTranslated from Japanese',
+    ]);
+    assert.equal(parts[2].items[0].description,clip.alt_text);
+    const hidden=await preview({...fields,quote:{...fields.quote,possibly_sensitive:true}},translate,black);
+    assert.deepEqual([2,5].map(i=>playerFrame(hidden)[i].items[0].spoiler),[false,true]);
+    const original=await preview(fields,translate);
     assert.equal(original.files.length,2);
     assert.deepEqual(original.components[0].components.map(c=>c.items?.length),[1,1,1,1,undefined]);
 });
 
-test('paired clips show the outer post timestamp and counts once, with no extra Discord attachment',async()=>{
+test('uploading both videos preserves their positions and replies still use the linked clip',async()=>{
     const other={...video,url:'https://video.twimg.com/ext_tw_video/456/vid/grass.mp4'};
-    const fields={media:{all:[video]},created_timestamp:1142974214,
-        views:7451,replies:18,reposts:49,likes:1320,bookmarks:73,
-        quote:{...quote,media:{all:[other]},views:99999,likes:9000}};
-    const result=await preview(fields,undefined,black);
-    const [card,credit,gallery]=playerFrame(result);
-    assert.equal(credit.content,'-# **1** @\u2060ridge  ·  **2** @\u2060notes');
-    assert.equal(result.files.length,1);
-    const png=await loadImage(result.files[0].attachment);
-    assert.deepEqual([png.width,png.height],[1024,375]);
-    assert.equal(card.items[0].description,'Ridge @ridge\nVideo 1\nThe view at six.\n'+
-        '3:50 PM · Mar 21, 2006 · 7,451 views · Replies 18 · Reposts 49 · Likes 1,320 · Bookmarks 73\n\n'+
-        'Quoting Notes @notes\nVideo 2\nMorning!');
-    assert.deepEqual(gallery.items.map(i=>i.media.url),[video.url,other.url]);
-    assert.equal(playerFrame(result).length,3);
-    const ctx=createCanvas(png.width,png.height).getContext('2d');
-    ctx.drawImage(png,0,0);
-    // Inline date and six action icons under the quoted post.
-    const scale=png.width/574;
-    const ink=(x,y,w,h)=>ctx.getImageData(scale*x,scale*y,scale*w,scale*h).data.some((v,i)=>i%4===0&&v>75);
-    assert.ok(ink(220,5,100,25));
-    for(const x of [52,195,337,480,514,548]) assert.ok(ink(x,186,22,22));
-    assert.equal(Buffer.from(ctx.getImageData(Math.round(52*scale),100*scale,1,1).data).toString('hex'),'5e606bff');
-    const missing=await preview({...fields,views:-1,bookmarks:null,reposts:1.5,created_timestamp:1142974214000},undefined,black);
-    assert.equal((await loadImage(missing.files[0].attachment)).height,png.height);
-    assert.doesNotMatch(missing.files[0].description,/views|Bookmarks|Reposts|2006/);
-    assert.match(missing.files[0].description,/Replies 18 · Likes 1,320/);
+    const fields={media:{all:[video]},likes:1320,quote:{...quote,media:{all:[other]},likes:9000}};
+    const card=await preview(fields,undefined,{theme:'dark'});
+    const sent=await attachTweetMedia(card,async url=>new Response(Buffer.from(url),{headers:{'content-type':'video/mp4'}}));
+    const parts=playerFrame(sent);
+    assert.deepEqual(parts.map(c=>c.content??c.items[0].media.url),[
+        'attachment://'+sent.files[0].name,main.text,'attachment://'+sent.files[2].name,
+        'attachment://'+sent.files[1].name,quote.text,'attachment://'+sent.files[3].name,
+    ]);
+    assert.deepEqual(sent.files.slice(2).map(f=>f.attachment.toString()),[video.url,other.url]);
+    const message=uploadedMessage(sent);
+    assert.deepEqual(getImageURLsFromMessage(message),[]);
+    const source=await twitterPostFromMessage(message,async endpoint=>{
+        assert.equal(endpoint,'https://api.fxtwitter.com/2/status/101');
+        return response({media:{videos:[video]}});
+    });
+    assert.equal(source.clip.clip_url,video.url);
 });
 
-test('long video posts keep both clips together when the full footer would force a split',async()=>{
-    const quoted={...quote,media:{all:[{...video,url:'https://video.twimg.com/ext_tw_video/456/vid/grass.mp4'}]}};
-    for(const count of [20,22]) {
-        const text=Array(count).fill('Six at dawn.').join('\n');
-        const result=await preview({text,quote:quoted,media:{all:[video]},views:412},undefined,black);
-        assert.equal(result.files.length,1);
-        assert.equal(playerFrame(result)[2].items.length,2);
-        assert.ok(result.files[0].description.includes(text+'\n412 views'));
-        assert.match(result.files[0].description,/Quoting Notes @notes\nVideo 2/);
-        assert.ok((await loadImage(result.files[0].attachment)).height<=Math.ceil(960*1024/574));
+test('two videos stay in post order with empty or long captions and a quoted Community Note',async()=>{
+    const other={...video,url:'https://video.twimg.com/ext_tw_video/456/vid/grass.mp4'};
+    for(const text of ['',Array(22).fill('Six at dawn.').join('\n')]) {
+        const result=await preview({text,media:{all:[video]},quote:{...quote,text,media:{all:[other]},
+            community_note:{text:'The north trail is closed.'}}},undefined,black);
+        const body=text?[text]:[];
+        assert.deepEqual(playerFrame(result).map(c=>c.content??c.items[0].media.url),[
+            'attachment://'+result.files[0].name,...body,video.url,
+            'attachment://'+result.files[1].name,...body,'**Community Note**\nThe north trail is closed.',other.url,
+        ]);
     }
+});
+
+test('thread context and nested quotes cannot move a player past its own caption',async()=>{
+    const other={...video,url:'https://video.twimg.com/ext_tw_video/456/vid/grass.mp4'};
+    const parent={...main,id:'99',text:'Where did you go?'};
+    const fields={...main,replying_to:{status:parent.id},media:{all:[video]},
+        quote:{...quote,media:{all:[other]},quote:{...main,id:'130',text:'Along the ridge.'}}};
+    const result=await discordTweetPreview(links,async url=>response(url.endsWith('/99')?parent:fields),undefined,true,black);
+    const parts=playerFrame(result);
+    assert.equal(parts.length,4);
+    assert.match(parts[0].items[0].description,/Where did you go\?.*Reply · Ridge @ridge\nVideo\nThe view at six\./s);
+    assert.equal(parts[1].items[0].media.url,video.url);
+    assert.match(parts[2].items[0].description,/Quoting Notes @notes\nVideo\nMorning!.*Along the ridge\./s);
+    assert.equal(parts[3].items[0].media.url,other.url);
 });
 
 test('the main video plays above its text quote even when its caption is empty',async()=>{
@@ -1399,18 +1399,20 @@ test('the full text stays with each author across long video captions and Commun
     }
 });
 
-test('four video posts with quotes stay within both Discord budgets',async()=>{
+test('four video posts with video quotes stay within both Discord budgets',async()=>{
     const links=tweetLinks([101,102,103,104].map(id=>'https://x.com/ridge/status/'+id).join(' '));
     const text=Array.from({length:12},(_,i)=>'Stop '+i).join('\n\n');
-    const result=await discordTweetPreview(links,async url=>response({...main,id:url.split('/').at(-1),text,quote,
-        media:{all:[video]}}),undefined,true,{theme:'dark'});
+    const other={...video,url:'https://video.twimg.com/ext_tw_video/456/vid/grass.mp4'};
+    const result=await discordTweetPreview(links,async url=>response({...main,id:url.split('/').at(-1),text,
+        quote:{...quote,text,media:{all:[other]}},media:{all:[video]}}),undefined,true,{theme:'dark'});
     const pieces=result.components.flatMap(c=>[c,...(c.components??[])]);
-    assert.ok(pieces.length<=40);
+    assert.ok(pieces.length<=40 && pieces.map(c=>c.content??'').join('').length<=4000);
     assert.equal(result.files.length,8);
     assert.equal(new Set(result.files.map(f=>f.name)).size,8);
     assert.equal(pieces.filter(c=>c.type===ComponentType.Separator).length,3);
     assert.equal(pieces.filter(c=>c.items?.[0].media.url===video.url).length,4);
-    assert.equal(pieces.filter(c=>c.content?.includes('Stop 11')).length,4);
+    assert.equal(pieces.filter(c=>c.items?.[0].media.url===other.url).length,4);
+    assert.equal(pieces.filter(c=>c.content?.includes('Stop 11')).length,8);
 });
 
 test('a quoted GIF delivered as an MP4 gets no video marker',async()=>{
@@ -1479,12 +1481,11 @@ test('two-line video captions stay native while reply photos keep their full res
     assert.equal(playerFrame(reply).at(-1).items[0].media.url,video.url);
 });
 
-test('GIFs, multiple attachments and long captions stay with their own galleries',async()=>{
+test('GIFs and multiple attachments stay with their own galleries',async()=>{
     const other={...video,url:'https://video.twimg.com/ext_tw_video/456/vid/grass.mp4'};
-    for(const [text,items] of [[main.text,[{...gif,type:'video'}]],
-        [main.text,[photo,other]],[Array(19).fill('Over the hills.').join('\n'),[other]]]) {
-        const quoted={...quote,text,media:{all:items}};
-        const result=await preview({text,media:{all:[video]},quote:quoted},undefined,black);
+    for(const items of [[{...gif,type:'video'}],[photo,other]]) {
+        const quoted={...quote,media:{all:items}};
+        const result=await preview({media:{all:[video]},quote:quoted},undefined,black);
         assert.equal(result.files.length,2);
         const parts=playerFrame(result);
         assert.equal(parts[1].items[0].media.url,video.url);

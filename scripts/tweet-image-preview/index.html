@@ -71,8 +71,6 @@ form p{margin-top:10px;font-size:14px}
 .framed .gallery:not(.multiple){justify-self:start;max-width:100%}
 .framed .gallery:not(.multiple) :is(img,video){width:auto;max-width:100%;height:auto;max-height:350px}
 .framed .notice{color:#bbb}
-.video-credit{font-size:13px;line-height:18px;color:#c5c7cf;overflow-wrap:anywhere}
-.video-credit strong{color:#f2f3f5}
 .message a{color:#96c6ff;text-decoration:none}
 .message.light a{color:#215f96}
 .message.dark a{color:#136096}
@@ -335,17 +333,6 @@ function renderParts(card,components,sample) {
       clickable(card,entry,'caption',()=>openImage([entry],0));
     } else if(part.items) {
       gallery(card,part.items);
-    } else if(part.content.startsWith('-# **1** ')) {
-      const line=document.createElement('div');
-      line.className='video-credit';
-      for(const [index,segment] of part.content.slice(3).split('**').entries()) {
-        if(index%2) {
-          const strong=document.createElement('strong');
-          strong.textContent=segment;
-          line.append(strong);
-        } else line.append(segment);
-      }
-      card.append(line);
     } else if(part.content.startsWith('-# ')) {
       const row=document.createElement('nav');
       row.className='attribution';
