@@ -106,8 +106,11 @@ the linked post and quote. Larger sets, failed downloads and sets whose
 original image keys won't fit in the filename use native galleries of up to
 ten items each in the same message.
 
-For a standalone video, the bot draws the avatar, byline and any translation
-label in a short image. The title, caption and Community Note appear as native
+Above selectable text, the bot uses a 400-pixel-wide byline with a smaller
+avatar, name, handle, timestamp and any translation label. The name is
+centered beside the avatar. Image captions keep their full-width byline.
+
+For a standalone video, the title, caption and Community Note appear as native
 Discord text above the player. The text wraps to the available width and follows
 the reader's font settings. Paragraphs use compact spacing, and arrow or bullet
 lists use Discord bullets. Very long captions show an excerpt. A video without
@@ -118,11 +121,11 @@ author. When the quoted author posted the video, the comment appears above
 the frame and both posts use X-style image captions. The outside caption has
 a transparent background and follows the channel highlight. The renderer
 trims empty rows around the lettering, leaving Discord's own spacing between
-the caption and the frame. When the main author
-posted it, the video keeps its selectable caption and the quote follows the
+the caption and the frame. When the main author posted it, the video
+keeps its selectable caption and the quote follows the
 frame. Reply threads keep their connected captions with a small video icon
-beside the author who supplied the clip. The bot draws the caption inside the
-player frame at 1,024 pixels wide. Captions with photos keep their higher
+beside the author who supplied the clip. Full image captions inside the
+player frame use a 1,024-pixel canvas. Captions with photos keep their higher
 resolution for zooming.
 Paired clips have numbered credits in post and quote order. A divider separates
 independent X links in the same message.

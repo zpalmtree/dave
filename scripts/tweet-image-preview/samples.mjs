@@ -127,6 +127,10 @@ export async function samples(assets) {
         'If you had one morning here, where would you go?',[]),
     ],
     photos:[
+      {timelineOnly:true,key:'quoted-landscape',title:'Comment above a quoted landscape',post:{
+        ...author(notes,'We had the wrong name for the lake all summer. The map at the trailhead calls it Mirror Lake.\n\nNow I can see why.',[]),
+        quote:author(ridge,'@fieldnotes Is this the turn by the old bridge?',[3]),
+      }},
       {timelineOnly:true,key:'photo-quote',title:'One photo above two quoted portraits',post:{
         ...author(ridge,'This was the view from the other side of the lake.',[2]),
         quote:{...notes,ids:['forest','lake'],photos:[forest,lake],captions:[landscapes[1][1],landscapes[3][1]],

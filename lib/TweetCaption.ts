@@ -355,11 +355,11 @@ const playIcon = new Path2D('M-3.5 -6 L6 0 L-3.5 6 Z');
 const playRadius = 11, playGap = 10;
 
 function timelineByline(ctx: SKRSContext2D, block: RenderBlock | ReturnType<typeof innerLayout>,
-    c: typeof colors.dark, video = false) {
+    c: typeof colors.dark, {video = false, menu = !block.part.quoted} = {}) {
     const { part, inset, right, top } = block;
     const { name, handle, quoted, verification } = part;
     const x = quoted ? inset + ('left' in block ? 24 : 28) : inset;
-    const center = top + ('fullWidth' in block && block.fullWidth ? 20 : 13);
+    const center = top + ('fullWidth' in block && block.fullWidth ? block.avatarSize / 2 : 13);
     const date = timelineDate(part.created);
     const suffix = date ? ' · ' + date : '';
     const verified = verification?.verified === true;
@@ -367,7 +367,7 @@ function timelineByline(ctx: SKRSContext2D, block: RenderBlock | ReturnType<type
     ctx.font = font(21);
     // Reserve room before shortening either name. Keep the icon beside the
     // account, even when the post has no handle or timestamp.
-    const end = right - (quoted ? 0 : 28) - (video ? playGap + 2 * playRadius : 0);
+    const end = right - (menu ? 28 : 0) - (video ? playGap + 2 * playRadius : 0);
     const baseline = center + 7;
     const dateWidth = ctx.measureText(suffix).width;
     const room = end - x - dateWidth - (verified ? 25 : 0) - 6;
@@ -408,7 +408,7 @@ function timelineByline(ctx: SKRSContext2D, block: RenderBlock | ReturnType<type
         ctx.fillText(cut(ctx, block.translation, right - left - 21), 21, 14);
         ctx.restore();
     }
-    if (!quoted) {
+    if (menu) {
         for (const offset of [4, 9.5, 15]) {
             ctx.beginPath();
             ctx.arc(right - offset, center, 1.55, 0, Math.PI * 2);
@@ -499,7 +499,7 @@ function draw(ctx: SKRSContext2D, block: RenderBlock, [avatar, innerAvatar]: (Im
     drawAvatar(ctx, part, avatar, c, timeline, avatarX, top, avatarSize);
 
     if (timeline) {
-        timelineByline(ctx, block, c, video);
+        timelineByline(ctx, block, c, {video});
     } else {
         const x = inset + avatarSize + 7;
         const right = width - inset - (quoted ? 0 : 26);
@@ -558,7 +558,7 @@ function draw(ctx: SKRSContext2D, block: RenderBlock, [avatar, innerAvatar]: (Im
 
 // Discord already separates the caption, frame and player. Inspect just the
 // outer rows so descenders, emoji and Community Notes keep their full height.
-function trimMediaCaption(source: Canvas, onChannel: boolean) {
+function trimMediaCaption(source: Canvas, onChannel: boolean, outline = 4) {
     const {width, height} = source;
     const ctx = source.getContext('2d');
     const band = Math.min(48, Math.floor(height / 2));
@@ -576,9 +576,10 @@ function trimMediaCaption(source: Canvas, onChannel: boolean) {
     const result = createCanvas(width, height - top - padding(true));
     const out = result.getContext('2d');
     if (onChannel) {
-        // Outline the lettering for light themes. Four source pixels become
-        // roughly one pixel in a phone preview.
-        for (const [x, y] of [[-4,0],[4,0],[0,-4],[0,4],[-3,-3],[3,-3],[-3,3],[3,3]]) {
+        // Outline the lettering for light themes. Leave a thinner edge
+        // on bylines rendered at their natural size.
+        const r = outline, d = Math.round(r / Math.SQRT2);
+        for (const [x, y] of [[-r,0],[r,0],[0,-r],[0,r],[-d,-d],[d,-d],[-d,d],[d,d]]) {
             out.drawImage(source, x, y - top);
         }
         out.globalCompositeOperation = 'source-in';
@@ -588,6 +589,28 @@ function trimMediaCaption(source: Canvas, onChannel: boolean) {
     out.globalCompositeOperation = 'source-over';
     out.drawImage(source, 0, -top);
     return result;
+}
+
+// Native text doesn't scale with the gallery. Give these bylines a smaller
+// intrinsic width so they fit the body size and shrink less on a phone.
+function mediaByline(block: RenderBlock, avatar: Image | null, onChannel: boolean) {
+    const width = 400, avatarSize = 40, inset = 5;
+    const scale = 16 / 23;
+    const start = inset + avatarSize + (block.translation ? 6 + translationLead : 0);
+    const canvas = createCanvas(width, Math.round((start + inset) * scale));
+    const ctx = canvas.getContext('2d');
+    const c = onChannel ? channelColors : videoColors;
+    if (!onChannel) {
+        ctx.fillStyle = c.paper;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+    ctx.scale(scale, scale);
+    drawAvatar(ctx, block.part, avatar, c, true, inset, inset, avatarSize);
+    timelineByline(ctx, {
+        ...block, avatarSize, fullWidth: true, top: inset, inset: inset + avatarSize + 9,
+        right: width / scale - inset, textX: inset, start,
+    }, c, {menu: false});
+    return onChannel ? trimMediaCaption(canvas, true, 2) : canvas;
 }
 
 // Merge consecutive bylines where possible. Native media always follows
@@ -667,6 +690,11 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
         Promise.all([getAvatar(part.avatar), getAvatar(part.innerQuote?.avatar)])));
     const framed = timeline && options.videoFrame;
     const onChannel = !!(timeline && !framed && options.channelBackground);
+    if ((framed || onChannel) && parts.length === 1 && !part.quoted && !part.title && !part.text &&
+        !part.note && !part.photos?.length && !part.innerQuote && !engagement) {
+        const canvas = mediaByline(blocks[0], avatars[0][0], onChannel);
+        return {buffer: await canvas.encode('png'), alt};
+    }
     const c = framed ? videoColors : onChannel ? channelColors : colors[options.theme ?? 'discord'];
     const trimCaption = onChannel || (fullWidth && !!(part.title || part.text || part.note));
     // The native player container already provides outer padding. Remove
