@@ -68,7 +68,7 @@ function fixture(sample) {
     main.quote.author = main.author;
   } else if (sample.key === 'portrait' || sample.key === 'vertical') {
     main.media.all = [{type:'video',url:portrait,alt_text:'A flower in the breeze'}];
-  } else if (['quoted-clip','wrapped-comment','self-clip','no-handle','photo-clip'].includes(sample.key)) {
+  } else if (['quoted-clip','wrapped-comment','self-clip','no-handle','photo-clip','nested-clip'].includes(sample.key)) {
     main.quote.media.all = [{type:'video',url:flower,alt_text:'Wildflowers moving in the breeze'}];
     if (sample.key === 'self-clip') main.quote.author = main.author;
     if (sample.key === 'photo-clip') main.quote.possibly_sensitive = true;
@@ -100,16 +100,18 @@ export async function hybridCard({sample, status, theme, assets}) {
   if (sample) status = fixture(sample);
   const options = {theme,descriptions:true};
   if (sample) {
-    options.avatar = async url => url.includes('/122/') ? sample.post.avatar : sample.post.quote.avatar;
-    const photos = new Map();
-    for (const post of [status,status.quote].filter(Boolean)) {
-      const owner=post===status ? sample.post : sample.post.quote;
+    const photos = new Map(), avatars = new Map();
+    for (const [post,owner] of [[status,sample.post],[status.quote ?? status.parent,sample.post.quote],
+      [status.quote?.quote,sample.post.quote?.quote]]) {
+      if (!post) continue;
+      avatars.set(post.author.avatar_url,owner.avatar);
       post.media.all.forEach((item,i)=>photos.set(item.url,owner.photos[i]));
     }
+    options.avatar = async url => avatars.get(url);
     options.photo = async url => photos.get(url.split('?')[0]);
   }
   // Samples exercise translation with fixed answers. Pasted links stay in their original language.
-  const translate = async text => [sample?.post,sample?.post.quote].find(p=>p?.original?.text===text)?.text ?? '';
+  const translate = async text => [sample?.post,sample?.post.quote,sample?.post.quote?.quote].find(p=>p?.original?.text===text)?.text ?? '';
   const posts = new Map([[status.id,status]]);
   const request = async url=>{
     const id=url.split('/').at(-1);

@@ -106,7 +106,7 @@ interface Post {
     id: string;
     text?: string;
     lang?: string | null;
-    author?: { name?: string; screen_name?: string; avatar_url?: string; verification?: Verification };
+    author?: { id?: string; name?: string; screen_name?: string; avatar_url?: string; verification?: Verification; blocking?: boolean };
     replies?: number;
     reposts?: number;
     likes?: number;
@@ -115,17 +115,22 @@ interface Post {
     created_timestamp?: number;
     quote?: Post;
     replying_to?: { status?: string } | null;
+    reposted_by?: unknown;
     community_note?: { text?: string } | null;
     possibly_sensitive?: boolean;
-    media?: { all?: Media[]; photos?: Media[]; videos?: Media[] };
+    withheld_scope?: string;
+    media?: { all?: Media[]; photos?: Media[]; videos?: Media[]; external?: unknown; broadcast?: unknown };
     article?: Article;
     card?: LinkCard;
+    poll?: unknown;
 }
 interface Media {
     type: string;
     url?: string;
     width?: number;
     height?: number;
+    thumbnail_url?: string;
+    sensitive_media_warning?: unknown;
     alt_text?: string;
     formats?: { url?: string; bitrate?: number }[];
 }
@@ -413,13 +418,17 @@ async function caption(post: Post, translator: typeof translate) {
     return english && english !== clippedBody ? { title: undefined, text: english, language } : null;
 }
 
+function postMedia(post: Post) {
+    return post.media?.all ?? [...(post.media?.photos ?? []), ...(post.media?.videos ?? [])];
+}
+
 function postDetails(post: Post) {
     const handle = post.author?.screen_name;
     const user = handle && /^\w{1,30}$/.test(handle) ? handle : 'i';
     const postUrl = `https://x.com/${user}/status/${post.id}`;
     const name = typeof post.author?.name === 'string' ? post.author.name.trim() : '';
     const byline = user === 'i' ? name || 'X post' : `${name} (@${user})`.trim();
-    const rawMedia = post.media?.all ?? [...(post.media?.photos ?? []), ...(post.media?.videos ?? [])];
+    const rawMedia = postMedia(post);
     const fallback = rawMedia.length ? null : (articleCoverMedia(post.article) ?? cardMedia(post.card));
     const media = fallback ? [fallback] : rawMedia;
     const avatarUrl = post.author?.avatar_url;
@@ -483,6 +492,39 @@ interface PostPart {
     language?: string;
     quoted: boolean;
     parent?: PostPart;
+    innerQuote?: PostPart;
+}
+
+// X checks adjacent authors (A → B → A is fine) and counts posts with
+// visible media, not the number of attachments within a single post.
+function differentAuthors(a: Post, b: Post) {
+    const first = a.author, second = b.author;
+    if (first?.id && second?.id) return first.id !== second.id;
+    return !!first?.screen_name && !!second?.screen_name &&
+        first.screen_name.toLowerCase() !== second.screen_name.toLowerCase();
+}
+
+function hasMedia(post: Post) {
+    return !!(post.article?.cover_media || post.card || post.media?.external || post.media?.broadcast || postMedia(post).length);
+}
+
+function eligibleQuote(post: Post) {
+    return post.type === 'status' && !post.community_note && !post.possibly_sensitive &&
+        !post.withheld_scope && !post.author?.blocking;
+}
+
+function canNest(post: Post, quote: Post) {
+    return !post.replying_to && !post.reposted_by && !post.community_note &&
+        eligibleQuote(quote) && differentAuthors(post, quote) &&
+        !(hasMedia(post) && hasMedia(quote));
+}
+
+function canPreviewInner(post: Post, quote: Post, inner: Post) {
+    if (!eligibleQuote(inner) || !differentAuthors(quote, inner) || inner.article ||
+        inner.card || inner.poll || inner.media?.external || inner.media?.broadcast) return false;
+    const media = postMedia(inner);
+    return !media.length || (!hasMedia(post) && !hasMedia(quote) &&
+        media.every(item => ['photo', 'video', 'gif'].includes(item.type) && !item.sensitive_media_warning));
 }
 
 async function fetchStatus(id: string, request: typeof fetch, timeout = 5000) {
@@ -522,13 +564,27 @@ async function previewFor(id: string, request: typeof fetch, translator: typeof 
         const parent = thread.find(p => p?.id === parentId) ?? (await fetchStatus(parentId, request, 3000))?.post;
         if (parent?.type === 'status') return postPart(parent, false);
     }
-    // A shared link previews its direct quote only, even if FxTwitter embeds more.
-    const [parts, parent] = await Promise.all([
+    async function innerQuote() {
+        const quote = posts[1];
+        if (!timeline || !quote || quote.id === id || !canNest(post, quote)) return;
+        // FxTwitter often omits the third post, even when X shows it.
+        // Reuse supplied data first and never walk past this one lookup.
+        const full = quote.quote ? quote : thread.find(p => p?.id === quote.id && p.quote)
+            ?? (await fetchStatus(quote.id, request, 2500))?.post;
+        const inner = full?.quote;
+        if (!full || !inner || !distinct(inner.id) || !canPreviewInner(post, quote, inner)) return;
+        // The second response can include a new note or additional media.
+        if (full !== quote && (!canNest(post, full) || !canPreviewInner(post, full, inner))) return;
+        const part = await postPart(inner, true);
+        if (part && (part.imageText || postMedia(inner).length)) return part;
+    }
+    const [parts, parent, inner] = await Promise.all([
         Promise.all(posts.map((p, i) => postPart(p, i > 0))),
-        parentPart().catch(() => null),
+        parentPart().catch(() => null), innerQuote().catch(() => null),
     ]);
     if (parts.some(p => !p)) return null;
     if (parent) parts[0]!.parent = parent;
+    if (inner) parts[1]!.innerQuote = inner;
     return parts as PostPart[];
 }
 
@@ -666,7 +722,7 @@ export async function tweetReaderSections(id: string, request = fetch) {
     const sections = [];
     for (const [part, role] of [
         [post.parent, 'Parent post'], [post, post.parent ? 'Reply' : ''],
-        [quote, 'Quoted post'],
+        [quote, 'Quoted post'], [quote?.innerQuote, 'Nested quote'],
     ] as const) {
         if (!part) continue;
         const { byline, media } = postDetails(part.post);
@@ -849,6 +905,16 @@ async function photoDetails(parts: PostPart[], media: Media[][], options: Captio
     return media.map(group => photos.splice(0, group.length));
 }
 
+// A nested preview gets at most one small still. Never send its gallery
+// or player as another attachment, or use it as the reply command source.
+async function quoteThumbnail(item: Media | undefined, options: CaptionOptions) {
+    const url = item?.type === 'photo' ? item.url : item?.thumbnail_url;
+    if (!url || !(isTwitterImageUrl(url) ||
+        /^https:\/\/pbs\.twimg\.com\/(?:amplify_video_thumb|ext_tw_video_thumb|tweet_video_thumb)\/(?:[\w-]+\/)*[\w-]+\.(?:jpg|jpeg|png|webp)$/.test(url))) return;
+    const { loadPostPhoto } = await import('./TweetCaption.js');
+    return (await (options.photo ?? loadPostPhoto)(url, 'small')) ?? undefined;
+}
+
 // A link card's banner is a fallback, not an uploaded photo. When the
 // other author shared photos, keep the destination in the caption instead.
 function photoQuoteLink(parts: PostPart[], sections: {media: Media[]; fallback: Media | null}[]) {
@@ -890,7 +956,7 @@ function mediaTextBlocks(part: PostPart, note: string | undefined, budget: numbe
 }
 
 async function captionCards(results: (PostPart[] | null)[], options: CaptionOptions) {
-    const { needsNativePhotoText, renderTweetCaption } = await import('./TweetCaption.js');
+    const { needsNativePhotoText, renderMediaQuote, renderTweetCaption } = await import('./TweetCaption.js');
     const files: AttachmentBuilder[] = [];
     const components = [];
     let length = 0;
@@ -920,6 +986,14 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
             return { caption, media, postUrl, fallback };
         };
         const sections = parts.map(section);
+        const inner = parts[1]?.innerQuote;
+        if (inner) {
+            const { caption, media } = section(inner);
+            sections[1].caption.innerQuote = {
+                ...caption, mediaType: media[0]?.type,
+                thumbnail: await quoteThumbnail(media[0], options).catch(() => undefined),
+            };
+        }
         const post = parts[0].post;
         const simplePhotoPost = black && !post.replying_to?.status && (!post.quote || !!sections[1]) &&
             parts.every(p => !p.post.possibly_sensitive);
@@ -970,9 +1044,14 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         const videoCaptions = players.some(Boolean);
         const nativeVideo = videoCaptions && !post.replying_to?.status && (!post.quote || !!quote);
         const nativeText = nativePhoto || nativeVideo;
+        // Reserve two bylines per remaining link. When Discord's ten-file
+        // budget is tight, draw the excerpt inside its quoted caption.
+        const splitInner = nativeText && files.length + 2 * (results.length - index) < 10
+            ? quote?.caption.innerQuote : undefined;
+        const selectable = sections.map(({caption}) => nativeText && (!caption.innerQuote || !!splitInner));
         const display: Caption[] = sections.map(({caption}, i) => ({
             ...caption,
-            ...(nativeText ? { text: '', title: undefined, note: undefined } : {}),
+            ...(selectable[i] ? { text: '', title: undefined, note: undefined, innerQuote: undefined } : {}),
             engagement: singleClip || videoCaptions || nativePhoto ? undefined : caption.engagement,
             hasVideo: players[i],
         }));
@@ -981,8 +1060,11 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
             // Keep the two authors together, even for a video-only post.
             whole = await renderTweetCaption(display[0], captionOptions, display[1], before);
         }
-        const images = whole ? [whole] : await Promise.all(display.map((caption, i) =>
-            renderTweetCaption(caption, captionOptions, undefined, i === 0 ? before : undefined)));
+        const [images, innerImage] = await Promise.all([
+            whole ? [whole] : Promise.all(display.map((caption, i) =>
+                renderTweetCaption(caption, captionOptions, undefined, i === 0 ? before : undefined))),
+            splitInner && renderMediaQuote(splitInner, options).catch(() => null),
+        ]);
         const addCaption = ({buffer, alt}: {buffer: Buffer; alt: string}, i: number) => {
             // The first byline identifies the media source for the whole frame.
             const name = firstName || `x-caption-${files.length}-${i}-${parts[i].post.id}.png`;
@@ -1008,18 +1090,19 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         // Reserve a divider, a frame, the bylines and all galleries before
         // sharing Discord's 40 components between the native captions.
         const galleryCount = galleries.reduce((sum, g) => sum + Math.ceil(g.length / 10), 0);
-        const authors = nativeText ? sections.length : 1;
+        const authors = selectable[1] ? 2 : 1;
         // Keep the whole URL clickable even when the body needs an excerpt.
         const budget = Math.floor((4000 / results.length - (article?.link.length ?? 0)) / authors) - 2;
         if (budget < 40) return null;
-        const available = Math.floor(40 / results.length) - 2 - sections.length - galleryCount - (albumName ? 2 : 0);
+        const available = Math.floor(40 / results.length) - 2 - sections.length - galleryCount
+            - (albumName ? 2 : 0) - (innerImage ? 1 : 0);
         const maxBlocks = Math.min(6, Math.floor(available / authors));
         for (const [indexInPost, image] of images.entries()) {
             if (!image || files.length >= 10) return null;
             // Replies resolve the media owner from this filename.
             const i = whole ? owner : indexInPost;
             addCaption(image, i);
-            if (nativeText) {
+            if (selectable[i]) {
                 const link = article?.index === i ? article.link : undefined;
                 mediaTextBlocks(parts[i], sections[i].caption.note, budget, maxBlocks, link).forEach(addText);
             }
@@ -1034,6 +1117,7 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
                 .setCustomId('tweet:album:' + parts[1].post.id + ':' + index);
             card.addActionRowComponents(new ActionRowBuilder<ButtonBuilder>().addComponents(button));
         }
+        if (innerImage) addCaption(innerImage, 1);
         if (parts.length === 1 && parts[0].post.quote) {
             addText('>>> *Quoted post unavailable*');
         }
