@@ -48,7 +48,7 @@ export async function playerOptions(assets,sample) {
   const samples=[
     {title:'Full caption',note:'The action row sits between the quote and the original clip.',
       components:[{type:17,components:[{items:[{caption:true,media:{url},description:png.alt}]},video(source)]}]},
-    {title:'Shared frame · live',note:'Both captions are selectable. The curve points to the author of the quoted clip.',
+    {title:'Shared frame · live',note:'Both captions are selectable. The quoted author and clip appear below the divider.',
       components:await hybridCard({sample,theme:'dark',assets})},
   ];
   if (assets.has('/flower.mp4')) {

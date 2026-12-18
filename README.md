@@ -94,10 +94,10 @@ For photo posts and quotes, the bot measures the wrapped text and photo grids
 for both authors together. If fitting the card into a 350-pixel-high preview
 would shrink the text below 14 pixels, each author gets selectable Discord
 text under their X byline, followed by their original photos. Both posts
-share one Discord frame. A short curved line leads into the quoted author's
-avatar. These previews omit the engagement row and share Discord's text
-budget between authors. Reply threads, nested quotes and sensitive photos
-keep their existing layouts.
+share one Discord frame. A thin divider labeled “Quoted post” separates
+the two authors, with both avatars aligned on the left. These previews
+omit the engagement row and share Discord's text budget between authors.
+Reply threads, nested quotes and sensitive photos keep their existing layouts.
 
 When one author shares an external link and the other shares photos, the
 link stays clickable under its author's text. The bot omits the website's
@@ -123,7 +123,7 @@ lists use Discord bullets. Very long captions show an excerpt. A video without
 text goes directly below the header.
 
 For a post and quote with one video, both authors share the same frame and
-curved connector as tall photo quotes. The player sits directly below the
+labeled divider as tall photo quotes. The player sits directly below the
 caption of the author who posted the clip. Both captions are selectable
 unless a nested quote needs an image for its excerpt and thumbnail.
 Reply threads keep their connected captions with a small video icon
