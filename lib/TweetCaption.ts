@@ -103,6 +103,7 @@ export interface Caption<Photo = Image> {
     verification?: Verification;
     engagement?: Engagement;
     photos?: { image: Photo; alt?: string }[];
+    article?: { title: string; summary: string };
     hasVideo?: boolean;
     innerQuote?: InnerQuote;
 }
@@ -137,6 +138,8 @@ const timelineWidth = 598, compactWidth = 482, column = 64, rightPad = 16;
 const captionPixels = 1024;
 const postType = { size: 24, lead: 31 };
 const videoType = { size: 27, lead: 34 };
+// Leave the author's paragraphs readable alongside a full-width article cover.
+const articleType = { size: 28, lead: 32 };
 const noteSize = 21, noteLead = 27, translationLead = 26;
 const tileGap = 2;
 
@@ -226,8 +229,21 @@ function innerLayout(ctx: SKRSContext2D, part: InnerQuote, left: number, right: 
     return {part, left, inset, right, avatarSize, top: 0, fullWidth: false, translation, start, body, textX, height, alt};
 }
 
-function layout<Photo extends Dimensions>(ctx: SKRSContext2D, part: Caption<Photo>, options: CaptionOptions, thumbnail: boolean, beforeQuote: boolean,
-    fullWidth: boolean, maxRows?: number) {
+function articleLayout(ctx: SKRSContext2D, article: NonNullable<Caption['article']>, width: number) {
+    const heading = font(27, true), body = font(23);
+    ctx.font = heading;
+    const title = excerpt(ctx, article.title.slice(0, 512), width, 2);
+    ctx.font = body;
+    const summary = excerpt(ctx, article.summary, width, 4 - title.length);
+    const rows = [
+        ...title.map((text, i) => ({ text, font: heading, y: 8 + 25 + i * 30 })),
+        ...summary.map((text, i) => ({ text, font: body, y: 8 + title.length * 30 + 4 + 21 + i * 27 })),
+    ];
+    return { title, summary, rows, height: 8 + title.length * 30 + (summary.length ? 4 + summary.length * 27 : 0) };
+}
+
+function layout<Photo extends Dimensions>(ctx: SKRSContext2D, part: Caption<Photo>, options: CaptionOptions & { articleCard?: boolean },
+    thumbnail: boolean, beforeQuote: boolean, fullWidth: boolean, maxRows?: number) {
     const timeline = options.theme === 'dark';
     const { quoted } = part;
     const width = timeline ? timelineWidth : compactWidth;
@@ -236,11 +252,11 @@ function layout<Photo extends Dimensions>(ctx: SKRSContext2D, part: Caption<Phot
     const photos = part.photos ?? [];
     const grid = photoGrid(photos.map(p => p.image), edge - inset, thumbnail);
     const textRight = edge - (thumbnail ? grid.width + 12 : 0);
-    const type = options.videoFrame ? videoType : postType;
+    const type = options.articleCard ? articleType : options.videoFrame ? videoType : postType;
     const size = timeline ? type.size : (quoted ? 14 : 15);
     const lead = timeline ? type.lead : size + 4;
     const avatarSize = timeline ? (quoted ? 24 : 40) : (quoted ? 21 : 26);
-    const top = timeline ? 13 : (quoted ? 10 : 4);
+    const top = timeline ? (options.articleCard ? 10 : 13) : (quoted ? 10 : 4);
     const textX = fullWidth ? 16 : inset;
     ctx.font = font(size, true);
     const headline = lines(ctx, part.title ?? '', textRight - textX);
@@ -252,7 +268,7 @@ function layout<Photo extends Dimensions>(ctx: SKRSContext2D, part: Caption<Phot
     const text = maxRows ? part.text.replace(/\n{2,}/g, ' ') : part.text;
     const body = maxRows ? excerpt(ctx, text, textRight - textX, maxRows, indents) : lines(ctx, text, textRight - textX, indents);
     ctx.letterSpacing = '0px';
-    const rowHeight = (line: string) => line ? lead : Math.ceil(lead / 2);
+    const rowHeight = (line: string) => line ? lead : options.articleCard ? 8 : Math.ceil(lead / 2);
     const rows = [...headline, ...body];
     const gap = headline.length && body.length ? 4 : 0;
     const translation = part.translatedFrom ? 'Translated from ' + part.translatedFrom : '';
@@ -265,15 +281,17 @@ function layout<Photo extends Dimensions>(ctx: SKRSContext2D, part: Caption<Phot
     ctx.font = font(noteSize);
     const note = lines(ctx, part.note ?? '', edge - textX);
     const inner = part.innerQuote && innerLayout(ctx, part.innerQuote, inset, edge);
-    const height = contentHeight + noteHeight(note) + (inner ? inner.height + 8 : 0);
+    const article = part.article && articleLayout(ctx, part.article, edge - inset);
+    const height = contentHeight + (article?.height ?? 0) + noteHeight(note) + (inner ? inner.height + 8 : 0);
     const photoY = thumbnail ? Math.round((start + contentHeight - top - grid.height) / 2) : textEnd + 12;
     const photoX = thumbnail ? edge - grid.width : inset;
     const byline = [part.name, part.handle && '@' + part.handle].filter(Boolean).join(' ') || 'X post';
     const labels = photos.map((p, i) => p.alt || (photos.length === 1 ? 'Photo' : 'Photo ' + (i + 1)));
     const attribution = (quoted ? 'Quoting ' : '') + byline;
     const alt = [attribution, part.hasVideo && 'Video', translation, part.title, maxRows ? body.join('\n') : part.text,
-        ...labels, inner?.alt].filter(Boolean).join('\n');
-    return { part, alt, note, inner, translation, inset, size, avatarSize, top, headline, body, rowHeight, gap, start, height, width,
+        ...(article ? ['X Article', photos[0]?.alt, article.title.join(' '), article.summary.join(' ')] : labels),
+        inner?.alt].filter(Boolean).join('\n');
+    return { part, alt, note, inner, article, translation, inset, size, avatarSize, top, headline, body, rowHeight, gap, start, height, width,
         right: edge, timeline, grid, photoX, photoY, thumbnail, textX, fullWidth, indents };
 }
 
@@ -281,15 +299,15 @@ const descriptionLimit = 1024;
 type RenderBlock = ReturnType<typeof layout<Image>>;
 
 function useQuoteThumbnail(part: Caption<Dimensions>, nested?: Caption<Dimensions>) {
-    return (part.photos?.length ?? 0) > 1 && nested?.photos?.length === 1 && !!nested.text;
+    return !nested?.article && (part.photos?.length ?? 0) > 1 && nested?.photos?.length === 1 && !!nested.text;
 }
 
 // Discord fits the entire attachment into a roughly 350px-high preview.
-// At that height, keep at least 14px of the timeline's 24px body type.
+// At that height, keep at least 14px of the author's body type.
 // Missing CDN dimensions can be checked again after decoding the image.
 export function needsNativePhotoText(sections: {caption: Caption; media: Partial<Dimensions>[]}[],
     decoded?: {image: Dimensions}[][]) {
-    if (!sections.some(({caption: c}) => c.text || c.title || c.note)) return false;
+    if (!sections.some(({caption: c}) => c.text || c.title || c.article || c.note)) return false;
     const parts: Caption<Dimensions>[] = [];
     for (const [i, {caption, media}] of sections.entries()) {
         if (caption.text.length > 4096) return true;
@@ -304,11 +322,12 @@ export function needsNativePhotoText(sections: {caption: Caption; media: Partial
     // Measure the same wrapping, grid rows and quoted thumbnail as the PNG.
     const ctx = createCanvas(1, 1).getContext('2d');
     const thumbnail = useQuoteThumbnail(parts[0], parts[1]);
+    const articleCard = parts.some(p => p.article);
     let height = (parts[0].engagement ? 32 : 0) + (parts[1] ? 12 : 0);
     for (const part of parts) {
-        height += layout(ctx, part, {theme:'dark'}, part.quoted && thumbnail, !!parts[1] && !part.quoted, false).height;
+        height += layout(ctx, part, {theme:'dark', articleCard}, part.quoted && thumbnail, !!parts[1] && !part.quoted, false).height;
     }
-    return height > 350 * postType.size / 14;
+    return height > 350 * (articleCard ? articleType : postType).size / 14;
 }
 
 // Reserve the text first. Let short galleries use their natural height
@@ -347,6 +366,34 @@ function drawPhotos(ctx: SKRSContext2D, block: Pick<RenderBlock, 'grid' | 'photo
         ctx.strokeStyle = border;
         ctx.lineWidth = 2;
         ctx.stroke();
+    }
+    ctx.restore();
+}
+
+function drawArticle(ctx: SKRSContext2D, block: RenderBlock, c: typeof colors.dark) {
+    const { article, photoX: x, photoY, grid } = block;
+    if (!article) return;
+    const bottom = grid.height ? photoY + grid.height * grid.scale : photoY - 12;
+    ctx.save();
+    ctx.letterSpacing = '0px';
+    if (grid.height >= 48) {
+        ctx.fillStyle = 'rgba(0,0,0,.82)';
+        ctx.beginPath();
+        ctx.roundRect(x + 10, bottom - 39, 99, 29, 6);
+        ctx.fill();
+        ctx.fillStyle = '#fff';
+        ctx.font = font(19, true);
+        ctx.fillText('Article', x + 41, bottom - 18);
+        ctx.save();
+        ctx.translate(x + 18, bottom - 33);
+        ctx.scale(.72, .72);
+        ctx.fill(mark);
+        ctx.restore();
+    }
+    ctx.fillStyle = c.ink;
+    for (const row of article.rows) {
+        ctx.font = row.font;
+        ctx.fillText(row.text, x, bottom + row.y);
     }
     ctx.restore();
 }
@@ -575,6 +622,7 @@ function draw(ctx: SKRSContext2D, block: RenderBlock, [avatar, innerAvatar]: (Im
         y += gap;
     }
     if (block.grid.height) drawPhotos(ctx, block, c.edge);
+    if (block.article) drawArticle(ctx, block, c);
     if (block.inner) {
         ctx.save();
         ctx.translate(0, height - noteHeight(block.note) - block.inner.height - 12);
@@ -650,6 +698,7 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     const measure = createCanvas(1, 1).getContext('2d');
     // A full second photograph below a gallery makes Discord shrink the text.
     const quoteThumbnail = useQuoteThumbnail(part, nested);
+    const layoutOptions = { ...options, articleCard: parts.some(p => p.article) };
     // A standalone clip can use the entire player width below its byline.
     // Leave the avatar column clear for thread connectors and nested cards.
     const fullWidth = !!(timeline && options.videoFrame && parts.length === 1 && !part.quoted && !part.photos?.length);
@@ -664,7 +713,7 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     // Bound the measurement work for very long posts.
     const blocks = parts.map(p => {
         const measured = p.text.length > 4096 ? { ...p, text: p.text.slice(0, 4096) + '…' } : p;
-        return layout(measure, measured, options, p.quoted && quoteThumbnail, !!nested && p === part, fullWidth);
+        return layout(measure, measured, layoutOptions, p.quoted && quoteThumbnail, !!nested && p === part, fullWidth);
     });
     const rows = blocks.reduce((sum, b) => sum + b.body.length, 0);
     const measuredHeight = blocks.reduce((sum, b) => sum + b.height, 0);
@@ -677,9 +726,9 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
         for (const [index, { i, count }] of order.entries()) {
             const budget = Math.floor(remaining / (order.length - index));
             const p = blocks[i].part;
-            const thumb = p.photos?.length === 1 && !!p.text;
+            const thumb = !p.article && p.photos?.length === 1 && !!p.text;
             const limit = count > budget || thumb ? budget : undefined;
-            blocks[i] = layout(measure, p, options, thumb, !!nested && parts[i] === part, fullWidth, limit);
+            blocks[i] = layout(measure, p, layoutOptions, thumb, !!nested && parts[i] === part, fullWidth, limit);
             remaining -= blocks[i].body.length;
         }
     }

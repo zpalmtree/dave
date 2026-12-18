@@ -119,6 +119,14 @@ When one author shares an external link and the other shares photos, the
 link stays clickable under its author's text. The bot omits the website's
 preview banner so the photo gallery and image replies use the actual photos.
 
+An X Article with a photo cover appears under its author's introduction,
+inside the quote when quoted. Compact cards show the cover with an X Article
+badge, the headline and up to three lines of preview text. If the card
+would make the post text too small or the cover can't be downloaded, the
+bot keeps the same order with selectable text around the original image.
+Image replies still use the original cover. See the
+[article examples](http://localhost:4199/?set=photos#article).
+
 For native galleries, Dave sends small original photos and MP4s with the
 bylines so Discord can display them without first fetching them from X.
 Up to four files share a 900 ms download deadline and an 8 MiB budget
