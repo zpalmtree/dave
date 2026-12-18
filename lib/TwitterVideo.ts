@@ -51,24 +51,41 @@ type MessageWithLinks = {
 };
 
 // The first attachment identifies a post in a batch. For photos drawn into
-// the PNG, keep only public CDN keys here so replies need no visible links,
-// extra lookup or in-memory cache. Native galleries already carry their URLs.
+// the PNG or uploaded separately, keep only public CDN keys so replies
+// need no visible links, extra lookup or in-memory cache.
 export const MAX_CARD_PHOTOS = 20;
 const photoKeys = String.raw`(?:\.(?:jpg|jpeg|png|webp)-[\w-]+){1,${MAX_CARD_PHOTOS}}`;
 const validKeys = new RegExp('^' + photoKeys + '$');
 const postFile = new RegExp(String.raw`^x-post-\d+-(\d{1,20})(${photoKeys}|\.z-[\w-]{1,220})?\.png$`);
 const captionFile = /^x-caption-\d+-[01]-\d{1,20}\.png$/;
+const uploadedPhoto = /^x-media-\d+-([\w-]+)\.(jpg|jpeg|png|webp)$/;
+const uploadedVideo = /^x-media-\d+\.mp4$/;
+
+function photoKey(src: string) {
+    if (!isTwitterImageUrl(src)) return null;
+    const url = new URL(src);
+    const key = /^\/media\/([\w-]+)(?:\.(\w+))?$/.exec(url.pathname);
+    return key && { id: key[1], format: url.searchParams.get('format') || key[2], original: url.searchParams.get('name') === 'orig' };
+}
+
+// Retain the public photo key so image replies still resolve originals in
+// gallery order, even after Discord replaces attachment:// with a CDN URL.
+export function tweetMediaFilename(index: number, src: string) {
+    if (isTwitterVideoUrl(src)) return `x-media-${index}.mp4`;
+    const key = photoKey(src);
+    if (!key?.original) return null;
+    const name = `x-media-${index}-${key.id}.${key.format}`;
+    return name.length <= 240 && uploadedPhoto.test(name) ? name : null;
+}
 
 export function tweetPostFilename(index: number, id: string, photos: string[]) {
     if (photos.length > MAX_CARD_PHOTOS) return null;
     const prefix = `x-post-${index}-${id}`;
     let keys = '';
     for (const src of photos) {
-        if (!isTwitterImageUrl(src)) return null;
-        const url = new URL(src);
-        const key = /^\/media\/([\w-]+)(?:\.(\w+))?$/.exec(url.pathname);
+        const key = photoKey(src);
         if (!key) return null;
-        keys += `.${url.searchParams.get('format') || key[2]}-${key[1]}`;
+        keys += `.${key.format}-${key.id}`;
     }
     // Album keys often share a long prefix. Compress just the public keys
     // when the plain list would overflow Discord's attachment filename.
@@ -89,17 +106,19 @@ function originalKeys(keys = '') {
     }
 }
 
-export function isTweetCaption(message: MessageWithLinks, name?: string | null) {
+export function isTweetPreviewFile(message: MessageWithLinks, name?: string | null) {
     return !!message.author?.id && message.author.id === message.client?.user?.id
-        && (postFile.test(name ?? '') || captionFile.test(name ?? ''));
+        && !!name && (postFile.test(name) || captionFile.test(name) || uploadedPhoto.test(name) || uploadedVideo.test(name));
 }
 
 type PreviewPart = ContainerComponent['components'][number] | Message['components'][number];
-function galleryFile(part?: PreviewPart) {
-    if (part?.type !== ComponentType.MediaGallery) return '';
-    const url = part.items[0]?.media.url ?? '';
+function attachmentFilename(url: string) {
     // A file with the same name on an external media host is just a photo.
     return /^(?:attachment:\/\/|https:\/\/(?:cdn\.discordapp\.com|media\.discordapp\.net)\/attachments\/\d+\/\d+\/)([^/?]+)(?:\?|$)/.exec(url)?.[1] ?? '';
+}
+
+function galleryFile(part?: PreviewPart) {
+    return part?.type === ComponentType.MediaGallery ? attachmentFilename(part.items[0]?.media.url ?? '') : '';
 }
 
 function captionSources(parts: readonly PreviewPart[]) {
@@ -173,8 +192,13 @@ function previewCards(message: MessageWithLinks) {
 export function tweetPreviewImages(message: MessageWithLinks) {
     if (!message.author?.id || message.author.id !== message.client?.user?.id) return [];
     return previewCards(message).flatMap(card =>
-        captionSources(card).flatMap(({items}) => items.filter(item => !item.spoiler && isTwitterImageUrl(item.media.url))
-            .map(item => item.media.url)));
+        captionSources(card).flatMap(({items}) => items.flatMap(item => {
+            if (item.spoiler) return [];
+            const url = item.media.url;
+            const photo = uploadedPhoto.exec(attachmentFilename(url));
+            if (photo) return [`https://pbs.twimg.com/media/${photo[1]}.${photo[2]}?name=orig`];
+            return isTwitterImageUrl(url) ? [url] : [];
+        })));
 }
 
 // Components V2 messages have no content or legacy embeds. Read only our own

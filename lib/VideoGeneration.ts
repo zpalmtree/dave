@@ -16,7 +16,7 @@ import {
 } from './VideoCharacters.js';
 import { VIDEO_CLIP_EXTENSIONS } from './VideoSourceClip.js';
 import { withTyping } from './Typing.js';
-import { isTweetCaption, stripTwitterPostLinks, twitterPostFromMessage } from './TwitterVideo.js';
+import { isTweetPreviewFile, stripTwitterPostLinks, twitterPostFromMessage } from './TwitterVideo.js';
 import { youtubeVideoFromMessage } from './YoutubeVideo.js';
 import { gifVideoFromMessage, stripGifVideoLinks } from './GifVideo.js';
 import { prepareVideoDelivery, VideoOutputFormat } from './VideoGifDelivery.js';
@@ -372,7 +372,7 @@ function isAnimatedWebpAttachment(attachment: { contentType?: string | null; nam
 
 function videoStillAttachments(msg: Message) {
     return [...msg.attachments.values()].filter(attachment => {
-        if (isTweetCaption(msg, attachment.name)) return false;
+        if (isTweetPreviewFile(msg, attachment.name)) return false;
         const mime = attachment.contentType?.split(';')[0].toLowerCase();
         if (mime === 'image/gif' || inferredImageMime(attachment.name) === 'image/gif') return false;
         if (isAnimatedWebpAttachment(attachment) || isAnimatedPngAttachment(attachment)) return false;
@@ -416,6 +416,7 @@ export function videoSourceImageFromMessage(msg: Message, reply?: Message | null
 /** The broker extracts a representative frame from the clip with ffmpeg. */
 export function videoClipSourceImageFromMessage(msg: Message): SubmittedVideoClipSourceImage | null {
     const clips = [...msg.attachments.values()].filter(attachment => {
+        if (isTweetPreviewFile(msg, attachment.name)) return false;
         const mime = attachment.contentType?.split(';')[0].toLowerCase();
         const extension = attachment.name?.split('.').pop()?.toLowerCase();
         if (extension === 'webp' || mime === 'image/webp') return isAnimatedWebpAttachment(attachment);

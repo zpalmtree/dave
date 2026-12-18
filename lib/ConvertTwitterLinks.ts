@@ -1,17 +1,20 @@
-import { Message, MessageFlags, PermissionsBitField, TextChannel, MessageReaction, User, type MessageCreateOptions } from 'discord.js';
+import { Message, MessageFlags, PermissionsBitField, TextChannel, MessageReaction, User } from 'discord.js';
+import type fetch from 'node-fetch';
 
 import { canProcessMessage } from './Privacy.js';
 import { runWithTokenSpendContext } from './TokenSpend.js';
 import type { CaptionOptions } from './TweetCaption.js';
+import { attachTweetMedia } from './TweetMedia.js';
 import { discordTweetPreview, uproarTweetPreview, tweetLinks, type TweetLink } from './TweetTranslation.js';
 import { sleep, tryDeleteMessage, tryReactMessage } from './Utilities.js';
 
-type Preview = (links: TweetLink[], allowEmbeds: boolean, captions?: CaptionOptions) => Promise<MessageCreateOptions | null>;
+type PreviewPayload = Awaited<ReturnType<typeof discordTweetPreview | typeof uproarTweetPreview>>;
+type Preview = (links: TweetLink[], allowEmbeds: boolean, captions?: CaptionOptions) => Promise<PreviewPayload>;
 
 const discordPreview: Preview = (links, allowEmbeds, captions) =>
     discordTweetPreview(links, undefined, undefined, allowEmbeds, captions);
 
-export async function convertTwitterLinks(msg: Message, preview?: Preview): Promise<void> {
+export async function convertTwitterLinks(msg: Message, preview?: Preview, request?: typeof fetch): Promise<void> {
     const links = tweetLinks(msg.content);
     if (!links.length) return;
     const permissions = msg.guild?.members.me?.permissionsIn(msg.channel as TextChannel);
@@ -36,8 +39,18 @@ export async function convertTwitterLinks(msg: Message, preview?: Preview): Prom
         const payload = msg.author.bot ? null : await runWithTokenSpendContext(msg, 'tweet-translation', () => render(links, allowEmbeds, captions))
             .catch(() => null);
         if (!canProcessMessage(msg)) return;
+        const outgoing = captions && payload && 'files' in payload
+            ? await attachTweetMedia(payload, request).catch(() => payload) : payload;
+        if (!canProcessMessage(msg)) return;
         const channel = msg.channel as TextChannel;
-        const sentMsg = await channel.send(payload ?? fallback).catch(error => {
+        const sentMsg = await channel.send(outgoing ?? fallback).catch(error => {
+            // Only retry explicit rejections. A network timeout can mean
+            // Discord already accepted the message.
+            if (payload && outgoing !== payload && (error?.code === 50035 || error?.code === 40005 || error?.status === 413)) {
+                return channel.send(payload);
+            }
+            throw error;
+        }).catch(error => {
             if (payload && error?.code === 50035) return channel.send(fallback);
             throw error;
         });
