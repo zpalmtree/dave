@@ -49,12 +49,18 @@ export async function samples(assets) {
   },'light');
   const thread = await loadImage(screenshot.buffer);
   assets.set('/thread.png',screenshot.buffer);
-  // Exercise a phone photo using the cached forest scene at a 9:16 aspect ratio.
-  const forest = photos[1];
-  const portrait = createCanvas(Math.round(forest.height*9/16),forest.height);
-  portrait.getContext('2d').drawImage(forest,Math.round((portrait.width-forest.width)/2),0);
-  assets.set('/forest.png',portrait.toBuffer('image/png'));
-  const phonePhoto = {ids:['forest'],photos:[await loadImage(assets.get('/forest.png'))],captions:[landscapes[1][1]]};
+  // Exercise phone photos using the cached scenes at portrait aspect ratios.
+  async function portrait(index, id, ratio) {
+    const scene = photos[index];
+    const canvas = createCanvas(Math.round(scene.height*ratio),scene.height);
+    canvas.getContext('2d').drawImage(scene,Math.round((canvas.width-scene.width)/2),0);
+    const bytes = canvas.toBuffer('image/png');
+    assets.set('/'+id+'.png',bytes);
+    return loadImage(bytes);
+  }
+  const forest = await portrait(1,'forest',9/16);
+  const lake = await portrait(3,'lake',2/3);
+  const phonePhoto = {ids:['forest'],photos:[forest],captions:[landscapes[1][1]]};
   const trailReport = [
     'We spent most of yesterday looking for the old trail to the lake. The map shows a fork at the bridge, but there’s only one path there now.',
     'We found the turn on the way back. About a hundred yards before the bridge, look for two beech trees growing out of the same stump.',
@@ -121,6 +127,20 @@ export async function samples(assets) {
         'If you had one morning here, where would you go?',[]),
     ],
     photos:[
+      {timelineOnly:true,key:'photo-quote',title:'One photo above two quoted portraits',post:{
+        ...author(ridge,'This was the view from the other side of the lake.',[2]),
+        quote:{...notes,ids:['forest','lake'],photos:[forest,lake],captions:[landscapes[1][1],landscapes[3][1]],
+          text:'We took the narrow path down through the trees. All morning we could hear someone chopping wood, but we never saw a house.\n\nAt the bottom, the trail comes out by a little cabin. The woodpile runs the full length of the porch.'},
+      }},
+      {timelineOnly:true,key:'quoted-portrait',title:'Only the quote has a photo',post:{
+        ...author(ridge,'I remember that bend in the trail.',[]),
+        quote:{...notes,text:'Just past the footbridge, looking back toward the lake.',...phonePhoto},
+      }},
+      {timelineOnly:true,key:'photo-comment',title:'Photo above a text quote',post:{
+        ...ridge,text:'Found it on the way back.',...phonePhoto,
+        quote:author(notes,'Did you see the little path through the woods?',[]),
+      }},
+      {timelineOnly:true,key:'photo-grid',title:'Long caption above a gallery',post:author(ridge,trailReport,[2,1,3])},
       {timelineOnly:true,key:'portrait-photo',title:'Long caption with a portrait photo',
         post:{...ridge,text:trailReport,...phonePhoto}},
       {timelineOnly:true,key:'long-landscape',title:'Long caption with a landscape photo',

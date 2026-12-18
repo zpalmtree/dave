@@ -70,8 +70,8 @@ form p{margin-top:10px;font-size:14px}
   .message.dark.framed{padding:15px}
   .native-text{font-size:18px}
 }
-.framed .gallery:not(.multiple){justify-self:start;max-width:100%}
-.framed .gallery:not(.multiple) :is(img,video){width:auto;max-width:100%;height:auto;max-height:350px}
+:is(.conversation,.framed) .gallery:not(.multiple){justify-self:start;max-width:100%}
+:is(.conversation,.framed) .gallery:not(.multiple) :is(img,video){width:auto;max-width:100%;height:auto;max-height:350px}
 .framed .notice{color:#bbb}
 .video-credit{font-size:13px;line-height:18px;color:#c5c7cf;overflow-wrap:anywhere}
 .video-credit strong{color:#f2f3f5}
@@ -110,8 +110,8 @@ main.single{grid-template-columns:minmax(0,624px)}
 main.text{grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr))}
 main.text figure{max-width:624px}
 main.text:has(.message.dark) figure{max-width:598px}
-main.photos .message:not(.framed) .caption{justify-self:start;max-width:100%}
-main.photos .message:not(.framed) .caption img{width:auto;max-width:100%;max-height:350px}
+main.photos .message:not(.framed,.conversation)>.caption{justify-self:start;max-width:100%}
+main.photos .message:not(.framed,.conversation)>.caption img{width:auto;max-width:100%;max-height:350px}
 @media(max-width:480px){.options .button:last-child:nth-child(odd){grid-column:1/-1}}
 @media(max-width:480px){dialog>div{padding:8px}dialog .arrows{gap:4px}dialog .arrows button{padding:0 7px}.options{display:grid;grid-template-columns:1fr 1fr}.message{padding:8px}.message .attribution{padding:0 3px}}
 </style>
@@ -398,12 +398,12 @@ if(group==='text' && !comparison) {
 if(group==='photos' && !flat && theme==='dark') {
   find('main').className='text photos';
   find('h1').textContent='Photos in X posts';
-  find('#intro').textContent='Tall posts use selectable text. Open the photo on its own, or select a compact card to enlarge the entire post.';
+  find('#intro').textContent='Tall posts use selectable text. Each photo opens separately, and a frame groups the quoted author with their photos.';
 }
 if(group==='galleries' && !flat && theme==='dark') {
   find('main').className='text';
   find('h1').textContent='Photo galleries in X posts';
-  find('#intro').textContent='Read each row from left to right. Select a post to enlarge the whole gallery.';
+  find('#intro').textContent='Read each row from left to right. Open any photo in a tall post, or enlarge a compact gallery as one image.';
 }
 if(group==='media' && theme==='dark') {
   find('main').className='text';

@@ -335,7 +335,7 @@ test('community notes display under their own post or quote only when returned',
 test('a Community Note starts below the quoted thumbnail without shifting the photo',async()=>{
     const thumbnail={...photo,url:'https://pbs.twimg.com/media/Thumbnail.jpg'};
     const fields={media:{all:[photo,second]},quote:{...quote,media:{all:[thumbnail]}}};
-    const options={...black,photo:url=>swatch(url.startsWith(thumbnail.url)?'lime':'red',32)};
+    const options={...black,photo:url=>url.startsWith(thumbnail.url)?swatch('lime',32):swatch('red',22)};
     const plain=await cardPixels(await preview(fields,undefined,options));
     const noted=await cardPixels(await preview({...fields,quote:{...fields.quote,
         community_note:{text:'Only the north entrance is open.'}}},undefined,options));
@@ -547,14 +547,14 @@ test('single photos fill the post below the caption and replies can still resolv
     assert.deepEqual(getImageURLsFromMessage(timelineMessage(result)),[photo.url+'?name=orig']);
 });
 
-test('a photo stays with its author inside the post or quote and replies select the original',async()=>{
-    const red=await swatch('red'),blue=await swatch('blue');
+test('compact photos stay with their authors in one card and replies select the original',async()=>{
+    const red=await swatch('red',11),blue=await swatch('blue',11);
     const options={...black,photo:async url=>url.startsWith(photo.url)?red:blue};
     for (const [own,quoted] of [[true,false],[false,true],[true,true]]) {
         const result=await preview({media:{all:own?[photo]:[]},
             quote:{...quote,media:{all:quoted?[second]:[]}}},undefined,options);
         const {pixel}=await cardPixels(result);
-        const quoteTop=own?348:86;
+        const quoteTop=own?267:86;
         if(own) assert.equal(pixel(68,180),'ff0000');
         assert.equal(pixel(64,quoteTop+40),'2f3336');
         if(quoted) {
@@ -685,8 +685,8 @@ test('panoramas fill consecutive rows of one image in source order',async()=>{
     }
 });
 
-test('three and four image grids keep their tile and reply order inside a quote',async()=>{
-    const tiles=await Promise.all(['red','blue','lime','yellow'].map(c=>swatch(c)));
+test('compact three and four image grids keep their tile and reply order inside a quote',async()=>{
+    const tiles=await Promise.all(['red','blue','lime','yellow'].map(c=>swatch(c,14)));
     for(const count of [3,4]) {
         const items=Array.from({length:count},(_,i)=>({...photo,url:'https://pbs.twimg.com/media/Tile'+i+'.jpg'}));
         const result=await preview({quote:{...quote,media:{all:items}}},undefined,
@@ -712,7 +712,7 @@ test('a 13-photo quote keeps every slide in order in one PNG and preserves the o
     const items=album(13);
     const urls=items.map(p=>p.url+'?name=orig');
     const colors=items.map((_,i)=>(0xa00000+i*0x050509).toString(16));
-    const photos=await Promise.all(colors.map(color=>swatch('#'+color,42)));
+    const photos=await Promise.all(colors.map(color=>swatch('#'+color,34)));
     let active=0,peak=0;
     const result=await preview({quote:{...quote,media:{all:items}}},undefined,
         {...black,photo:async (url,size)=>{
@@ -725,7 +725,7 @@ test('a 13-photo quote keeps every slide in order in one PNG and preserves the o
     const {pixel}=await cardPixels(result);
     assert.ok(peak>0 && peak<=5);
     const samples=[];
-    for(const [n,y] of [[4,215],[5,365],[4,515]]) {
+    for(const [n,y] of [[4,215],[5,365],[4,455]]) {
         for(let i=0;i<n;i++) samples.push(pixel(77+(i+.5)*492/n,y));
     }
     assert.deepEqual(samples,colors);
@@ -744,16 +744,15 @@ test('a 13-photo quote keeps every slide in order in one PNG and preserves the o
     assert.deepEqual(getImageURLsFromMessage(timelineMessage(result)),[]);
 });
 
-test('a large photo set on the linked post stays above the quote, including the last tile',async()=>{
-    const first=await swatch('red',32),last=await swatch('blue',32);
+test('a tall album stays above the framed quote, including the last tile',async()=>{
+    const tile=await swatch('red',32);
     for(const n of [5,10,20]) {
         const items=album(n);
-        const result=await preview({media:{all:items},quote},undefined,
-            {...black,photo:async url=>url.startsWith(items.at(-1).url)?last:first});
-        const {png,pixel}=await cardPixels(result);
-        assert.equal(pixel(90,90),'ff0000');
-        assert.equal(pixel(550,png.height/2-150),'0000ff');
-        assert.equal(pixel(64,png.height/2-85),'2f3336');
+        const result=await preview({media:{all:items},quote},undefined,{...black,photo:async()=>tile});
+        const galleries=result.components.slice(2,-1);
+        assert.equal(galleries.length,Math.ceil(n/10));
+        assert.deepEqual(galleries.flatMap(g=>g.items.map(p=>p.description)),items.map(p=>p.alt_text));
+        assert.equal(result.components.at(-1).components[1].content,quote.text);
         assert.deepEqual(getImageURLsFromMessage(timelineMessage(result)),items.map(p=>p.url+'?name=orig'));
     }
 });
@@ -779,11 +778,11 @@ test('failed, hidden and oversized albums keep all originals in native galleries
     }
 });
 
-test('square and portrait photos in a quote retain all four edges at their own aspect ratios',async()=>{
+test('a photo-only quote keeps all four edges of square and portrait photos at their own aspect ratios',async()=>{
     const tiles=await Promise.all([400,530,527,400].map((h,i)=>article(['red','blue','lime','yellow'][i],false,h)));
     for (const n of [2,3,4]) {
         const items=tiles.slice(0,n).map((_,i)=>({...photo,url:'https://pbs.twimg.com/media/Full'+i+'.jpg'}));
-        const result=await preview({quote:{...quote,media:{all:items}}},undefined,
+        const result=await preview({text:'',quote:{...quote,text:'',media:{all:items}}},undefined,
             {...black,photo:async url=>tiles[items.findIndex(item=>url.startsWith(item.url))]});
         const {png}=await cardPixels(result);
         const ctx=createCanvas(png.width,png.height).getContext('2d');
@@ -872,11 +871,102 @@ test('the caption and photo together determine readability, including when dimen
     assert.equal(image.items[0].media.url,photo.url+'?name=orig');
 });
 
-test('photo-only posts and quoted photos still fit in a single card without pushing the quote out',async()=>{
+test('a landscape above two quoted portraits keeps both captions and all three originals in order',async()=>{
+    const originals=album(3).map((item,i)=>({...item,width:[1290,1206,1179][i],height:[760,2622,1820][i]}));
+    const text='The view from the other side of the lake.';
+    const paragraphs=['We followed the river back to the lake.','Here are the two photos I took on the way.'];
+    let downloads=0;
+    const result=await preview({text,media:{all:originals.slice(0,1)},
+        quote:{...quote,text:paragraphs.join('\n\n'),media:{all:originals.slice(1)}}},undefined,
+        {...black,photo:async()=>{downloads++;return null;}});
+    assert.equal(downloads,0);
+    const [byline,body,landscape,frame]=result.components;
+    assert.equal(byline.items[0].description,'Ridge @ridge');
+    assert.equal(body.content,text);
+    assert.equal(frame.type,ComponentType.Container);
+    const [quoted,...rest]=frame.components;
+    const portraits=rest.pop();
+    assert.equal(quoted.items[0].description,'Quoting Notes @notes');
+    assert.deepEqual(rest.map(c=>c.content),paragraphs);
+    const urls=originals.map(p=>p.url+'?name=orig');
+    assert.deepEqual(landscape.items.map(i=>i.media.url),urls.slice(0,1));
+    assert.deepEqual(portraits.items.map(i=>i.media.url),urls.slice(1));
+    assert.equal(result.files.length,2);
+    assert.equal(await captionBackground(result.files[0]),'313238ff');
+    assert.equal(await captionBackground(result.files[1]),'393a41ff');
+    for(const header of [byline,quoted]) {
+        const media=header.items[0].media;
+        media.url=media.url.replace('attachment://','https://cdn.discordapp.com/attachments/123/456/')+'?ex=abc';
+    }
+    const msg=timelineMessage(result);
+    assert.deepEqual(getImageURLsFromMessage(msg),urls);
+    const source=await twitterPostFromMessage(msg,async endpoint=>{
+        assert.ok(endpoint.endsWith('/101'));
+        return response({media:{photos:[originals[0]]}});
+    });
+    assert.equal(source.image.url,originals[0].url);
+});
+
+test('a longer comment can push an otherwise compact quoted gallery over the readability limit',async()=>{
+    const items=[photo,second].map(item=>({...item,width:400,height:400}));
+    const quoted={...quote,media:{all:items}};
+    const options={...black,photo:()=>swatch('red',32)};
+    await cardPixels(await preview({quote:quoted},undefined,options));
+    const text='The river was running so high that we had to turn back at the bridge. '.repeat(5).trim();
+    const result=await preview({text,quote:quoted},undefined,options);
+    assert.equal(result.components[1].content,text);
+    assert.equal(result.components[2].type,ComponentType.Container);
+    assert.equal(result.components[2].components.at(-1).items.length,2);
+});
+
+test('decoded portraits split tall quotes with photos on either side and preserve the source author',async()=>{
+    for (const own of [true,false]) {
+        const result=await preview({media:{all:own?[photo]:[]},
+            quote:{...quote,media:{all:own?[]:[second]},community_note:{text:'Look for @everyone.'}}},undefined,
+            {...black,photo:()=>swatch('red',64)});
+        const frame=result.components.at(-1);
+        assert.equal(frame.type,ComponentType.Container);
+        assert.equal(frame.components[1].content,quote.text);
+        assert.equal(frame.components[2].content,'**Community Note**\nLook for @\u2060everyone.');
+        assert.equal(result.components[1].content,main.text);
+        const item=own?photo:second;
+        const gallery=own?result.components[2]:frame.components[3];
+        assert.equal(gallery.items[0].media.url,item.url+'?name=orig');
+        const msg=timelineMessage(result);
+        assert.deepEqual(getImageURLsFromMessage(msg),[item.url+'?name=orig']);
+        const source=await twitterPostFromMessage(msg,async endpoint=>{
+            assert.ok(endpoint.endsWith(own?'/101':'/125'));
+            return response({media:{photos:[item]}});
+        });
+        assert.equal(source.image.url,item.url);
+    }
+});
+
+test('tall photo batches respect component and text limits across authors and gallery continuations',async()=>{
+    const links=tweetLinks([101,102,103,104].map(id=>'https://x.com/ridge/status/'+id).join(' '));
+    const items=album(13).map(p=>({...p,width:400,height:800}));
+    const text=Array(9).fill('The trail is open. '.repeat(7)).join('\n\n');
+    const note={text:'Check the latest trail conditions. '.repeat(20)};
+    const result=await discordTweetPreview(links,async url=>response({...main,id:url.split('/').at(-1),
+        text,community_note:note,media:{all:items.slice(0,1)},
+        quote:{...quote,text,community_note:note,media:{all:items.slice(1)}}}),undefined,true,{theme:'dark'});
+    const pieces=result.components.flatMap(c=>[c,...(c.components??[])]);
+    const body=pieces.map(c=>c.content??'').join('');
+    assert.ok(pieces.length<=40 && body.length<=4000);
+    assert.equal(result.files.length,8);
+    assert.equal(result.components.filter(c=>c.type===ComponentType.Container).length,4);
+    assert.equal(result.components.filter(c=>c.type===ComponentType.Separator).length,3);
+    assert.equal(body.match(/Community Note/g).length,8);
+    assert.ok(body.match(/The trail is open/g).length>=8);
+    assert.deepEqual(getImageURLsFromMessage(timelineMessage(result)),items.map(p=>p.url+'?name=orig'));
+    await assert.rejects(twitterPostFromMessage(timelineMessage(result)),/exactly one/);
+});
+
+test('photo-only posts with or without a photo-only quote still fit in a single card',async()=>{
     const options={...black,photo:async url=>swatch(url.startsWith(photo.url)?'red':'blue',128)};
     for(const quoted of [false,true]) {
-        const result=await preview({text:quoted?main.text:'',media:{all:[photo]},
-            quote:quoted?{...quote,media:{all:[second]}}:undefined},undefined,options);
+        const result=await preview({text:'',media:{all:[photo]},
+            quote:quoted?{...quote,text:'',media:{all:[second]}}:undefined},undefined,options);
         const {png,pixel}=await cardPixels(result);
         assert.ok(png.height<=3000);
         assert.equal(pixel(323,100),'ff0000');

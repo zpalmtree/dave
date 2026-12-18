@@ -3,6 +3,7 @@ import test from 'node:test';
 import {ComponentType, MessageFlags} from 'discord.js';
 import {Response} from 'node-fetch';
 import {createCanvas, loadImage} from 'canvas';
+import {renderTweetCaption} from '../dist/TweetCaption.js';
 import {discordTweetPreview, tweetLinks} from '../dist/TweetTranslation.js';
 import {handleTweetReader, tweetReaderPages} from '../dist/TweetReader.js';
 
@@ -19,19 +20,32 @@ const preview = async post=>discordTweetPreview(tweetLinks('https://x.com/ridge/
     requestFor(post),undefined,true,{theme:'dark',descriptions:true,
         photo:async()=>loadImage(createCanvas(32,43).toBuffer('image/png'))});
 
-test('a four-line post leaves eight quote lines and a photo without a button',async()=>{
-    const post={...main,quote};
-    const result=await preview(post);
-    assert.equal(result.files.length,1);
-    const file=result.files[0];
-    assert.match(file.name,/^x-post-0-125\./);
-    assert.ok(file.description.includes(main.text));
-    assert.equal(file.description.split('Quoting Notes @notes\n')[1].split('\nPhoto')[0].split('\n').length,8);
-    assert.match(file.description,/…\nPhoto$/);
+async function imageQuote(text,quotedText) {
+    const image=await loadImage(createCanvas(32,43).toBuffer('image/png'));
+    return renderTweetCaption({name:'Ridge',handle:'ridge',quoted:false,text},
+        {theme:'dark',allowExcerpt:true},
+        {name:'Notes',handle:'notes',quoted:true,text:quotedText,photos:[{image}]});
+}
+
+test('the image renderer leaves eight quote lines and a thumbnail after a four-line post',async()=>{
+    const file=await imageQuote(main.text,quote.text);
+    assert.ok(file.alt.includes(main.text));
+    assert.equal(file.alt.split('Quoting Notes @notes\n')[1].split('\nPhoto')[0].split('\n').length,8);
+    assert.match(file.alt,/…\nPhoto$/);
     // Even with the larger lettering and thumbnail the excerpt is wider than it is tall.
-    const png=await loadImage(file.attachment);
+    const png=await loadImage(file.buffer);
     assert.ok(png.height<=png.width);
-    assert.deepEqual(result.components.map(c=>c.type),[ComponentType.MediaGallery]);
+});
+
+test('a long quoted photo gets its own native excerpt below the complete comment',async()=>{
+    const result=await preview({...main,quote});
+    const [,comment,frame]=result.components;
+    assert.equal(comment.content,main.text);
+    assert.equal(frame.type,ComponentType.Container);
+    assert.match(result.files[0].name,/^x-post-0-125\./);
+    const body=frame.components.slice(1,-1).map(c=>c.content).join('\n\n');
+    assert.match(body,/^Report 1 .*…$/s);
+    assert.equal(frame.components.at(-1).items[0].media.url,photo.url);
 });
 
 test('previously posted buttons still open the complete text with its original photo',async()=>{
@@ -43,10 +57,14 @@ test('previously posted buttons still open the complete text with its original p
 
 test('text-only and quoted photo cards keep their wrapped line thresholds',async()=>{
     const rows=n=>Array(n).fill('Trail open.').join('\n');
-    for (const [n,withPhoto,short] of [[30,false,false],[31,false,true],[20,true,false],[21,true,true]]) {
-        const result=await preview(withPhoto ? {...main,text:rows(1),quote:{...quote,text:rows(n-1)}} : {...main,text:rows(n)});
+    for (const [n,short] of [[30,false],[31,true]]) {
+        const result=await preview({...main,text:rows(n)});
         assert.deepEqual(result.components.map(c=>c.type),[ComponentType.MediaGallery]);
         assert.equal(result.files[0].description.includes('…'),short);
+    }
+    for(const [n,short] of [[20,false],[21,true]]) {
+        const file=await imageQuote(rows(1),rows(n-1));
+        assert.equal(file.alt.includes('…'),short);
     }
 });
 
