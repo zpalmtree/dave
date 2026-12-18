@@ -155,6 +155,17 @@ export async function createTablesIfNeeded(db: Database) {
         timestamp TIMESTAMP NOT NULL
     )`, db);
 
+    // Older logs predate guild IDs. Only unresolved rows need the startup
+    // backfill, so each channel update can skip the resolved history.
+    const logColumns = await selectQuery('PRAGMA table_info(logs)', db);
+    if (!logColumns.some(column => column.name === 'guild_id')) {
+        await executeQuery('ALTER TABLE logs ADD COLUMN guild_id VARCHAR(255)', db);
+    }
+    await executeQuery(
+        'CREATE INDEX IF NOT EXISTS logs_pending_guild_idx ON logs(channel_id) WHERE guild_id IS NULL',
+        db,
+    );
+
     await executeQuery(`CREATE TABLE IF NOT EXISTS tank_games (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         user_id VARCHAR(255) NOT NULL,
