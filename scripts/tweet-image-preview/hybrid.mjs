@@ -13,7 +13,7 @@ function fixture(sample) {
   function status(p, id) {
     return {type:'status', id, text:p.text, lang:'en', ...p.original,
       author:{name:p.name,screen_name:p.handle,avatar_url:'https://pbs.twimg.com/profile_images/'+id+'/avatar.png'},
-      media:{all:p.ids.map((i,j)=>({type:'photo',alt_text:p.captions[j],
+      media:{all:p.ids.map((i,j)=>({type:'photo',alt_text:p.captions[j],width:p.photos[j].width,height:p.photos[j].height,
         url:typeof i==='string'?'https://pbs.twimg.com/media/'+i+'.png':prefix+i+'.jpg'}))}};
   }
   const main = status(sample.post,'122');
@@ -24,6 +24,9 @@ function fixture(sample) {
   if (main.quote) main.quote.created_timestamp = now - (reply ? 12*3600 : 36*3600);
   if (sample.key==='note' || sample.key==='photo-note') {
     main.quote.community_note={text:'Only the north approach has reopened. The south entrance remains closed while the trail crew replaces the steps.'};
+  }
+  if (sample.key==='portrait-note') {
+    main.community_note={text:'Only the entrance by the lake has reopened. The bridge is still closed.'};
   }
   if (reply) {
     main.replying_to={status:main.quote.id};
@@ -115,7 +118,7 @@ export async function hybridCard({sample, status, theme, assets}) {
         item.description ??= [status,status.quote].filter(Boolean).map(p=>p.author?.name+'\n'+p.text).join('\n\n');
         item.owner = /x-caption-\d+-1-/.test(url) ? 1 : 0;
       } else if (sample) {
-        if (url.startsWith('https://pbs.twimg.com/media/')) item.media.url = '/'+url.split('/').at(-1);
+        if (url.startsWith('https://pbs.twimg.com/media/')) item.media.url = '/'+new URL(url).pathname.split('/').at(-1);
         else if (url === flower || url === rabbit || url === portrait) {
           const path = new URL(url).pathname.slice('/demo'.length);
           item.media.url = assets.has(path) ? path : url !== rabbit

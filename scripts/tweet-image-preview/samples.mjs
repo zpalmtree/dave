@@ -1,5 +1,5 @@
 import {readFile} from 'node:fs/promises';
-import {loadImage} from 'canvas';
+import {createCanvas,loadImage} from 'canvas';
 import fetch from 'node-fetch';
 import {renderPost} from './render.mjs';
 
@@ -49,6 +49,18 @@ export async function samples(assets) {
   },'light');
   const thread = await loadImage(screenshot.buffer);
   assets.set('/thread.png',screenshot.buffer);
+  // Exercise a phone photo using the cached forest scene at a 9:16 aspect ratio.
+  const forest = photos[1];
+  const portrait = createCanvas(Math.round(forest.height*9/16),forest.height);
+  portrait.getContext('2d').drawImage(forest,Math.round((portrait.width-forest.width)/2),0);
+  assets.set('/forest.png',portrait.toBuffer('image/png'));
+  const phonePhoto = {ids:['forest'],photos:[await loadImage(assets.get('/forest.png'))],captions:[landscapes[1][1]]};
+  const trailReport = [
+    'We spent most of yesterday looking for the old trail to the lake. The map shows a fork at the bridge, but there’s only one path there now.',
+    'We found the turn on the way back. About a hundred yards before the bridge, look for two beech trees growing out of the same stump.',
+    'There’s a little wooden arrow on the far side of the trunk. You can only see it if you’re walking away from the lake.',
+    'We got there just as the sun came through the trees.',
+  ].join('\n\n');
   const update = renderPost(author(notes,'The new trail map is finally up at the lake. Look for the green marker behind the old sign.',[3]),'light');
   assets.set('/update.png',update.buffer);
   const notices = [
@@ -109,6 +121,17 @@ export async function samples(assets) {
         'If you had one morning here, where would you go?',[]),
     ],
     photos:[
+      {timelineOnly:true,key:'portrait-photo',title:'Long caption with a portrait photo',
+        post:{...ridge,text:trailReport,...phonePhoto}},
+      {timelineOnly:true,key:'long-landscape',title:'Long caption with a landscape photo',
+        post:author(ridge,trailReport,[1])},
+      {timelineOnly:true,key:'landscape',title:'Short caption with a landscape photo',
+        post:author(notes,'First light on the water.',[3])},
+      {timelineOnly:true,key:'photo-only',title:'Portrait photo without a caption',
+        post:{...notes,text:'',...phonePhoto}},
+      {timelineOnly:true,key:'portrait-note',title:'Translated caption with a Community Note',
+        post:{...scout,text:'The forest trail is open again.',...phonePhoto,
+          original:{lang:'fr',text:'Le sentier forestier est de nouveau ouvert.'}}},
       {key:'thread',title:'Screenshot attached to a post',post:{
         ...ridge,text:'So much for the shortcut.',ids:['thread'],photos:[thread],
         captions:['Field Notes and Ridge Journal compare contradictory trail signs.'],
