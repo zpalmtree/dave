@@ -189,6 +189,9 @@ export async function samples(assets) {
     media:[
       {timelineOnly:true,...example('quoted-clip','Video from the quoted post',
         'This is why we took the longer route.',[],'Wildflowers on the north trail this morning.',[])},
+      {timelineOnly:true,...example('wrapped-comment','Three lines above a quoted video',
+        'If you get a chance to walk this trail in the morning, take the turn by the old bridge. Here’s why.',[],
+        'The view from the north bank.',[])},
       example('film','Video from the main post','The first blooms on the trail.',[],'Where should we look this week?',[]),
       {timelineOnly:true,...example('reply-clip','Video in a reply',
         'Just past the bridge. Here’s what to look for.',[],'Where did you see the flowers?',[])},
