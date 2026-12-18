@@ -93,7 +93,7 @@ export interface CaptionOptions {
     photo?: (url: string, size: PhotoSize) => Promise<Image | null>;
 }
 
-export interface Caption {
+export interface Caption<Photo = Image> {
     name: string;
     handle: string;
     avatar?: string;
@@ -105,7 +105,7 @@ export interface Caption {
     created?: number;
     verification?: Verification;
     engagement?: Engagement;
-    photos?: { image: Image; alt?: string }[];
+    photos?: { image: Photo; alt?: string }[];
     // A single video on a shared card marks this author's byline.
     videoDescription?: 'Video' | 'Video 1' | 'Video 2';
     innerQuote?: Caption & {thumbnail?: Image; mediaType?: string};
@@ -137,15 +137,17 @@ const innerType = { size: 22, lead: 28 };
 const noteSize = 21, noteLead = 27, translationLead = 26;
 const tileGap = 2;
 
-function photoGrid(images: Image[], available: number, thumbnail: boolean) {
+type Dimensions = {width: number; height: number};
+
+function photoGrid<Photo extends Dimensions>(images: Photo[], available: number, thumbnail: boolean) {
     const first = images[0];
     const width = thumbnail ? Math.max(1, Math.round(Math.min(148, 112 * first.width / first.height))) : available;
-    const tiles: { image: Image; x: number; y: number; w: number; h: number }[] = [];
+    const tiles: { image: Photo; x: number; y: number; w: number; h: number }[] = [];
     let height = 0;
 
     // At a common height the widths are proportional to the source ratios.
     // Center very tall rows as a unit so only the small gutter separates tiles.
-    function row(items: Image[]) {
+    function row(items: Photo[]) {
         const ratios = items.map(image => image.width / image.height);
         const total = ratios.reduce((sum, r) => sum + r, 0);
         const room = width - tileGap * (items.length - 1);
@@ -221,7 +223,7 @@ function innerLayout(ctx: SKRSContext2D, part: NonNullable<Caption['innerQuote']
         body, textX, mediaHeight, note, noteY, height, alt};
 }
 
-function layout(ctx: SKRSContext2D, part: Caption, options: CaptionOptions, thumbnail: boolean, beforeQuote: boolean,
+function layout<Photo extends Dimensions>(ctx: SKRSContext2D, part: Caption<Photo>, options: CaptionOptions, thumbnail: boolean, beforeQuote: boolean,
     fullWidth: boolean, maxRows?: number) {
     const timeline = options.theme === 'dark';
     const { quoted } = part;
@@ -273,25 +275,42 @@ function layout(ctx: SKRSContext2D, part: Caption, options: CaptionOptions, thum
 }
 
 const descriptionLimit = 1024;
+type RenderBlock = ReturnType<typeof layout<Image>>;
+
+function useQuoteThumbnail(part: Caption<Dimensions>, nested?: Caption<Dimensions>) {
+    return (part.photos?.length ?? 0) > 1 && nested?.photos?.length === 1 && !!nested.text;
+}
 
 // Discord fits the entire attachment into a roughly 350px-high preview.
 // At that height, keep at least 14px of the timeline's 24px body type.
 // Missing CDN dimensions can be checked again after decoding the image.
-export function needsNativePhotoText(part: Caption, photo: {width?: number; height?: number}) {
-    if (!part.text && !part.title && !part.note) return false;
-    const {width, height} = photo;
-    if (!width || !height || !Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1) return null;
-    const maxHeight = 350 * postType.size / 14;
-    const photoHeight = Math.round((timelineWidth - column - rightPad) * height / width);
-    const mediaHeight = 12 + photoHeight + (part.engagement ? 32 : 0);
-    if (mediaHeight >= maxHeight || part.text.length > 4096) return true;
-    const caption = layout(createCanvas(1, 1).getContext('2d'), part, {theme:'dark'}, false, false, false);
-    return caption.height + mediaHeight > maxHeight;
+export function needsNativePhotoText(sections: {caption: Caption; media: Partial<Dimensions>[]}[],
+    decoded?: {image: Dimensions}[][]) {
+    if (!sections.some(({caption: c}) => c.text || c.title || c.note)) return false;
+    const parts: Caption<Dimensions>[] = [];
+    for (const [i, {caption, media}] of sections.entries()) {
+        if (caption.text.length > 4096) return true;
+        const photos = [];
+        for (const [j, item] of media.entries()) {
+            const {width, height} = decoded?.[i][j].image ?? item;
+            if (!width || !height || !Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1) return null;
+            photos.push({image: {width, height}});
+        }
+        parts.push({...caption, photos});
+    }
+    // Measure the same wrapping, grid rows and quoted thumbnail as the PNG.
+    const ctx = createCanvas(1, 1).getContext('2d');
+    const thumbnail = useQuoteThumbnail(parts[0], parts[1]);
+    let height = (parts[0].engagement ? 32 : 0) + (parts[1] ? 12 : 0);
+    for (const part of parts) {
+        height += layout(ctx, part, {theme:'dark'}, part.quoted && thumbnail, !!parts[1] && !part.quoted, false).height;
+    }
+    return height > 350 * postType.size / 14;
 }
 
 // Reserve the text first. Let short galleries use their natural height
 // and share the remaining space between the taller ones.
-function fitPhotos(blocks: ReturnType<typeof layout>[], height: number, limit: number) {
+function fitPhotos(blocks: RenderBlock[], height: number, limit: number) {
     if (height <= limit) return height;
     const photos = blocks.filter(b => !b.thumbnail && b.grid.height).sort((a, b) => a.grid.height - b.grid.height);
     let room = limit - height + photos.reduce((sum, b) => sum + b.grid.height, 0);
@@ -309,7 +328,7 @@ function fitPhotos(blocks: ReturnType<typeof layout>[], height: number, limit: n
     return height;
 }
 
-function drawPhotos(ctx: SKRSContext2D, block: ReturnType<typeof layout>, border: string) {
+function drawPhotos(ctx: SKRSContext2D, block: RenderBlock, border: string) {
     const { tiles, width, height, scale } = block.grid;
     ctx.save();
     ctx.translate(block.photoX + width * (1 - scale) / 2, block.photoY);
@@ -334,7 +353,7 @@ const translationIcon = new Path2D('M1 3.5h8M5 1v2.5M7.5 3.5Q6.5 8 1 11M2.5 5.5Q
 const playIcon = new Path2D('M-3.5 -6 L6 0 L-3.5 6 Z');
 const playRadius = 11, playGap = 10;
 
-function timelineByline(ctx: SKRSContext2D, block: ReturnType<typeof layout> | ReturnType<typeof innerLayout>,
+function timelineByline(ctx: SKRSContext2D, block: RenderBlock | ReturnType<typeof innerLayout>,
     c: typeof colors.dark, video = false) {
     const { part, inset, right, top } = block;
     const { name, handle, quoted, verification } = part;
@@ -459,7 +478,7 @@ function drawInnerQuote(ctx: SKRSContext2D, inner: ReturnType<typeof innerLayout
     drawNote(ctx, note, inset, right, noteY, c);
 }
 
-function draw(ctx: SKRSContext2D, block: ReturnType<typeof layout>, [avatar, innerAvatar]: (Image | null)[],
+function draw(ctx: SKRSContext2D, block: RenderBlock, [avatar, innerAvatar]: (Image | null)[],
     c: typeof colors.discord, video: boolean) {
     const { part, inset, size, avatarSize, top, headline, body, rowHeight, gap, start, height, width, timeline } = block;
     const { quoted, name, handle } = part;
@@ -548,7 +567,7 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     const width = timeline ? timelineWidth : compactWidth;
     const measure = createCanvas(1, 1).getContext('2d');
     // A full second photograph below a gallery makes Discord shrink the text.
-    const quoteThumbnail = (part.photos?.length ?? 0) > 1 && nested?.photos?.length === 1 && !!nested.text;
+    const quoteThumbnail = useQuoteThumbnail(part, nested);
     // A standalone clip can use the entire player width below its byline.
     // Leave the avatar column clear for thread connectors and nested cards.
     const fullWidth = !!(timeline && options.videoFrame && parts.length === 1 && !part.quoted && !part.photos?.length);

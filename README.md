@@ -90,11 +90,13 @@ a single post or share 12 across authors, giving the longer author any
 unused lines. A single photo can appear beside the excerpt as a thumbnail.
 Use the X link in the original message to read the rest.
 
-For a standalone post with one photo, the bot estimates the text size after
-fitting the card into a 350-pixel-high preview. If the text would drop below
-14 pixels, the bot uses selectable Discord text below the X byline and the
-original photo opens separately. These posts follow the same caption limits
-as standalone videos and omit the engagement row.
+For photo posts and quotes, the bot measures the wrapped text and photo grids
+for both authors together. If fitting the card into a 350-pixel-high preview
+would shrink the text below 14 pixels, each author gets selectable Discord
+text under their X byline, followed by their original photos. The quote sits
+in its own frame below the linked post. These previews omit the engagement
+row and share Discord's text budget between authors. Reply threads, nested
+quotes and sensitive media keep their existing layouts.
 
 Compact posts, photo-only posts and quotes normally appear as one expandable
 image. Photo grids preserve each image's proportions, including pairs of screenshots.
