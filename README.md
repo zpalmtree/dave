@@ -103,6 +103,12 @@ When one author shares an external link and the other shares photos, the
 link stays clickable under its author's text. The bot omits the website's
 preview banner so the photo gallery and image replies use the actual photos.
 
+For native galleries, Dave sends small original photos and MP4s with the
+bylines so Discord can display them without first fetching them from X.
+Up to four files share a 900 ms download deadline and an 8 MiB budget
+including the bylines. Slow or oversized files keep their original URLs.
+Spoilers and looping GIFs stay on their existing delivery paths.
+
 Compact posts, photo-only posts and quotes normally appear as one expandable
 image. Photo grids preserve each image's proportions, including pairs of screenshots.
 Very wide pairs stack within the same image. Albums of five or more photos

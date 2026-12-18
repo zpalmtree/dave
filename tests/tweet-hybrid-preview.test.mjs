@@ -4,6 +4,7 @@ import {ComponentType, ContainerComponent, MediaGalleryComponent, MessageFlags, 
 import {Response} from 'node-fetch';
 import {createCanvas, loadImage} from 'canvas';
 import {font, lines, renderTweetCaption} from '../dist/TweetCaption.js';
+import {attachTweetMedia} from '../dist/TweetMedia.js';
 import {timelineDate} from '../dist/TweetTimeline.js';
 import {discordTweetPreview, tweetLinks} from '../dist/TweetTranslation.js';
 import {twitterPostFromMessage} from '../dist/TwitterVideo.js';
@@ -81,6 +82,87 @@ function playerFrame(message) {
     assert.equal(message.components[0].accent_color,undefined);
     return message.components[0].components;
 }
+
+function uploadedMessage(card) {
+    const files=new Map(card.files.map(f=>[f.name,{name:f.name,size:f.attachment.length,
+        contentType:f.name.endsWith('.mp4')?'video/mp4':f.name.endsWith('.jpg')?'image/jpeg':'image/png',
+        url:'https://cdn.discordapp.com/attachments/123/456/'+f.name+'?ex=abc'}]));
+    const components=structuredClone(card.components);
+    for(const part of playerFrame({components})) for(const {media} of part.items??[]) {
+        if(media.url.startsWith('attachment://')) media.url=files.get(media.url.slice('attachment://'.length)).url;
+    }
+    return {...timelineMessage({components}),attachments:files};
+}
+
+test('a photo above a translated quote travels with both bylines and replies still find the original',async()=>{
+    const item={...photo,width:1320,height:1318};
+    const card=await preview({media:{all:[item]},quote:{...quote,lang:'zh',text:'早安！'}},async()=>'Good morning!',black);
+    const bytes=createCanvas(16,16).toBuffer('image/jpeg');
+    const calls=[];
+    const sent=await attachTweetMedia(card,async(url,options)=>{
+        calls.push({url,options});
+        return new Response(bytes,{headers:{'content-type':'image/jpeg','content-length':String(bytes.length)}});
+    });
+    const original=photo.url+'?name=orig';
+    assert.deepEqual(calls.map(c=>c.url),[original]);
+    assert.equal(calls[0].options.redirect,'error');
+    assert.ok(calls[0].options.signal);
+    assert.equal(calls[0].options.size,8*1024*1024-card.files.reduce((n,f)=>n+f.attachment.length,0));
+    assert.equal(sent.files.length,3);
+    assert.deepEqual(sent.files.at(-1).attachment,bytes);
+    assert.equal(playerFrame(card)[2].items[0].media.url,original);
+    const expected=structuredClone(card.components);
+    expected[0].components[2].items[0].media.url='attachment://'+sent.files.at(-1).name;
+    assert.deepEqual(sent.components,expected);
+    const msg=uploadedMessage(sent);
+    assert.deepEqual(getImageURLsFromMessage(msg),[original]);
+    assert.deepEqual(getImageURLsFromMessage(msg,undefined,{includeEmbeds:false}),[]);
+    assert.equal(getImageURLsFromMessage({...msg,author:{id:'human'}}).length,3);
+});
+
+test('partial gallery uploads keep the original order and share one deadline',async()=>{
+    const items=[photo,second].map(p=>({...p,width:800,height:1600}));
+    const card=await preview({media:{all:items},quote},undefined,black);
+    const signals=[];
+    const sent=await attachTweetMedia(card,async(url,{signal})=>{
+        signals.push(signal);
+        if(url.startsWith(photo.url)) throw new Error('Timed out');
+        return new Response(createCanvas(8,8).toBuffer('image/jpeg'),{headers:{'content-type':'image/jpeg'}});
+    });
+    assert.equal(signals.length,2);
+    assert.equal(signals[0],signals[1]);
+    assert.equal(sent.files.length,card.files.length+1);
+    assert.deepEqual(getImageURLsFromMessage(uploadedMessage(sent)),items.map(p=>p.url+'?name=orig'));
+});
+
+test('a small quoted MP4 stays playable as an attachment and video replies keep its post text',async()=>{
+    const fields={...quote,media:{all:[video],videos:[video]}};
+    const card=await preview({quote:fields},undefined,black);
+    const sent=await attachTweetMedia(card,async()=>new Response(Buffer.from('clip'),{headers:{'content-type':'video/mp4'}}));
+    assert.match(playerFrame(sent).at(-1).items[0].media.url,/^attachment:\/\/x-media-\d+\.mp4$/);
+    const message=uploadedMessage(sent);
+    const command={content:'animate',attachments:new Map(),embeds:[]};
+    const source=await videoSourcesFromMessages(command,message,false,m=>twitterPostFromMessage(m,async endpoint=>{
+        assert.ok(endpoint.endsWith('/125'));
+        return response(fields);
+    }));
+    assert.equal(source.image.clip_url,video.url);
+    assert.equal(source.postText,quote.text);
+});
+
+test('failed, oversized or invalid media keep their URL and hidden or looping media are never fetched',async()=>{
+    const card=await preview({media:{all:[video]}},undefined,black);
+    for(const headers of [{'content-type':'text/html'},{'content-type':'video/mp4','content-length':'9000000'},
+        {'content-type':'video/mp4','content-length':'50'}]) {
+        assert.equal(await attachTweetMedia(card,async()=>new Response(Buffer.from('clip'),{headers})),card);
+    }
+    let calls=0;
+    for(const skipped of [await preview({media:{all:[video]},possibly_sensitive:true},undefined,black),
+        await preview({media:{all:[gif]}},undefined,black),{...card,files:Array(10).fill(card.files[0])}]) {
+        assert.equal(await attachTweetMedia(skipped,async()=>{calls++;}),skipped);
+    }
+    assert.equal(calls,0);
+});
 
 async function captionBackground(file) {
     const img=await loadImage(file.attachment);

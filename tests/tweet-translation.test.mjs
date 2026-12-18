@@ -107,6 +107,29 @@ function discordFixture(allowed = true) {
     return {msg, events, sent};
 }
 
+test('only explicit upload rejections retry the same preview with its original media URLs', async () => {
+    const video = {type:'video',url:'https://video.twimg.com/ext_tw_video/128/vid/flower.mp4'};
+    const card = await discordTweetPreview(links, async () => status({lang:'en',text:'Bloom',
+        author:{name:'Flowers',screen_name:'flowers'},media:{all:[video]}}), undefined, true, {theme:'dark'});
+    for (const error of [{status:413}, {code:40005}, {code:50035}, {code:'ETIMEDOUT'}]) {
+        const {msg, events, sent} = discordFixture();
+        msg.flags = {has: () => true};
+        msg.channel.send = async payload => {
+            events.push(payload);
+            if (events.length === 1) throw error;
+            return sent;
+        };
+        await convertTwitterLinks(msg, async () => card, async () =>
+            new Response(Buffer.from('clip'), {headers:{'content-type':'video/mp4'}}));
+        assert.equal(events[0].files.length, card.files.length + 1);
+        assert.equal(events.length, error.code === 'ETIMEDOUT' ? 1 : 2);
+        if (events.length === 2) {
+            assert.equal(events[1], card);
+            assert.equal(card.components[0].components.at(-1).items[0].media.url, video.url);
+        }
+    }
+});
+
 test('hides the original during lookup, sends one finished card and accepts a manual ❌ only from the sender', async () => {
     const success = discordFixture();
     const removed = discordFixture();

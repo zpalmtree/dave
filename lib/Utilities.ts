@@ -1,5 +1,5 @@
 import { canProcessMessage } from './Privacy.js';
-import { isTweetCaption, tweetPreviewImages } from './TwitterVideo.js';
+import { isTweetPreviewFile, tweetPreviewImages } from './TwitterVideo.js';
 import {
     Client,
     Guild,
@@ -494,7 +494,7 @@ export function getImageURLsFromMessage(
         if (!canProcessMessage(message)) return;
         // Check attachments
         message.attachments.forEach((attachment) => {
-            if (isTweetCaption(message, attachment.name)) return;
+            if (isTweetPreviewFile(message, attachment.name)) return;
             const mime = attachment.contentType?.split(';')[0].trim().toLowerCase();
             const extension = attachment.name?.split('.').pop()?.toLowerCase();
             if (mime?.startsWith('image/') && !supportedMimeTypes.includes(mime) && options.requireSupportedAttachments) {

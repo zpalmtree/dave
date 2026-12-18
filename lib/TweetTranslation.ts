@@ -1075,6 +1075,8 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
     return { flags: MessageFlags.IsComponentsV2 as const, files, components, allowedMentions: { parse: [] as never[] } };
 }
 
+export type TweetCard = NonNullable<Awaited<ReturnType<typeof captionCards>>>;
+
 export async function discordTweetPreview(links: TweetLink[], request = fetch, translator = translate, allowEmbeds = true,
     captions?: CaptionOptions) {
     const results = await loadPosts(links, request, translator, captions?.theme === 'dark');
