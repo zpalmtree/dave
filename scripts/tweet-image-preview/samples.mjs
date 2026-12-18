@@ -107,10 +107,20 @@ export async function samples(assets) {
         original:{lang:'es',text:'El lago sigue congelado, incluso en abril.'},
         quote:author(notes,'How does the trail look this morning?',[]),
       }},
-      {timelineOnly:true,key:'depth',title:'Only the direct quote appears',post:{
+      {timelineOnly:true,key:'depth',title:'Three authors with a two-line preview',post:{
+        ...author(ridge,'That explains why the map looked wrong.',[]),
+        quote:{...author(notes,'The new trail starts behind the old station. We followed the signs to the lake.',[]),
+          quote:author(scout,'The footbridge reopened this morning. Take the left fork after the last bend and follow the blue signs to the water.',[])},
+      }},
+      {timelineOnly:true,key:'nested-photo',title:'A single thumbnail in the third post',post:{
         ...author(ridge,'The ridge trail is worth the climb.',[]),
         quote:{...author(notes,'We made it just before the clouds rolled in. This is the view from the last bend in the trail.',[]),
           quote:author(scout,'A clear morning above the tree line.',[2])},
+      }},
+      {timelineOnly:true,key:'self-quote',title:'A self-quote stops at two posts',post:{
+        ...author(ridge,'We found the sign under the snow.',[]),
+        quote:{...author(ridge,'Has anyone seen the marker for the lakeside trail?',[]),
+          quote:author(scout,'The trail starts behind the old station.',[])},
       }},
       {timelineOnly:true,...example('continued','Long quote in one card',
         'We found the old logbook tucked behind the map in the lookout. This was the last entry before the winter closure.',[],
@@ -227,6 +237,11 @@ export async function samples(assets) {
         quote:{...ridge,text:trailReport,ids:[0,1,2,3,4,5,'forest','lake'],photos:[...photos,forest,lake],
           captions:[...landscapes.map(entry=>entry[1]),'The forest path','The lake'],
           quote:author(scout,'Look for the fork before the bridge. The old map is missing the last turn.',[3])},
+      }},
+      {timelineOnly:true,key:'nested-clip',title:'A quoted video with a two-line preview',post:{
+        ...author(ridge,'These opened earlier than I expected.',[]),
+        quote:{...author(notes,'The first flowers along the new trail.',[]),
+          quote:author(scout,'Watch for bluebells on the far bank. They usually bloom just after the last frost in April.',[])},
       }},
       {timelineOnly:true,...example('photo-clip','Photo above a hidden video',
         'We found the same clearing this afternoon.',[1],'',[])},

@@ -58,9 +58,9 @@ The bot fetches up to four distinct posts via FxTwitter. Discord previews
 start without reactions. The sender can add ❌ to the bot's message within
 one minute to remove it. Uproar keeps its legacy embeds and reaction.
 
-The bot checks the language of the linked post, its quote and its immediate
-parent separately. It sends non-English public captions to Gemini and displays
-the English translation in place of the original. Timeline cards label each
+The bot checks the language of the linked post, each displayed quote and any
+immediate parent separately. It sends non-English public captions to Gemini
+and displays the English translation in place of the original. Timeline cards label each
 translated caption with its source language, such as “Translated from French”.
 Captions over 4,000 characters skip translation. If a translation is unavailable,
 the timeline card keeps that author's original text alongside the media and any
@@ -73,9 +73,17 @@ Both bots render X timeline cards in Discord channels where they can attach file
 Posts under 24 hours old show their age when the image was generated (for
 example, `12h`). Older posts show the date in New York time.
 A linked reply includes its immediate parent when available. The bot never walks
-the rest of the thread. A quote preview stops at the directly quoted post,
-even when that post quotes someone else. Published Community Notes appear
-under the relevant post when supplied by FxTwitter.
+the rest of the thread. Published Community Notes appear under the relevant
+post when supplied by FxTwitter.
+
+For a quote within a quote, the bot can show a third author with up to two
+lines and one thumbnail. Adjacent authors must differ, and only one post
+in the chain can have media. Replies, reposts, Community Notes and sensitive
+or unavailable quotes stop the preview early. An article, poll or link card
+cannot be the third post. When the first two posts qualify, the bot uses
+the supplied quote or looks up the middle post once. It never follows a
+fourth post. These checks use the information available through FxTwitter.
+In an image card, the middle post gets up to five lines when a third appears.
 
 The original message keeps its X link. With Manage Messages permission, the bot
 asks Discord to hide the original embed as soon as it starts the lookup. If
@@ -138,6 +146,8 @@ When a post or its quote has a video, both captions use selectable Discord
 text, including when the other post has a photo album. Each author's media
 appears below their caption. Both posts share one frame with aligned avatars
 and a “Quoted post” divider, even for a self-quote.
+If a batch reaches Discord's ten-file limit, the bot can combine the
+quoted caption and the two-line excerpt in one image.
 Reply threads keep their connected captions with a small video icon
 beside the author who supplied the clip. Full image captions inside the
 player frame use a 1,024-pixel canvas. Captions with photos keep their higher
@@ -149,7 +159,7 @@ If a photo cannot load or the post is too tall, the bot can use native galleries
 For the renderer, install Liberation Sans, DejaVu Sans, Noto Color Emoji, IPAGothic and
 WenQuanYi Zen Hei (Debian package `fonts-wqy-zenhei`) for the bot user before
 starting the process. Run `yarn build && node scripts/tweet-image-preview/serve.mjs`
-to [preview replies and quotes](http://localhost:4199/?set=text),
+to [preview replies and nested quotes](http://localhost:4199/?set=text#depth),
 [check photo quotes](http://localhost:4199/?set=photos),
 [check photo galleries](http://localhost:4199/?set=galleries),
 [check video and photo quotes](http://localhost:4199/?set=media#video-album) or

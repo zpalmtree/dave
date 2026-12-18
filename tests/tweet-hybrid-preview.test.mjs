@@ -417,15 +417,16 @@ test('quoted videos keep the comment, translation and note above the quoted byli
     }
 });
 
-test('a quoted video stops at its own caption and player',async()=>{
+test('a quoted video keeps its player and can quote the first author again',async()=>{
     const fields={quote:{...quote,media:{all:[video]},quote:{...main,id:'130',text:'Take the north trail.'}}};
     const result=await preview(fields,undefined,black);
-    const [header,body,quoted,caption,player]=playerFrame(result);
+    const [header,body,quoted,caption,player,inner]=playerFrame(result);
     assert.equal(header.items[0].description,'Ridge @ridge');
     assert.equal(body.content,main.text);
     assert.equal(quoted.items[0].description,'Quoting Notes @notes\nVideo');
     assert.equal(caption.content,quote.text);
-    assert.equal(result.files.length,2);
+    assert.equal(inner.items[0].description,'Quoting Ridge @ridge\nTake the north trail.');
+    assert.equal(result.files.length,3);
     assert.equal(player.items[0].media.url,video.url);
 });
 
@@ -585,20 +586,110 @@ test('missing or invalid parents leave the reply intact, and quoted replies neve
     assert.equal(requests,1);
 });
 
-test('a preview never fetches, translates or draws a quote within a quote',async()=>{
-    const inner={...main,id:'138',text:'Un autre message.',lang:'fr',media:{all:[photo]}};
-    const full={...quote,quote:inner};
-    for(const inline of [false,true]) {
-        const calls=[],photos=[],translations=[];
+const inner={...main,id:'138',author:{name:'Trail',screen_name:'trail'},text:'First line.\nSecond line.\nThird line.'};
+
+test('nested quotes use inline, thread or one extra lookup, and stop at a two-line excerpt',async()=>{
+    const direct={...quote,text:'One\nTwo\nThree\nFour\nFive\nSix'};
+    const full={...direct,quote:{...inner,quote:{...main,id:'151',text:'Too deep.'}}};
+    for(const source of ['inline','thread','lookup']) {
+        const calls=[];
+        const result=await discordTweetPreview(links,async url=>{
+            const id=url.split('/').at(-1);
+            calls.push(id);
+            if (id==='125') return response(full);
+            return new Response(JSON.stringify({code:200,status:{...main,quote:source==='inline'?full:direct},
+                thread:source==='thread'?[full]:[]}));
+        },undefined,true,black);
+        assert.deepEqual(calls,source==='lookup'?['101','125']:['101']);
+        assert.match(result.files[0].description,/Quoting Notes @notes\nOne\nTwo\nThree\nFour\nFive…\nQuoting Trail @trail\nFirst line\.\nSecond line\.…$/);
+        const {pixel}=await cardPixels(result);
+        assert.equal(pixel(77,316),'2f3336');
+        assert.equal(result.files[0].name,'x-post-0-101.png');
+    }
+});
+
+test('known disqualifiers avoid the nested lookup even when FxTwitter omits the third post',async()=>{
+    const note={community_note:{text:'Closed.'}};
+    const media={media:{all:[photo]}};
+    for(const [outer,middle] of [
+        [{},{author:{screen_name:'RIDGE'}}],
+        [{author:{...main.author,id:'222'}},{author:{...quote.author,id:'222'}}],
+        [{reposted_by:main.author},{}], [note,{}], [{},note],
+        [{},{possibly_sensitive:true}], [{},{withheld_scope:'user'}],
+        [media,{media:{all:[video]}}], [{card:{title:'Map'}},media],
+        [{article:{cover_media:{}}},media], [{},{id:main.id}], [{},{author:undefined}],
+    ]) {
+        const calls=[];
+        const result=await discordTweetPreview(links,async url=>{
+            calls.push(url);
+            return response({...main,...outer,quote:{...quote,...middle}});
+        },undefined,true,black);
+        assert.equal(calls.length,1);
+        assert.ok(result.files.length);
+    }
+});
+
+test('ineligible third posts never trigger a translation or thumbnail',async()=>{
+    for(const [fields,outer={}] of [
+        [{id:main.id}], [{id:quote.id}], [{id:'bad'}], [{author:quote.author}], [{author:undefined}],
+        [{type:'tombstone'}], [{article:{title:'Route'}}], [{card:{url:'https://example.org'}}],
+        [{poll:{}}], [{community_note:{text:'Correction'}}], [{possibly_sensitive:true}],
+        [{withheld_scope:'status'}], [{author:{...inner.author,blocking:true}}],
+        [{media:{all:[{...photo,sensitive_media_warning:{}}]}}], [{media:{all:[{type:'unknown'}]}}],
+        [{},{media:{all:[video]}}], [{},{author:quote.author}], [{},{community_note:{text:'Correction'}}],
+    ]) {
+        const calls=[];
+        const hidden={...inner,lang:'fr',text:'Un autre message.',media:{all:[photo]},...fields};
+        const result=await preview({...outer,quote:{...quote,quote:hidden}},
+            async text=>{calls.push(text);return 'Another post.'}, {...black,photo:async url=>{calls.push(url);return null}});
+        assert.deepEqual(calls,[]);
+        assert.ok(!result.files.some(f=>f.description?.includes('Another post.')||f.description?.includes(hidden.text)));
+    }
+});
+
+test('a missing quote lookup or newly reported Community Note leaves the direct quote intact',async()=>{
+    for(const fallback of [null,{...quote,community_note:{text:'Update'},quote:inner},{...quote,id:'126',quote:inner}]) {
+        const calls=[];
         const result=await discordTweetPreview(links,async url=>{
             calls.push(url.split('/').at(-1));
-            return new Response(JSON.stringify({code:200,status:{...main,quote:inline?full:quote},thread:[full]}));
-        },async text=>{translations.push(text);return 'Another post.'},true, {...black,photo:async url=>{photos.push(url);return null}});
-        assert.deepEqual(calls,['101']);
-        assert.deepEqual(photos,[]);
-        assert.deepEqual(translations,[]);
+            if(calls.length===1) return response({...main,quote});
+            if(!fallback) throw Error('timeout');
+            return response(fallback);
+        },undefined,true,black);
+        assert.deepEqual(calls,['101','125']);
         assert.equal(result.files[0].description,'Ridge @ridge\nThe view at six.\n\nQuoting Notes @notes\nMorning!');
     }
+});
+
+test('the third author can have one thumbnail and a translation without changing the command source',async()=>{
+    const thumb='https://pbs.twimg.com/amplify_video_thumb/456/img/Clip.jpg';
+    for(const media of [[photo,second],[{...video,thumbnail_url:thumb}],[{...gif,thumbnail_url:'https://example.org/unsafe.jpg'}]]) {
+        const calls=[];
+        const nested={...inner,text:'La rivière.',lang:'fr',media:{all:media}};
+        const result=await preview({quote:{...quote,quote:nested}},async text=>{calls.push(text);return 'The river.'},
+            {...black,photo:async(url,size)=>{calls.push([url,size]);return swatch('lime')}});
+        const {pixel}=await cardPixels(result);
+        const expected=media[0].type==='photo'?photo.url:media[0].type==='video'?thumb:null;
+        assert.deepEqual(calls,[nested.text,...(expected?[[expected,'small']]:[])]);
+        if(expected) assert.equal(pixel(115,245),'00ff00');
+        assert.match(result.files[0].description,/Quoting Trail @trail\nTranslated from French\nThe river\.$/);
+        const source=await twitterPostFromMessage(timelineMessage(result),async endpoint=>{
+            assert.ok(endpoint.endsWith('/101'));
+            return response(main);
+        });
+        assert.equal(source.text,main.text);
+    }
+});
+
+test('large quoted albums and nested excerpts share the component and file budgets for four links',async()=>{
+    const batch=tweetLinks([101,102,103,104].map(id=>'https://x.com/ridge/status/'+id).join(' '));
+    const result=await discordTweetPreview(batch,async url=>response({...main,id:url.split('/').at(-1),
+        quote:{...quote,media:{all:album(8)},quote:inner}}),undefined,true,black);
+    const flatten=c=>[c,...(c.components??[]).flatMap(flatten)];
+    const pieces=result.components.flatMap(flatten);
+    assert.ok(pieces.length<=40 && result.files.length<=10);
+    assert.equal(pieces.filter(c=>c.label==='View 8 photos').length,4);
+    assert.equal(result.files.filter(f=>f.description?.includes('Quoting Trail @trail')).length,4);
 });
 
 test('parent media stays above the linked reply and sensitive media keeps its spoiler',async()=>{

@@ -55,6 +55,17 @@ test('previously posted buttons still open the complete text with its original p
     assert.equal(page[3].items[0].media.url,photo.url);
 });
 
+test('the private reader follows the same quote rules and retains the full original language',async()=>{
+    const inner={...main,id:'139',lang:'fr',text:'La rivière.\nLe sentier.\nLe lac.'};
+    const full={...quote,quote:inner};
+    const load=post=>tweetReaderPages('101',requestFor(post,full));
+    const [page]=await load({...main,quote});
+    assert.match(page.at(-1).content,/Nested quote .*Ridge/);
+    assert.ok(page.at(-1).content.endsWith(inner.text));
+    const [short]=await load({...main,author:quote.author,quote:full});
+    assert.ok(!short.some(c=>c.content?.includes('Nested quote')));
+});
+
 test('text-only and quoted photo cards keep their wrapped line thresholds',async()=>{
     const rows=n=>Array(n).fill('Trail open.').join('\n');
     for (const [n,short] of [[30,false],[31,true]]) {
