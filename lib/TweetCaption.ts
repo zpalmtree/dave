@@ -113,6 +113,11 @@ async function loadAvatar(url: string): Promise<Image | null> {
     return loadImage(await response.buffer());
 }
 
+function getAvatar(options: CaptionOptions, avatar?: string) {
+    return avatar && /^https:\/\/pbs\.twimg\.com\/profile_images\/(?:[\w-]+\/)*[\w-][\w.-]*$/.test(avatar)
+        ? (options.avatar ?? loadAvatar)(avatar).catch(() => null) : null;
+}
+
 // The caller validates the original pbs.twimg.com media URL before loading.
 // Use a bounded rendition for the preview, leaving the original URL for the link.
 export async function loadPostPhoto(url: string, size: PhotoSize = 'large'): Promise<Image | null> {
@@ -476,6 +481,21 @@ function drawInnerQuote(ctx: SKRSContext2D, inner: ReturnType<typeof innerLayout
     drawNote(ctx, note, inset, right, noteY, c);
 }
 
+// Below selectable text, only the innermost excerpt needs an image. Reuse
+// the timeline thumbnail and rule without reserving another avatar column.
+export async function renderMediaQuote(part: NonNullable<Caption['innerQuote']>, options: CaptionOptions) {
+    const inner = innerLayout(createCanvas(1, 1).getContext('2d'), part, 4, compactWidth - 4);
+    if (inner.height > 1500) return null;
+    const scale = captionPixels / compactWidth;
+    const canvas = createCanvas(captionPixels, Math.ceil(inner.height * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = videoColors.paper;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.scale(scale, scale);
+    drawInnerQuote(ctx, inner, await getAvatar(options, part.avatar), videoColors);
+    return {buffer: await canvas.encode('png'), alt: inner.alt};
+}
+
 function draw(ctx: SKRSContext2D, block: RenderBlock, [avatar, innerAvatar]: (Image | null)[],
     c: typeof colors.discord, video: boolean) {
     const { part, inset, size, avatarSize, top, headline, body, rowHeight, gap, start, height, width, timeline } = block;
@@ -675,11 +695,8 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     const alt = descriptions.join('\n\n');
     if (!timeline && alt.length > descriptionLimit) return null;
 
-    const getAvatar = (avatar?: string) =>
-        avatar && /^https:\/\/pbs\.twimg\.com\/profile_images\/(?:[\w-]+\/)*[\w-][\w.-]*$/.test(avatar)
-            ? (options.avatar ?? loadAvatar)(avatar).catch(() => null) : null;
     const avatars = await Promise.all(blocks.map(({part}) =>
-        Promise.all([getAvatar(part.avatar), getAvatar(part.innerQuote?.avatar)])));
+        Promise.all([getAvatar(options, part.avatar), getAvatar(options, part.innerQuote?.avatar)])));
     const framed = timeline && options.videoFrame;
     if (framed && parts.length === 1 && !part.title && !part.text &&
         !part.note && !part.photos?.length && !part.innerQuote && !engagement) {

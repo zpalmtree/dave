@@ -58,14 +58,19 @@ function fixture(sample) {
     main.quote.author.verification = {verified:true,type:'organization'};
     Object.assign(main,{replies:4,reposts:0,likes:71});
   }
-  if (sample.key === 'depth') {
+  if (sample.post.quote?.quote) {
     main.quote.quote = status(sample.post.quote.quote,'130');
     main.quote.quote.created_timestamp = main.quote.created_timestamp - 3600;
+  }
+  if (sample.key === 'video-album') {
+    main.media.all = [{type:'video',url:flower,alt_text:'Wildflowers moving in the breeze'}];
+    main.quote.author = main.author;
   } else if (sample.key === 'portrait' || sample.key === 'vertical') {
     main.media.all = [{type:'video',url:portrait,alt_text:'A flower in the breeze'}];
-  } else if (['quoted-clip','wrapped-comment','self-clip','no-handle'].includes(sample.key)) {
+  } else if (['quoted-clip','wrapped-comment','self-clip','no-handle','photo-clip'].includes(sample.key)) {
     main.quote.media.all = [{type:'video',url:flower,alt_text:'Wildflowers moving in the breeze'}];
     if (sample.key === 'self-clip') main.quote.author = main.author;
+    if (sample.key === 'photo-clip') main.quote.possibly_sensitive = true;
   } else if (sample.key === 'solo' || sample.key === 'untranslated') {
     main.media.all = [{type:'video',url:rabbit,alt_text:'A rabbit in the grass'}];
     if (sample.key === 'untranslated') main.quote.lang='zh';

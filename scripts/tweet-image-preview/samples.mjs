@@ -210,6 +210,26 @@ export async function samples(assets) {
       }},
     ],
     media:[
+      {timelineOnly:true,key:'video-album',title:'Video quoting an eight-photo album',post:{
+        ...author(ridge,[
+          '> Pack before sunrise',
+          '> Walk to the old trailhead',
+          '> Find a brand new sign pointing the wrong way',
+          '> Follow the sound of running water',
+          '> Cross the bridge',
+          '> Check the map again',
+          '> Spot bluebells on the far bank',
+          '> Spend half an hour filming the flowers',
+          '> Look up and see the lake through the trees',
+          '',
+          'Same trail as last summer. We finally caught the first blooms.',
+        ].join('\n'),[]),
+        quote:{...ridge,text:trailReport,ids:[0,1,2,3,4,5,'forest','lake'],photos:[...photos,forest,lake],
+          captions:[...landscapes.map(entry=>entry[1]),'The forest path','The lake'],
+          quote:author(scout,'Look for the fork before the bridge. The old map is missing the last turn.',[3])},
+      }},
+      {timelineOnly:true,...example('photo-clip','Photo above a hidden video',
+        'We found the same clearing this afternoon.',[1],'',[])},
       {key:'clips',title:'Two videos from the same author',post:{
         ...author(ridge,'A rabbit came to visit just after we filmed the flowers.',[]),
         original:{lang:'ja',text:'花を撮影した直後、ウサギが遊びに来ました。'},

@@ -896,7 +896,7 @@ function mediaTextBlocks(part: PostPart, note: string | undefined, budget: numbe
 }
 
 async function captionCards(results: (PostPart[] | null)[], options: CaptionOptions) {
-    const { needsNativePhotoText, renderTweetCaption } = await import('./TweetCaption.js');
+    const { needsNativePhotoText, renderMediaQuote, renderTweetCaption } = await import('./TweetCaption.js');
     const files: AttachmentBuilder[] = [];
     const components = [];
     let length = 0;
@@ -974,27 +974,34 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         const galleries = sections.map(({ media }, i) =>
             media.map(m => galleryItem(nativePhoto ? { ...m, url: originalPhotoURL(m.url!) } : m,
                 !!parts[i].post.possibly_sensitive, descriptions).entry));
-        // One player per author. Keep the quote below the first player even
-        // for self-quotes. A looping GIF resolves to a WebP, not a player.
-        const videoCaptions = black && clips.length > 0 && sections.every(({media}, i) =>
-            !media.length || (media.length === 1 && media[0].type === 'video' &&
-                isTwitterVideoUrl(galleries[i][0].data.media?.url ?? '')));
-        // Reply threads and nested quotes need their connected image captions.
-        const nativeText = sections.map(({caption}) => nativePhoto || (videoCaptions &&
-            !post.replying_to?.status && (!post.quote || !!quote) && !caption.innerQuote));
-        const display: Caption[] = sections.map(({caption, media}, i) => ({
+        // A photo gallery alongside a player still needs readable captions.
+        // Check the resolved URL because a looping GIF becomes a WebP.
+        const players = sections.map(({media}, i) => black && media.some((m, j) =>
+            m.type === 'video' && isTwitterVideoUrl(galleries[i][j].data.media?.url ?? '')));
+        const videoCaptions = players.some(Boolean);
+        const nativeVideo = videoCaptions && !post.replying_to?.status && (!post.quote || !!quote);
+        // Keep the nested excerpt with its caption if a crowded batch needs
+        // the remaining attachments for bylines (up to two per link).
+        const splitInner = nativeVideo && files.length + 2 * (results.length - index) < 10
+            ? quote?.caption.innerQuote : undefined;
+        const nativeText = sections.map(({caption}) => nativePhoto || (nativeVideo && (!caption.innerQuote || !!splitInner)));
+        const display: Caption[] = sections.map(({caption}, i) => ({
             ...caption,
-            ...(nativeText[i] ? { text: '', title: undefined, note: undefined } : {}),
+            ...(nativeText[i] ? { text: '', title: undefined, note: undefined, innerQuote: undefined } : {}),
             engagement: singleClip || videoCaptions || nativePhoto ? undefined : caption.engagement,
-            hasVideo: videoCaptions && media.length > 0,
+            hasVideo: players[i],
         }));
         let whole = detail;
         if (!whole && !nativeText[0] && quote && (singleClip || (!parent.media.length && (black || !quote.media.length)))) {
             // Keep the two authors together, even for a video-only post.
             whole = await renderTweetCaption(display[0], captionOptions, display[1], before);
         }
-        const images = whole ? [whole] : await Promise.all(display.map((caption, i) =>
-            renderTweetCaption(caption, captionOptions, undefined, i === 0 ? before : undefined)));
+        const [images, innerImage] = await Promise.all([
+            whole ? [whole] : Promise.all(display.map((caption, i) =>
+                renderTweetCaption(caption, captionOptions, undefined, i === 0 ? before : undefined))),
+            splitInner && renderMediaQuote(splitInner, options),
+        ]);
+        if (splitInner && !innerImage) return null;
         const addCaption = ({buffer, alt}: {buffer: Buffer; alt: string}, i: number) => {
             // The first byline identifies the media source for the whole frame.
             const name = firstName || `x-caption-${files.length}-${i}-${parts[i].post.id}.png`;
@@ -1024,7 +1031,7 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         // Keep the whole URL clickable even when the body needs an excerpt.
         const budget = Math.floor((4000 / results.length - (article?.link.length ?? 0)) / authors) - 2;
         if (budget < 40) return null;
-        const available = Math.floor(40 / results.length) - 2 - sections.length - galleryCount;
+        const available = Math.floor(40 / results.length) - 2 - sections.length - galleryCount - (innerImage ? 1 : 0);
         const maxBlocks = Math.min(6, Math.floor(available / authors));
         for (const [indexInPost, image] of images.entries()) {
             if (!image || files.length >= 10) return null;
@@ -1035,6 +1042,7 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
                 const link = article?.index === i ? article.link : undefined;
                 mediaTextBlocks(parts[i], sections[i].caption.note, budget, maxBlocks, link).forEach(addText);
             }
+            if (i === 1 && innerImage) addCaption(innerImage, i);
             if (!detail && galleries[i].length) {
                 card.addMediaGalleryComponents(...nativeGalleries(galleries[i]));
             }
