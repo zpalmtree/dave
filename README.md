@@ -128,11 +128,13 @@ the reader's font settings. Paragraphs use compact spacing, and arrow or bullet
 lists use Discord bullets. Very long captions show an excerpt. A video without
 text goes directly below the header.
 
-When a post, its quote or both have a video, each player sits directly
-below its own caption. The linked post and its clip come first, followed
-by the “Quoted post” divider, the quoted caption and its clip. Both posts
-share one frame, even for a self-quote. Both captions are selectable
-unless a nested quote needs an image for its excerpt and thumbnail.
+When a post or its quote has a video, both captions use selectable Discord
+text, including when the other post has a photo album. Each author's media
+appears below their caption. Both posts share one frame with aligned avatars
+and a “Quoted post” divider, even for a self-quote. A nested quote gets a
+compact excerpt and thumbnail below the quoted caption. If a batch needs
+the remaining attachments for author headers, the excerpt shares an image
+with the quoted caption.
 Reply threads keep their connected captions with a small video icon
 beside the author who supplied the clip. Full image captions inside the
 player frame use a 1,024-pixel canvas. Captions with photos keep their higher
@@ -147,7 +149,7 @@ starting the process. Run `yarn build && node scripts/tweet-image-preview/serve.
 to [preview replies and quotes](http://localhost:4199/?set=text),
 [check photo quotes](http://localhost:4199/?set=photos),
 [check photo galleries](http://localhost:4199/?set=galleries),
-[check video captions on mobile](http://localhost:4199/?set=media) or
+[check video and photo quotes](http://localhost:4199/?set=media#video-album) or
 [compare video layouts](http://localhost:4199/?set=players). The combined MP4
 example uses local FFmpeg and the sample clip in `artifacts/tweet-options/flower.mp4`.
 

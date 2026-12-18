@@ -311,6 +311,7 @@ function mediaText(card,content) {
 }
 function hybrid(title,components,sample) {
   const fig=figure(title);
+  if(sample) fig.id=sample.key;
   const card=document.createElement('section');
   card.className='message '+theme;
   if (components.length===1 && components[0].type===17) {

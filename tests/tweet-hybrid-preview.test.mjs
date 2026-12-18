@@ -420,10 +420,12 @@ test('quoted videos keep the comment, translation and note above the quoted byli
 test('a quoted video keeps its nested excerpt below the quote and above the player',async()=>{
     const fields={quote:{...quote,media:{all:[video]},quote:{...main,id:'130',text:'Take the north trail.'}}};
     const result=await preview(fields,undefined,black);
-    const [header,body,quoted,player]=playerFrame(result);
+    const [header,body,quoted,caption,inner,player]=playerFrame(result);
     assert.equal(header.items[0].description,'Ridge @ridge');
     assert.equal(body.content,main.text);
-    assert.match(quoted.items[0].description,/Quoting Notes @notes\nVideo\nMorning!.*Quoting Ridge @ridge\nTake the north trail\./s);
+    assert.equal(quoted.items[0].description,'Quoting Notes @notes\nVideo');
+    assert.equal(caption.content,quote.text);
+    assert.equal(inner.items[0].description,'Quoting Ridge @ridge\nTake the north trail.');
     assert.equal(player.items[0].media.url,video.url);
 });
 
@@ -928,10 +930,10 @@ test('one failed tile preserves the entire native gallery without broken image l
 test('spoilers and mixed media skip photo downloads',async()=>{
     let calls=0;
     const options={...black,photo:()=>{calls++;return swatch('red',128);}};
-    for(const fields of [{possibly_sensitive:true},{media:{all:[photo,second,gif]}},{quote:{...quote,media:{all:[video]}}},
+    for(const fields of [{possibly_sensitive:true},{media:{all:[photo,second,gif]}},
         {quote:{...quote,possibly_sensitive:true,media:{all:[second]}}}]) {
         const result=await preview({media:{all:[photo]},...fields},undefined,options);
-        const parts=fields.quote?.media.all[0]===video?playerFrame(result):result.components;
+        const parts=result.components;
         assert.equal(parts[1].items[0].media.url,photo.url);
         assert.ok(parts.every(c=>c.type===ComponentType.MediaGallery));
     }
@@ -1481,6 +1483,69 @@ test('two-line video captions stay native while reply photos keep their full res
     assert.equal(playerFrame(reply).at(-1).items[0].media.url,video.url);
 });
 
+test('a long video self-quote with eight photos keeps literal markers, aligned headers and a nested excerpt',async()=>{
+    const text=Array.from({length:19},(_,i)=>'> Trail marker '+(i+1)+' along the river').join('\n');
+    const photos=Array.from({length:8},(_,i)=>({...photo,url:'https://pbs.twimg.com/media/trail'+i+'.jpg'}));
+    const album={...quote,author:main.author,text:'The map of our route.',media:{all:photos}};
+    const nested={...quote,id:'130',text:'Watch for this turn.',media:{all:[second]}};
+    const downloads=[];
+    const result=await discordTweetPreview(links,async url=>response(url.endsWith('/101')
+        ?{...main,text:text+'\n\nWe made it.',media:{all:[video]},quote:album}
+        :{...album,quote:nested}),undefined,true,{...black,photo:async url=>{downloads.push(url);return swatch('lime')}});
+    const [header,markers,end,clip,byline,body,excerpt,gallery]=playerFrame(result);
+    assert.equal(header.items[0].description,'Ridge @ridge\nVideo');
+    assert.equal(markers.content,text.replace(/^>/gm,'\\>'));
+    assert.equal(end.content,'We made it.');
+    assert.equal(clip.items[0].media.url,video.url);
+    assert.equal(byline.items[0].description,'Quoting Ridge @ridge');
+    assert.equal(body.content,album.text);
+    assert.equal(excerpt.items[0].description,'Quoting Notes @notes\nWatch for this turn.');
+    assert.deepEqual(downloads,[second.url]);
+    assert.deepEqual(gallery.items.map(i=>i.media.url),photos.map(p=>p.url));
+    assert.deepEqual(getImageURLsFromMessage(uploadedMessage(result)),photos.map(p=>p.url));
+    const [first,quoted,inner]=await Promise.all(result.files.map(f=>loadImage(f.attachment)));
+    assert.deepEqual([first.height,quoted.height],[60,111]);
+    const ctx=createCanvas(quoted.width,quoted.height).getContext('2d');
+    ctx.drawImage(quoted,0,0);
+    const pixel=(x,y)=>Buffer.from(ctx.getImageData(x,y,1,1).data).toString('hex');
+    assert.equal(pixel(24,21),'5e606bff'); // divider beside the label
+    assert.equal(pixel(12,81),'5e606bff'); // left-aligned avatar
+    ctx.drawImage(inner,0,0);
+    assert.equal(pixel(85,100),'00ff00ff'); // nested thumbnail
+    const source=await twitterPostFromMessage(uploadedMessage(result),async endpoint=>{
+        assert.ok(endpoint.endsWith('/101'));
+        return response({media:{videos:[video]}});
+    });
+    assert.equal(source.clip.clip_url,video.url);
+});
+
+test('a photo above a quoted video uses native captions even without a nested lookup',async()=>{
+    let calls=0;
+    const result=await preview({media:{all:[photo]},quote:{...quote,media:{all:[video]},possibly_sensitive:true}},
+        undefined,{...black,photo:async()=>{calls++;return null}});
+    const [header,caption,still,byline,body,clip]=playerFrame(result);
+    assert.equal(calls,0);
+    assert.equal(header.items[0].description,'Ridge @ridge');
+    assert.equal(caption.content,main.text);
+    assert.equal(still.items[0].media.url,photo.url);
+    assert.equal(byline.items[0].description,'Quoting Notes @notes\nVideo');
+    assert.equal(body.content,quote.text);
+    assert.equal(clip.items[0].media.url,video.url);
+    assert.ok(clip.items[0].spoiler);
+});
+
+test('nested video quotes reserve bylines and players across a full batch',async()=>{
+    const batch=tweetLinks([101,102,103,104].map(id=>'https://x.com/ridge/status/'+id).join(' '));
+    const result=await discordTweetPreview(batch,async url=>response({...main,id:url.split('/').at(-1),
+        media:{all:[video]},quote:{...quote,media:{all:[photo]},quote:{...main,id:'130',text:'Nested trail.'}}}),
+        undefined,true,black);
+    const pieces=result.components.flatMap(c=>[c,...(c.components??[])]);
+    assert.ok(pieces.length<=40 && result.files.length<=10);
+    assert.equal(pieces.filter(c=>c.items?.[0].media.url===video.url).length,4);
+    assert.equal(pieces.filter(c=>c.items?.[0].media.url===photo.url).length,4);
+    assert.equal(result.files.filter(f=>f.description?.includes('Nested trail.')).length,4);
+});
+
 test('GIFs and multiple attachments stay with their own galleries',async()=>{
     const other={...video,url:'https://video.twimg.com/ext_tw_video/456/vid/grass.mp4'};
     for(const items of [[{...gif,type:'video'}],[photo,other]]) {
@@ -1488,8 +1553,11 @@ test('GIFs and multiple attachments stay with their own galleries',async()=>{
         const result=await preview({media:{all:[video]},quote:quoted},undefined,black);
         assert.equal(result.files.length,2);
         const parts=playerFrame(result);
-        assert.equal(parts[1].items[0].media.url,video.url);
-        assert.equal(parts[3]?.items?.length??0,items.length);
+        assert.equal(parts[1].content,main.text);
+        assert.equal(parts[2].items[0].media.url,video.url);
+        assert.equal(parts[4].content,quote.text);
+        assert.equal(parts[5].items.length,items.length);
+        assert.equal(parts[3].items[0].description.includes('Video'),items.includes(other));
         for(const file of result.files) assert.doesNotMatch(file.description,/Video [12]/);
     }
 });
