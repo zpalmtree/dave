@@ -104,7 +104,6 @@ export interface Caption<Photo = Image> {
     engagement?: Engagement;
     photos?: { image: Photo; alt?: string }[];
     hasVideo?: boolean;
-    innerQuote?: Caption & {thumbnail?: Image; mediaType?: string};
 }
 
 async function loadAvatar(url: string): Promise<Image | null> {
@@ -135,7 +134,6 @@ const timelineWidth = 598, compactWidth = 482, column = 64, rightPad = 16;
 const captionPixels = 1024;
 const postType = { size: 24, lead: 31 };
 const videoType = { size: 27, lead: 34 };
-const innerType = { size: 22, lead: 28 };
 const noteSize = 21, noteLead = 27, translationLead = 26;
 const tileGap = 2;
 
@@ -205,26 +203,6 @@ function noteHeight(note: string[]) {
     return note.length ? 52 + note.length * noteLead : 0;
 }
 
-function innerLayout(ctx: SKRSContext2D, part: NonNullable<Caption['innerQuote']>, left: number, right: number) {
-    const inset = left + 14;
-    const translation = part.translatedFrom ? 'Translated from ' + part.translatedFrom : '';
-    const start = 32 + (translation ? translationLead : 0);
-    const textX = inset + (part.thumbnail ? 72 : 0);
-    const fallback = part.mediaType === 'video' ? 'Video' : part.mediaType ? 'Media' : '';
-    ctx.font = font(innerType.size);
-    const text = [part.title,part.text].filter(Boolean).join('\n') || fallback;
-    const body = excerpt(ctx, text, right - textX, 3);
-    const mediaHeight = Math.max(part.thumbnail ? 64 : 0, body.length * innerType.lead);
-    const noteY = start + mediaHeight;
-    ctx.font = font(noteSize);
-    const note = lines(ctx, part.note ?? '', right - inset);
-    const height = noteY + noteHeight(note) + 6;
-    const alt = ['Quoting ' + part.name + ' @' + part.handle, translation, text,
-        note.length && 'Community Note\n' + part.note].filter(Boolean).join('\n');
-    return {part, left, inset, right, top:0, translation, start,
-        body, textX, mediaHeight, note, noteY, height, alt};
-}
-
 function layout<Photo extends Dimensions>(ctx: SKRSContext2D, part: Caption<Photo>, options: CaptionOptions, thumbnail: boolean, beforeQuote: boolean,
     fullWidth: boolean, maxRows?: number) {
     const timeline = options.theme === 'dark';
@@ -247,9 +225,8 @@ function layout<Photo extends Dimensions>(ctx: SKRSContext2D, part: Caption<Phot
     // Match Chirp's average text advance with the server's sans-serif font.
     ctx.letterSpacing = timeline ? '0.18px' : '0px';
     const indents = timeline ? [] as number[] : undefined;
-    const limit = maxRows ?? (part.innerQuote ? 5 : undefined);
     const text = maxRows ? part.text.replace(/\n{2,}/g, ' ') : part.text;
-    const body = limit ? excerpt(ctx, text, textRight - textX, limit, indents) : lines(ctx, text, textRight - textX, indents);
+    const body = maxRows ? excerpt(ctx, text, textRight - textX, maxRows, indents) : lines(ctx, text, textRight - textX, indents);
     ctx.letterSpacing = '0px';
     const rowHeight = (line: string) => line ? lead : Math.ceil(lead / 2);
     const rows = [...headline, ...body];
@@ -263,16 +240,15 @@ function layout<Photo extends Dimensions>(ctx: SKRSContext2D, part: Caption<Phot
         : textEnd + (grid.height ? 12 + grid.height : 0) + (beforeQuote && grid.height ? 4 : top);
     ctx.font = font(noteSize);
     const note = lines(ctx, part.note ?? '', edge - textX);
-    const inner = part.innerQuote && innerLayout(ctx, part.innerQuote, inset, edge);
-    const height = contentHeight + (inner ? inner.height + 5 : 0) + noteHeight(note);
+    const height = contentHeight + noteHeight(note);
     const photoY = thumbnail ? Math.round((start + contentHeight - top - grid.height) / 2) : textEnd + 12;
     const photoX = thumbnail ? edge - grid.width : inset;
     const byline = [part.name, part.handle && '@' + part.handle].filter(Boolean).join(' ') || 'X post';
     const labels = photos.map((p, i) => p.alt || (photos.length === 1 ? 'Photo' : 'Photo ' + (i + 1)));
     const attribution = (quoted ? 'Quoting ' : '') + byline;
     const alt = [attribution, part.hasVideo && 'Video', translation, part.title, maxRows ? body.join('\n') : part.text,
-        ...labels, inner?.alt].filter(Boolean).join('\n');
-    return { part, alt, note, inner, contentHeight, translation, inset, size, avatarSize, top, headline, body, rowHeight, gap, start, height, width,
+        ...labels].filter(Boolean).join('\n');
+    return { part, alt, note, translation, inset, size, avatarSize, top, headline, body, rowHeight, gap, start, height, width,
         right: edge, timeline, grid, photoX, photoY, thumbnail, textX, fullWidth, indents };
 }
 
@@ -323,7 +299,6 @@ function fitPhotos(blocks: RenderBlock[], height: number, limit: number) {
         room -= fitted;
         const delta = grid.height - fitted;
         grid.scale = fitted / grid.height;
-        block.contentHeight -= delta;
         block.height -= delta;
         height -= delta;
     }
@@ -355,12 +330,11 @@ const translationIcon = new Path2D('M1 3.5h8M5 1v2.5M7.5 3.5Q6.5 8 1 11M2.5 5.5Q
 const playIcon = new Path2D('M-3.5 -6 L6 0 L-3.5 6 Z');
 const playRadius = 11, playGap = 10;
 
-function timelineByline(ctx: SKRSContext2D, block: RenderBlock | ReturnType<typeof innerLayout>,
+function timelineByline(ctx: SKRSContext2D, block: RenderBlock,
     c: typeof colors.dark, {video = false, menu = !block.part.quoted} = {}) {
-    const { part, inset, right, top } = block;
+    const { part, inset, right, top, fullWidth } = block;
     const { name, handle, quoted, verification } = part;
-    const fullWidth = 'fullWidth' in block && block.fullWidth;
-    const x = quoted && !fullWidth ? inset + ('left' in block ? 24 : 28) : inset;
+    const x = quoted && !fullWidth ? inset + 28 : inset;
     const center = top + (fullWidth ? block.avatarSize / 2 : 13);
     const date = timelineDate(part.created);
     const suffix = date ? ' · ' + date : '';
@@ -400,7 +374,7 @@ function timelineByline(ctx: SKRSContext2D, block: RenderBlock | ReturnType<type
     }
     if (block.translation) {
         ctx.save();
-        const left = 'fullWidth' in block ? block.textX : inset;
+        const left = block.textX;
         ctx.translate(left, block.start - translationLead + 3);
         ctx.strokeStyle = ctx.fillStyle;
         ctx.lineWidth = 1.35;
@@ -457,46 +431,7 @@ function drawNote(ctx: SKRSContext2D, note: string[], inset: number, right: numb
     note.forEach((line, i) => ctx.fillText(line, inset, y + 56 + noteLead * i));
 }
 
-function drawInnerQuote(ctx: SKRSContext2D, inner: ReturnType<typeof innerLayout>, avatar: Image | null, c: typeof colors.dark) {
-    const { part, left, inset, right, start, mediaHeight, textX, body, height, note, noteY } = inner;
-    ctx.letterSpacing = '0px';
-    ctx.fillStyle = c.edge;
-    ctx.fillRect(left, 0, 3, height);
-    drawAvatar(ctx, part, avatar, c, true, inset, 2, 20);
-    timelineByline(ctx, inner, c);
-    const thumb = part.thumbnail;
-    if (thumb?.width && thumb.height) {
-        ctx.save();
-        ctx.beginPath();
-        ctx.roundRect(inset, start, 64, 64, 8);
-        ctx.clip();
-        const size = Math.min(thumb.width, thumb.height);
-        ctx.drawImage(thumb, (thumb.width-size)/2, (thumb.height-size)/2, size, size, inset, start, 64, 64);
-        ctx.restore();
-    }
-    ctx.fillStyle = c.body;
-    ctx.font = font(innerType.size);
-    const y = start + (mediaHeight - body.length * innerType.lead) / 2 + innerType.size;
-    body.forEach((line, i) => ctx.fillText(line, textX, y + i * innerType.lead));
-    drawNote(ctx, note, inset, right, noteY, c);
-}
-
-// Below selectable text, only the innermost excerpt needs an image. Reuse
-// the timeline thumbnail and rule without reserving another avatar column.
-export async function renderMediaQuote(part: NonNullable<Caption['innerQuote']>, options: CaptionOptions) {
-    const inner = innerLayout(createCanvas(1, 1).getContext('2d'), part, 4, compactWidth - 4);
-    if (inner.height > 1500) return null;
-    const scale = captionPixels / compactWidth;
-    const canvas = createCanvas(captionPixels, Math.ceil(inner.height * scale));
-    const ctx = canvas.getContext('2d');
-    ctx.fillStyle = videoColors.paper;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.scale(scale, scale);
-    drawInnerQuote(ctx, inner, await getAvatar(options, part.avatar), videoColors);
-    return {buffer: await canvas.encode('png'), alt: inner.alt};
-}
-
-function draw(ctx: SKRSContext2D, block: RenderBlock, [avatar, innerAvatar]: (Image | null)[],
+function draw(ctx: SKRSContext2D, block: RenderBlock, avatar: Image | null,
     c: typeof colors.discord, video: boolean) {
     const { part, inset, size, avatarSize, top, headline, body, rowHeight, gap, start, height, width, timeline } = block;
     const { quoted, name, handle } = part;
@@ -563,12 +498,6 @@ function draw(ctx: SKRSContext2D, block: RenderBlock, [avatar, innerAvatar]: (Im
         y += gap;
     }
     if (block.grid.height) drawPhotos(ctx, block, c.edge);
-    if (block.inner) {
-        ctx.save();
-        ctx.translate(0, block.contentHeight - 5);
-        drawInnerQuote(ctx, block.inner, innerAvatar, c);
-        ctx.restore();
-    }
     drawNote(ctx, block.note, block.textX, width - rightPad - (quoted ? 13 : 0),
         block.height - noteHeight(block.note), c);
 }
@@ -695,12 +624,11 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     const alt = descriptions.join('\n\n');
     if (!timeline && alt.length > descriptionLimit) return null;
 
-    const avatars = await Promise.all(blocks.map(({part}) =>
-        Promise.all([getAvatar(options, part.avatar), getAvatar(options, part.innerQuote?.avatar)])));
+    const avatars = await Promise.all(blocks.map(({part}) => getAvatar(options, part.avatar)));
     const framed = timeline && options.videoFrame;
     if (framed && parts.length === 1 && !part.title && !part.text &&
-        !part.note && !part.photos?.length && !part.innerQuote && !engagement) {
-        const canvas = mediaByline(blocks[0], avatars[0][0]);
+        !part.note && !part.photos?.length && !engagement) {
+        const canvas = mediaByline(blocks[0], avatars[0]);
         return {buffer: await canvas.encode('png'), alt};
     }
     const c = framed ? videoColors : colors[options.theme ?? 'discord'];

@@ -190,10 +190,10 @@ function createDiscordClient(db: sqlite3.Database, messageContent = true): { cli
     });
 
     client.on('interactionCreate', interaction => {
-        // Keep the reader working on previously posted X cards.
+        // Private X photo albums and the reader on previously posted cards.
         if (interaction.isButton() && interaction.customId.startsWith('tweet:')) {
             void handleTweetReader(interaction).catch(() => {
-                console.error('[Twitter] Could not show the full post.');
+                console.error('[Twitter] Could not open the post or album.');
             });
             return;
         }

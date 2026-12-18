@@ -88,7 +88,7 @@ test('the reader keeps the original language, author order, spoilers and notes w
     assert.match(lines[0],/Parent post/);
     assert.match(lines[1],/Reply .*\n@\u2060everyone ici/);
     assert.match(lines[2],/Quoted post .*Notes.*[\s\S]+Community Note\*\*\nTrail closed/);
-    assert.match(lines[3],/Nested quote/);
+    assert.equal(lines.length,3);
     assert.equal(page.find(c=>c.items).items[0].spoiler,true);
 });
 
@@ -149,4 +149,69 @@ test('Discord rejecting a gallery still leaves a private text reply',async()=>{
     };
     await handleTweetReader(click,requestFor({...main,quote}));
     assert.ok(click.calls[1][1].components.at(-1).content.endsWith(quote.text));
+});
+
+const photos=Array.from({length:8},(_,i)=>({...photo,alt_text:'Trail '+i,
+    url:'https://pbs.twimg.com/media/Trail'+i+'.jpg?name=small'}));
+const album={...quote,media:{all:photos},quote:{...main,id:'130',text:'Do not expand.'}};
+test('an album opens privately with one original per page and navigates in the same reply',async()=>{
+    for (const i of [0,1,7,6]) {
+        const click=interaction(i?'tweet:photo:125:'+i:'tweet:album:125:0',i>0);
+        const calls=[];
+        assert.ok(await handleTweetReader(click,async url=>{
+            calls.push(url);
+            return requestFor(album)(url);
+        }));
+        assert.deepEqual(calls,['https://api.fxtwitter.com/2/status/125']);
+        assert.deepEqual(click.calls[0],i?['deferUpdate',undefined]:['deferReply',{flags:MessageFlags.Ephemeral}]);
+        const [method,reply]=click.calls[1];
+        assert.equal(method,'editReply');
+        assert.equal(reply.flags,MessageFlags.IsComponentsV2);
+        assert.deepEqual(reply.allowedMentions,{parse:[]});
+        assert.equal(reply.components.length,3);
+        const [count,gallery,controls]=reply.components;
+        assert.equal(count.content,'Photo '+(i+1)+' of 8');
+        assert.equal(gallery.items.length,1);
+        const expected=photos[i].url.replace('small','orig');
+        assert.equal(gallery.items[0].media.url,expected);
+        assert.equal(gallery.items[0].description,photos[i].alt_text);
+        const [prev,next,link]=controls.components;
+        assert.equal(prev.disabled,i===0);
+        assert.equal(next.disabled,i===7);
+        if(i) assert.equal(prev.custom_id,'tweet:photo:125:'+(i-1));
+        if(i<7) assert.equal(next.custom_id,'tweet:photo:125:'+(i+1));
+        assert.equal(link.url,expected);
+    }
+});
+
+test('invalid album requests never change a public card or reveal unavailable or sensitive photos',async()=>{
+    for(const bad of ['tweet:photo:125:0','tweet:album:125:4','tweet:album:abc:0']) {
+        const click=interaction(bad);
+        assert.equal(await handleTweetReader(click,async()=>assert.fail()),false);
+        assert.deepEqual(click.calls,[]);
+    }
+    for(const data of [main,{...album,possibly_sensitive:true},
+        {...album,media:{all:[...photos,{...photo,url:'https://example.com/pic.jpg'}]}}]) {
+        const click=interaction('tweet:album:125:0');
+        await handleTweetReader(click,requestFor(data));
+        assert.equal(click.calls[0][1].flags,MessageFlags.Ephemeral);
+        assert.match(click.calls[1][1].content,/album is unavailable/);
+    }
+    const click=interaction('tweet:photo:125:8',true);
+    await handleTweetReader(click,requestFor(album));
+    assert.equal(click.calls[1][0],'followUp');
+    assert.equal(click.calls[1][1].flags,MessageFlags.Ephemeral);
+});
+
+test('a rejected private photo retains the full-size link and navigation',async()=>{
+    const click=interaction('tweet:album:125:1');
+    const edit=click.editReply;
+    click.editReply=async data=>{
+        if(data.components.some(c=>c.items)) throw Object.assign(new Error(),{code:50035});
+        return edit(data);
+    };
+    await handleTweetReader(click,requestFor(album));
+    const [label,row]=click.calls[1][1].components;
+    assert.equal(label.content,'Photo 1 of 8');
+    assert.equal(row.components[2].url,photos[0].url.replace('small','orig'));
 });

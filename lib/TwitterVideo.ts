@@ -129,7 +129,11 @@ function captionSources(parts: readonly PreviewPart[]) {
         }));
         const native = parts.slice(1).flatMap(part =>
             part.type === ComponentType.MediaGallery && !captionFile.test(galleryFile(part)) ? part.items : []);
-        return [{ link: { id: post[1] }, items: [...originals, ...native] }];
+        // A collapsed quote stores its album in the header. Keep any native
+        // media from the linked post ahead of these quoted originals.
+        const album = parts.some(p => p.type === ComponentType.ActionRow && p.components.some(c =>
+            c.type === ComponentType.Button && c.customId?.startsWith('tweet:album:')));
+        return [{ link: { id: post[1] }, items: album ? [...native, ...originals] : [...originals, ...native] }];
     }
     // Older cards and the other themes use source links in a text footer.
     const galleries = parts.flatMap(part => {
