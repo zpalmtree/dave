@@ -36,6 +36,11 @@ function fixture(sample) {
     delete main.quote;
   }
   main.author.verification = {verified:true,type:'individual'};
+  if (sample.key==='quoted-landscape') {
+    delete main.author.verification;
+    main.quote.author.verification = {verified:true,type:'individual'};
+    main.quote.created_timestamp = now - 7*3600;
+  }
   Object.assign(main,{replies:18,reposts:49,likes:1320,bookmarks:73,views:7451});
   if (sample.key==='short') {
     delete main.author.verification;
