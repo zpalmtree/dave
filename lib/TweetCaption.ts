@@ -132,6 +132,7 @@ export async function loadPostPhoto(url: string, size: PhotoSize = 'large'): Pro
 // width of 350 (324 inside a player), these sizes give ~14–15px body text.
 // Increasing the PNG resolution alone doesn't change the displayed size.
 const timelineWidth = 598, compactWidth = 482, column = 64, rightPad = 16;
+const captionPixels = 1024;
 const postType = { size: 24, lead: 31 };
 const videoType = { size: 27, lead: 34 };
 const innerType = { size: 22, lead: 28 };
@@ -558,7 +559,7 @@ function draw(ctx: SKRSContext2D, block: RenderBlock, [avatar, innerAvatar]: (Im
 
 // Discord already separates the caption, frame and player. Inspect just the
 // outer rows so descenders, emoji and Community Notes keep their full height.
-function trimMediaCaption(source: Canvas, onChannel: boolean, outline = 4) {
+function trimMediaCaption(source: Canvas, onChannel: boolean) {
     const {width, height} = source;
     const ctx = source.getContext('2d');
     const band = Math.min(48, Math.floor(height / 2));
@@ -576,9 +577,8 @@ function trimMediaCaption(source: Canvas, onChannel: boolean, outline = 4) {
     const result = createCanvas(width, height - top - padding(true));
     const out = result.getContext('2d');
     if (onChannel) {
-        // Outline the lettering for light themes. Leave a thinner edge
-        // on bylines rendered at their natural size.
-        const r = outline, d = Math.round(r / Math.SQRT2);
+        // Outline the lettering for light themes.
+        const r = 4, d = Math.round(r / Math.SQRT2);
         for (const [x, y] of [[-r,0],[r,0],[0,-r],[0,r],[-d,-d],[d,-d],[-d,d],[d,d]]) {
             out.drawImage(source, x, y - top);
         }
@@ -591,13 +591,13 @@ function trimMediaCaption(source: Canvas, onChannel: boolean, outline = 4) {
     return result;
 }
 
-// Native text doesn't scale with the gallery. Give these bylines a smaller
-// intrinsic width so they fit the body size and shrink less on a phone.
+// Draw directly at the same resolution as player captions. A 400px strip
+// gets enlarged on high-DPI displays. Size the contents independently so
+// a 600px message still shows a 28px avatar and a compact name.
 function mediaByline(block: RenderBlock, avatar: Image | null, onChannel: boolean) {
-    const width = 400, avatarSize = 40, inset = 5;
-    const scale = 16 / 23;
+    const scale = 1.5, avatarSize = 32, inset = 4;
     const start = inset + avatarSize + (block.translation ? 6 + translationLead : 0);
-    const canvas = createCanvas(width, Math.round((start + inset) * scale));
+    const canvas = createCanvas(captionPixels, Math.round((start + inset) * scale));
     const ctx = canvas.getContext('2d');
     const c = onChannel ? channelColors : videoColors;
     if (!onChannel) {
@@ -608,9 +608,9 @@ function mediaByline(block: RenderBlock, avatar: Image | null, onChannel: boolea
     drawAvatar(ctx, block.part, avatar, c, true, inset, inset, avatarSize);
     timelineByline(ctx, {
         ...block, avatarSize, fullWidth: true, top: inset, inset: inset + avatarSize + 9,
-        right: width / scale - inset, textX: inset, start,
+        right: captionPixels / scale - inset, textX: inset, start,
     }, c, {menu: false});
-    return onChannel ? trimMediaCaption(canvas, true, 2) : canvas;
+    return onChannel ? trimMediaCaption(canvas, true) : canvas;
 }
 
 // Merge consecutive bylines where possible. Native media always follows
@@ -708,7 +708,7 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     // Match the observed Discord thumbnail width to avoid resampling the
     // lettering twice. Preserve full detail if a parent includes photos.
     const captionOnly = framed && blocks.every(b => !b.grid.tiles.length);
-    const scale = captionOnly ? 1024 / contentWidth : photoScale;
+    const scale = captionOnly ? captionPixels / contentWidth : photoScale;
     const canvas = createCanvas(Math.round(contentWidth * scale), Math.round((height - 2 * trimY) * scale));
     const ctx = canvas.getContext('2d');
     ctx.scale(scale, scale);

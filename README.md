@@ -106,9 +106,10 @@ the linked post and quote. Larger sets, failed downloads and sets whose
 original image keys won't fit in the filename use native galleries of up to
 ten items each in the same message.
 
-Above selectable text, the bot uses a 400-pixel-wide byline with a smaller
-avatar, name, handle, timestamp and any translation label. The name is
-centered beside the avatar. Image captions keep their full-width byline.
+Above selectable text, the bot draws the avatar, name, handle, timestamp
+and any translation label directly on a 1,024-pixel-wide canvas. The extra
+pixels keep the lettering sharp on high-density displays. At a message
+width of 600 pixels the avatar is about 28 pixels across.
 
 For a standalone video, the title, caption and Community Note appear as native
 Discord text above the player. The text wraps to the available width and follows
