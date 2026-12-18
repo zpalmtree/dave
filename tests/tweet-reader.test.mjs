@@ -39,11 +39,11 @@ test('the image renderer leaves eight quote lines and a thumbnail after a four-l
 
 test('a long quoted photo gets its own native excerpt below the complete comment',async()=>{
     const result=await preview({...main,quote});
-    const [,comment,frame]=result.components;
-    assert.equal(comment.content,main.text);
-    assert.equal(frame.type,ComponentType.Container);
+    assert.deepEqual(result.components.map(c=>c.type),[ComponentType.Container]);
+    const [frame]=result.components;
+    assert.equal(frame.components[1].content,main.text);
     assert.match(result.files[0].name,/^x-post-0-125\./);
-    const body=frame.components.slice(1,-1).map(c=>c.content).join('\n\n');
+    const body=frame.components.slice(3,-1).map(c=>c.content).join('\n\n');
     assert.match(body,/^Report 1 .*…$/s);
     assert.equal(frame.components.at(-1).items[0].media.url,photo.url);
 });

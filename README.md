@@ -93,10 +93,11 @@ Use the X link in the original message to read the rest.
 For photo posts and quotes, the bot measures the wrapped text and photo grids
 for both authors together. If fitting the card into a 350-pixel-high preview
 would shrink the text below 14 pixels, each author gets selectable Discord
-text under their X byline, followed by their original photos. The quote sits
-in its own frame below the linked post. These previews omit the engagement
-row and share Discord's text budget between authors. Reply threads, nested
-quotes and sensitive media keep their existing layouts.
+text under their X byline, followed by their original photos. Both posts
+share one Discord frame. A short curved line leads into the quoted author's
+avatar. These previews omit the engagement row and share Discord's text
+budget between authors. Reply threads, nested quotes and sensitive photos
+keep their existing layouts.
 
 When one author shares an external link and the other shares photos, the
 link stays clickable under its author's text. The bot omits the website's
@@ -121,14 +122,11 @@ the reader's font settings. Paragraphs use compact spacing, and arrow or bullet
 lists use Discord bullets. Very long captions show an excerpt. A video without
 text goes directly below the header.
 
-For a post and quote with one video, the frame groups the player with its
-author. When the quoted author posted the video, the comment appears above
-the frame and both posts use X-style image captions. The outside caption has
-a transparent background and follows the channel highlight. The renderer
-trims empty rows around the lettering, leaving Discord's own spacing between
-the caption and the frame. When the main author posted it, the video
-keeps its selectable caption and the quote follows the
-frame. Reply threads keep their connected captions with a small video icon
+For a post and quote with one video, both authors share the same frame and
+curved connector as tall photo quotes. The player sits directly below the
+caption of the author who posted the clip. Both captions are selectable
+unless a nested quote needs an image for its excerpt and thumbnail.
+Reply threads keep their connected captions with a small video icon
 beside the author who supplied the clip. Full image captions inside the
 player frame use a 1,024-pixel canvas. Captions with photos keep their higher
 resolution for zooming.
@@ -142,6 +140,7 @@ For the renderer, install Liberation Sans, DejaVu Sans, Noto Color Emoji, IPAGot
 WenQuanYi Zen Hei (Debian package `fonts-wqy-zenhei`) for the bot user before
 starting the process. Run `yarn build && node scripts/tweet-image-preview/serve.mjs`
 to [preview replies and quotes](http://localhost:4199/?set=text),
+[check photo quotes](http://localhost:4199/?set=photos),
 [check photo galleries](http://localhost:4199/?set=galleries),
 [check video captions on mobile](http://localhost:4199/?set=media) or
 [compare video layouts](http://localhost:4199/?set=players). The combined MP4

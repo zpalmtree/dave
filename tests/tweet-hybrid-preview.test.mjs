@@ -124,9 +124,9 @@ test('timeline post and quote wrap to the right of the avatar',async()=>{
 
 test('body text on image cards stays legible after fitting the PNG into a phone message column',async()=>{
     // Measure capital letters at chat width, independent of the PNG's device scale.
-    for (const [width,fields,index] of [[356,{},0],[324,{quote:{...quote,text:'H\nH',media:{all:[video]}}},1]]) {
+    for (const [width,fields] of [[356,{}],[324,{replying_to:{status:'999'},media:{all:[video]}}]]) {
         const result=await preview({text:'H\nH',...fields},undefined,{theme:'dark'});
-        const png=await loadImage(result.files[index].attachment);
+        const png=await loadImage(result.files[0].attachment);
         const height=Math.round(png.height*width/png.width);
         const ctx=createCanvas(width,height).getContext('2d');
         ctx.imageSmoothingQuality='high';
@@ -287,22 +287,21 @@ test('very long posts show only the excerpt card, with no button row',async()=>{
     assert.deepEqual(huge.components.map(c=>c.type),[ComponentType.MediaGallery]);
 });
 
-test('the comment sits above a frame containing only the quoted author and their clip',async()=>{
+test('one frame holds the comment, both selectable captions and the quoted clip',async()=>{
     const fields={likes:22,quote:{...quote,media:{all:[{...video,alt_text:'Trail video'}]}}};
     const visible=await preview(fields,undefined,black);
-    assert.deepEqual(visible.files.map(f=>f.description),['Ridge @ridge\nThe view at six.','Quoting Notes @notes\nVideo\nMorning!']);
-    assert.deepEqual(await Promise.all(visible.files.map(captionBackground)),['00000000','393a41ff']);
+    assert.deepEqual(visible.files.map(f=>f.description),['Ridge @ridge','Quoting Notes @notes\nVideo']);
+    assert.deepEqual(await Promise.all(visible.files.map(captionBackground)),['393a41ff','393a41ff']);
     const liveQuote=await preview(fields,undefined,{theme:'dark'});
-    assert.deepEqual(liveQuote.components.map(c=>c.type),[ComponentType.MediaGallery,ComponentType.Container]);
     assert.ok(visible.files.every((file,i)=>file.attachment.equals(liveQuote.files[i].attachment)));
-    const [comment,frame]=liveQuote.components;
-    assert.equal(comment.items[0].media.url,'attachment://x-caption-0-0-101.png');
-    assert.deepEqual(frame.components.map(c=>c.type),[ComponentType.MediaGallery,ComponentType.MediaGallery]);
-    const [caption,player]=frame.components;
-    assert.equal(caption.items[0].media.url,'attachment://x-post-0-125.png');
-    // The native frame supplies the quote border. Use the full player width without another inset.
-    const full=await renderTweetCaption({name:'Notes',handle:'notes',text:quote.text,quoted:false},{...black,videoFrame:true});
-    assert.ok(liveQuote.files[1].attachment.equals(full.buffer));
+    const parts=playerFrame(liveQuote);
+    assert.deepEqual(parts.map(c=>c.type),[ComponentType.MediaGallery,ComponentType.TextDisplay,
+        ComponentType.MediaGallery,ComponentType.TextDisplay,ComponentType.MediaGallery]);
+    const [header,comment,quoted,caption,player]=parts;
+    assert.equal(header.items[0].media.url,'attachment://x-post-0-125.png');
+    assert.equal(quoted.items[0].media.url,'attachment://x-caption-1-1-125.png');
+    assert.equal(comment.content,main.text);
+    assert.equal(caption.content,quote.text);
     assert.equal(player.items[0].media.url,video.url);
     const source=await twitterPostFromMessage(timelineMessage(liveQuote),async endpoint=>{
         assert.ok(endpoint.endsWith('/125'));
@@ -318,38 +317,32 @@ test('the comment sits above a frame containing only the quoted author and their
     }
 });
 
-test('quoted videos leave only a few clear rows around the comment and above the player',async()=>{
+test('quoted videos keep the comment, translation and note above the quoted byline',async()=>{
     for (const fields of [
         {text:'If you get a chance to walk this trail in the morning, take the turn by the old bridge. Here’s why.'},
         {text:'Looking up 🏔️',community_note:{text:'Watch the crossing.'}},
-        {text:'The cliffs at sunset.',lang:'fr'},
+        {text:'Les falaises au coucher du soleil.',lang:'fr'},
     ]) {
         const result=await preview({...fields,quote:{...quote,text:'Wildflowers in spring.',media:{all:[video]}}},
             async()=>'The cliffs at sunset.',black);
-        const [comment,caption]=await Promise.all(result.files.map(f=>loadImage(f.attachment)));
-        const ctx=createCanvas(comment.width,comment.height).getContext('2d');
-        ctx.drawImage(comment,0,0);
-        const pixels=ctx.getImageData(0,0,comment.width,comment.height).data;
-        const occupied=(y)=>pixels.subarray(y*comment.width*4,(y+1)*comment.width*4)
-            .some((v,i)=>i%4===3 && v);
-        // Both edges have a transparent safety margin, including after a
-        // descender or emoji. No rectangle shows on a highlighted message.
-        for(const edge of [0,comment.height-1]) {
-            assert.equal(occupied(edge),false);
-            assert.equal(occupied(edge===0?4:edge-4),true);
-        }
-        for(const color of ['#313238','#3e3f45','#f8f8f8']) {
-            ctx.fillStyle=color;
-            ctx.fillRect(0,0,comment.width,comment.height);
-            ctx.drawImage(comment,0,0);
-            assert.equal(Buffer.from(ctx.getImageData(8,comment.height/2,1,1).data).toString('hex'),color.slice(1)+'ff');
-        }
-        const lower=createCanvas(caption.width,caption.height).getContext('2d');
-        lower.drawImage(caption,0,0);
-        const row=y=>lower.getImageData(0,y,caption.width,1).data;
-        assert.ok(row(caption.height-1).every((v,i)=>v===[57,58,65,255][i%4]));
-        assert.ok(row(caption.height-10).some((v,i)=>i%4===0 && v>100));
+        const parts=playerFrame(result);
+        assert.equal(parts[0].items[0].description,'Ridge @ridge'+(fields.lang?'\nTranslated from French':''));
+        assert.equal(parts[1].content,fields.lang?'The cliffs at sunset.':fields.text);
+        if(fields.community_note) assert.equal(parts[2].content,'**Community Note**\nWatch the crossing.');
+        assert.equal(parts.at(-3).items[0].description,'Quoting Notes @notes\nVideo');
+        assert.equal(parts.at(-2).content,'Wildflowers in spring.');
+        assert.equal(parts.at(-1).items[0].media.url,video.url);
     }
+});
+
+test('a quoted video keeps its nested excerpt below the quote and above the player',async()=>{
+    const fields={quote:{...quote,media:{all:[video]},quote:{...main,id:'130',text:'Take the north trail.'}}};
+    const result=await preview(fields,undefined,black);
+    const [header,body,quoted,player]=playerFrame(result);
+    assert.equal(header.items[0].description,'Ridge @ridge');
+    assert.equal(body.content,main.text);
+    assert.match(quoted.items[0].description,/Quoting Notes @notes\nVideo\nMorning!.*Quoting Ridge @ridge\nTake the north trail\./s);
+    assert.equal(player.items[0].media.url,video.url);
 });
 
 test('community notes display under their own post or quote only when returned',async()=>{
@@ -433,10 +426,10 @@ test('a failed quote translation keeps the original quote, video credit and nati
         const result=await preview(fields,translator,black);
         assert.equal(result.files.length,2);
         assert.ok(result.files.every((file,i)=>file.attachment.equals(expected.files[i].attachment)));
-        assert.equal(result.files[1].description,'Quoting Notes @notes\n'+original);
-        const [frame,quoted]=result.components;
+        assert.equal(result.files[1].description,'Quoting Notes @notes');
+        const [header,caption,player,quoted,text]=playerFrame(result);
         assert.equal(quoted.items[0].media.url,'attachment://'+result.files[1].name);
-        const [header,caption,player]=frame.components;
+        assert.equal(text.content,original);
         assert.equal(header.items[0].description,'Ridge @ridge\nVideo');
         assert.equal(caption.content,main.text);
         assert.equal(player.items[0].media.url,video.url);
@@ -780,15 +773,16 @@ test('a 13-photo quote keeps every slide in order in one PNG and preserves the o
     assert.deepEqual(getImageURLsFromMessage(timelineMessage(result)),[]);
 });
 
-test('a tall album stays above the framed quote, including the last tile',async()=>{
+test('a tall album and the quote share one frame, including the last tile',async()=>{
     const tile=await swatch('red',32);
     for(const n of [5,10,20]) {
         const items=album(n);
         const result=await preview({media:{all:items},quote},undefined,{...black,photo:async()=>tile});
-        const galleries=result.components.slice(2,-1);
+        const parts=playerFrame(result);
+        const galleries=parts.slice(2,-2);
         assert.equal(galleries.length,Math.ceil(n/10));
         assert.deepEqual(galleries.flatMap(g=>g.items.map(p=>p.description)),items.map(p=>p.alt_text));
-        assert.equal(result.components.at(-1).components[1].content,quote.text);
+        assert.equal(parts.at(-1).content,quote.text);
         assert.deepEqual(getImageURLsFromMessage(timelineMessage(result)),items.map(p=>p.url+'?name=orig'));
     }
 });
@@ -916,11 +910,9 @@ test('a landscape above two quoted portraits keeps both captions and all three o
         quote:{...quote,text:paragraphs.join('\n\n'),media:{all:originals.slice(1)}}},undefined,
         {...black,photo:async()=>{downloads++;return null;}});
     assert.equal(downloads,0);
-    const [byline,body,landscape,frame]=result.components;
+    const [byline,body,landscape,quoted,...rest]=playerFrame(result);
     assert.equal(byline.items[0].description,'Ridge @ridge');
     assert.equal(body.content,text);
-    assert.equal(frame.type,ComponentType.Container);
-    const [quoted,...rest]=frame.components;
     const portraits=rest.pop();
     assert.equal(quoted.items[0].description,'Quoting Notes @notes');
     assert.deepEqual(rest.map(c=>c.content),paragraphs);
@@ -928,7 +920,7 @@ test('a landscape above two quoted portraits keeps both captions and all three o
     assert.deepEqual(landscape.items.map(i=>i.media.url),urls.slice(0,1));
     assert.deepEqual(portraits.items.map(i=>i.media.url),urls.slice(1));
     assert.equal(result.files.length,2);
-    assert.equal(await captionBackground(result.files[0]),'00000000');
+    assert.equal(await captionBackground(result.files[0]),'393a41ff');
     assert.equal(await captionBackground(result.files[1]),'393a41ff');
     for(const header of [byline,quoted]) {
         const media=header.items[0].media;
@@ -936,6 +928,10 @@ test('a landscape above two quoted portraits keeps both captions and all three o
     }
     const msg=timelineMessage(result);
     assert.deepEqual(getImageURLsFromMessage(msg),urls);
+    // Already-posted split cards still expose both galleries to replies.
+    const legacy=timelineMessage({components:[byline,body,landscape,
+        {type:ComponentType.Container,components:[quoted,...rest,portraits]}]});
+    assert.deepEqual(getImageURLsFromMessage(legacy),urls);
     const source=await twitterPostFromMessage(msg,async endpoint=>{
         assert.ok(endpoint.endsWith('/101'));
         return response({media:{photos:[originals[0]]}});
@@ -953,14 +949,14 @@ test('a shared article stays clickable above an earlier photo by the same author
     const item={...photo,width:731,height:1024};
     const older={...main,id:quote.id,text:'Still open?',media:{all:[item]}};
     const result=await preview({text:main.text+'\n\n'+linkCard.url,card:linkCard,quote:older},undefined,{theme:'dark'});
-    const [header,caption,frame]=result.components;
+    const [header,caption,quoted,body,photos]=playerFrame(result);
     assert.equal(header.items[0].media.url,'attachment://x-post-0-125.png');
     assert.equal(caption.content,main.text+'\n[example.org/trails/news/la…]('+linkCard.url+')');
-    assert.equal(frame.type,ComponentType.Container);
-    assert.equal(frame.components[1].content,older.text);
-    assert.equal(frame.components[2].items[0].media.url,photo.url+'?name=orig');
+    assert.equal(quoted.items[0].media.url,'attachment://x-caption-1-1-125.png');
+    assert.equal(body.content,older.text);
+    assert.equal(photos.items[0].media.url,photo.url+'?name=orig');
     assert.doesNotMatch(JSON.stringify(result.components),/card_img|View post/);
-    assert.deepEqual(await Promise.all(result.files.map(captionBackground)),['00000000','393a41ff']);
+    assert.deepEqual(await Promise.all(result.files.map(captionBackground)),['393a41ff','393a41ff']);
     const msg=timelineMessage(result);
     assert.deepEqual(getImageURLsFromMessage(msg),[photo.url+'?name=orig']);
     const source=await twitterPostFromMessage(msg,async endpoint=>{
@@ -970,17 +966,17 @@ test('a shared article stays clickable above an earlier photo by the same author
     assert.equal(source.image.url,photo.url);
 });
 
-test('a quoted link stays inside its frame below the original gallery, with or without a site image',async()=>{
+test('a quoted link stays in the same frame below the original gallery, with or without a site image',async()=>{
     const url='https://example.org/news/(lake)?q=1';
     for(const image of [linkCard.image,undefined]) {
         const result=await preview({media:{all:[photo,second]},quote:{...quote,text:url,card:{...linkCard,url,image}}},
             undefined,black);
-        const [header,body,photos,frame]=result.components;
+        const [header,body,photos,...quoted]=playerFrame(result);
         assert.equal(header.items[0].media.url,'attachment://x-post-0-101.png');
         assert.equal(body.content,main.text);
         assert.equal(photos.items.length,2);
-        assert.equal(frame.components.length,2);
-        assert.equal(frame.components[1].content,linkCard.title+'\n[example.org/news/…](https://example.org/news/%28lake%29?q=1)');
+        assert.equal(quoted.length,2);
+        assert.equal(quoted[1].content,linkCard.title+'\n[example.org/news/…](https://example.org/news/%28lake%29?q=1)');
         assert.deepEqual(getImageURLsFromMessage(timelineMessage(result)),[photo,second].map(p=>p.url+'?name=orig'));
     }
 });
@@ -998,25 +994,35 @@ test('photo quotes reserve room for complete links across long captions and comm
     assert.equal(body.match(/Community Note/g).length,4);
 });
 
-test('a comment and its quoted photo use matching compact bylines above native text',async()=>{
+test('a curve leads into the quoted photo byline without extra rows or a second frame',async()=>{
     const paragraphs=['We had the wrong name for the lake all summer. The map at the trailhead calls it Mirror Lake.',
         'Now I can see why.'];
     const fields={text:paragraphs.join('\n\n'),quote:{...quote,
         author:{...quote.author,verification:{verified:true,type:'individual'}},
         text:'Is this the turn by the old bridge?',media:{all:[{...photo,width:1500,height:1000}]}}};
     const result=await preview(fields,undefined,black);
-    const [byline,first,second,frame]=result.components;
+    const [byline,first,second,quoted,text,photos]=playerFrame(result);
     assert.equal(byline.items[0].description,'Ridge @ridge');
     assert.deepEqual([first.content,second.content],paragraphs);
-    assert.equal(frame.type,ComponentType.Container);
-    assert.equal(frame.components[0].items[0].description,'Quoting Notes @notes');
-    assert.equal(frame.components[1].content,fields.quote.text);
-    assert.equal(frame.components[2].items[0].media.url,photo.url+'?name=orig');
-    for(const file of result.files) {
+    assert.equal(quoted.items[0].description,'Quoting Notes @notes');
+    assert.equal(text.content,fields.quote.text);
+    assert.equal(photos.items[0].media.url,photo.url+'?name=orig');
+    for(const [i,file] of result.files.entries()) {
         const img=await loadImage(file.attachment);
         assert.deepEqual([img.width,img.height],[1024,60]);
+        const ctx=createCanvas(img.width,img.height).getContext('2d');
+        ctx.drawImage(img,0,0);
+        const pixel=(x,y)=>Buffer.from(ctx.getImageData(x,y,1,1).data).toString('hex');
+        // The connector follows the first avatar's axis, then turns toward the second.
+        assert.equal(pixel(30,9),i?'a0a6acff':'5e606bff');
+        assert.equal(pixel(52,30),i?'a0a6acff':'5e606bff');
+        if(i) {
+            assert.equal(pixel(30,30),'393a41ff');
+            assert.equal(pixel(60,30),'393a41ff');
+            assert.equal(pixel(72,30),'5e606bff');
+        }
     }
-    assert.deepEqual(await Promise.all(result.files.map(captionBackground)),['00000000','393a41ff']);
+    assert.deepEqual(await Promise.all(result.files.map(captionBackground)),['393a41ff','393a41ff']);
 });
 
 test('a longer comment can push an otherwise compact quoted gallery over the readability limit',async()=>{
@@ -1026,23 +1032,23 @@ test('a longer comment can push an otherwise compact quoted gallery over the rea
     await cardPixels(await preview({quote:quoted},undefined,options));
     const text='The river was running so high that we had to turn back at the bridge. '.repeat(5).trim();
     const result=await preview({text,quote:quoted},undefined,options);
-    assert.equal(result.components[1].content,text);
-    assert.equal(result.components[2].type,ComponentType.Container);
-    assert.equal(result.components[2].components.at(-1).items.length,2);
+    const parts=playerFrame(result);
+    assert.equal(parts[1].content,text);
+    assert.equal(parts.at(-1).items.length,2);
 });
 
-test('decoded portraits split tall quotes with photos on either side and preserve the source author',async()=>{
+test('decoded portraits stay with their author on either side of the quote',async()=>{
     for (const own of [true,false]) {
         const result=await preview({media:{all:own?[photo]:[]},
             quote:{...quote,media:{all:own?[]:[second]},community_note:{text:'Look for @everyone.'}}},undefined,
             {...black,photo:()=>swatch('red',64)});
-        const frame=result.components.at(-1);
-        assert.equal(frame.type,ComponentType.Container);
-        assert.equal(frame.components[1].content,quote.text);
-        assert.equal(frame.components[2].content,'**Community Note**\nLook for @\u2060everyone.');
-        assert.equal(result.components[1].content,main.text);
+        const parts=playerFrame(result);
+        const quoted=parts.slice(own?3:2);
+        assert.equal(quoted[1].content,quote.text);
+        assert.equal(quoted[2].content,'**Community Note**\nLook for @\u2060everyone.');
+        assert.equal(parts[1].content,main.text);
         const item=own?photo:second;
-        const gallery=own?result.components[2]:frame.components[3];
+        const gallery=own?parts[2]:quoted[3];
         assert.equal(gallery.items[0].media.url,item.url+'?name=orig');
         const msg=timelineMessage(result);
         assert.deepEqual(getImageURLsFromMessage(msg),[item.url+'?name=orig']);
@@ -1249,13 +1255,12 @@ test('long video posts keep both clips together when the full footer would force
 
 test('the main video plays above its text quote even when its caption is empty',async()=>{
     const result=await preview({text:'',media:{all:[video]},quote},undefined,black);
-    assert.deepEqual(result.components.map(c=>c.type),[ComponentType.Container,ComponentType.MediaGallery]);
-    const [frame,after]=result.components;
-    assert.equal(frame.components.length,2);
-    assert.equal(frame.components[0].items[0].description,'Ridge @ridge\nVideo');
-    assert.equal(frame.components[1].items[0].media.url,video.url);
-    assert.equal(after.items[0].description,'Quoting Notes @notes\nMorning!');
-    assert.deepEqual(await Promise.all(result.files.map(captionBackground)),['393a41ff','00000000']);
+    const [header,player,after,body]=playerFrame(result);
+    assert.equal(header.items[0].description,'Ridge @ridge\nVideo');
+    assert.equal(player.items[0].media.url,video.url);
+    assert.equal(after.items[0].description,'Quoting Notes @notes');
+    assert.equal(body.content,quote.text);
+    assert.deepEqual(await Promise.all(result.files.map(captionBackground)),['393a41ff','393a41ff']);
 });
 
 test('self-quotes keep the spoiler and reply source with the right clip after Discord renames URLs',async()=>{
@@ -1263,10 +1268,11 @@ test('self-quotes keep the spoiler and reply source with the right clip after Di
     const self={...quote,author:main.author,text:''};
     for(const quoted of [false,true]) {
         const result=await preview(quoted?{quote:{...self,...film}}:{quote:self,...film},undefined,black);
-        const owner=quoted?1:0;
-        const frame=result.components[owner];
-        assert.equal(frame.type,ComponentType.Container);
-        assert.equal(frame.components.at(-1).items[0].spoiler,true);
+        const parts=playerFrame(result);
+        assert.equal(parts.length,4);
+        const player=parts[quoted?3:2];
+        assert.equal(player.items[0].media.url,video.url);
+        assert.equal(player.items[0].spoiler,true);
         const attachments=new Map(result.files.map(file=>[file.name,{name:file.name,contentType:'image/png',
             size:file.attachment.length,url:'https://cdn.discordapp.com/attachments/123/456/'+file.name+'?ex=abc'}]));
         for(const part of result.components.flatMap(c=>c.components??c)) {
@@ -1290,18 +1296,17 @@ test('the full text stays with each author across long video captions and Commun
         const result=await preview({text,community_note:{text:'Outer note.'},
             quote:{...quote,text,community_note:{text:'Inner note.'},...(quoted?film:{})},...(quoted?{}:film)},undefined,black);
         assert.equal(result.files.length,2);
-        const frame=result.components[quoted?1:0];
-        const caption=frame.components.map(c=>c.content??c.items[0].description).join('\n');
-        assert.ok(caption.includes(text));
-        assert.ok(caption.includes(quoted?'Inner note.':'Outer note.'));
-        const other=result.files[quoted?0:1].description;
-        assert.ok(other.includes(text));
-        assert.ok(other.includes(quoted?'Outer note.':'Inner note.'));
-        assert.equal(frame.components.at(-1).items[0].media.url,video.url);
+        const parts=playerFrame(result);
+        assert.deepEqual(parts.map(c=>c.content??c.items[0].media.url),[
+            'attachment://'+result.files[0].name,text,'**Community Note**\nOuter note.',
+            ...(quoted?[]:[video.url]),
+            'attachment://'+result.files[1].name,text,'**Community Note**\nInner note.',
+            ...(quoted?[video.url]:[]),
+        ]);
     }
 });
 
-test('four video posts with separate quotes stay within both Discord budgets',async()=>{
+test('four video posts with quotes stay within both Discord budgets',async()=>{
     const links=tweetLinks([101,102,103,104].map(id=>'https://x.com/ridge/status/'+id).join(' '));
     const text=Array.from({length:12},(_,i)=>'Stop '+i).join('\n\n');
     const result=await discordTweetPreview(links,async url=>response({...main,id:url.split('/').at(-1),text,quote,
@@ -1324,8 +1329,10 @@ test('a quoted GIF delivered as an MP4 gets no video marker',async()=>{
 test('video attribution works without a handle, in replies and on standalone clips', async()=>{
     const film={media:{all:[video]}};
     const missing=await preview({quote:{...quote,...film,author:{name:'@everyone',screen_name:'bad **name**'}}},undefined,black);
-    assert.match(missing.files[1].description,/Quoting @everyone\nVideo\nMorning!/);
-    assert.equal(missing.components[1].components[1].items[0].media.url,video.url);
+    assert.equal(missing.files[1].description,'Quoting @everyone\nVideo');
+    const parts=playerFrame(missing);
+    assert.equal(parts.at(-2).content,quote.text);
+    assert.equal(parts.at(-1).items[0].media.url,video.url);
     const reply=await discordTweetPreview(links,async url=>response(url.endsWith('/101')
         ?{...main,...film,replying_to:{status:'125'}}:quote),undefined,true,black);
     assert.match(reply.files[0].description,/Reply · Ridge @ridge\nVideo\nThe view at six\./);
