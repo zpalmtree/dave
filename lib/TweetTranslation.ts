@@ -312,7 +312,7 @@ export function trimVisual(text: string, maxRows: number, maxChars = MAX_CAPTION
     return kept.join('\n');
 }
 
-function articleText(post: Post, full = false): { title?: string; text: string } {
+function articleText(post: Post, mode: 'timeline' | 'full' | 'excerpt'): { title?: string; text: string; introParagraphs?: number } {
     const raw = typeof post.text === 'string' ? cleanText(post.text) : '';
     const article = post.article;
     if (!article) {
@@ -322,7 +322,8 @@ function articleText(post: Post, full = false): { title?: string; text: string }
     const title = typeof article.title === 'string'
         ? article.title.replace(/https?:\/\/\S+/gi, '').replace(/\s+/g, ' ').trim()
         : '';
-    const rawBlocks = article.content?.blocks;
+    const preview = typeof article.preview_text === 'string' ? cleanText(article.preview_text) : '';
+    const rawBlocks = mode === 'timeline' && preview ? undefined : article.content?.blocks;
     const blocks: string[] = [];
     if (Array.isArray(rawBlocks)) {
         let prevList = false;
@@ -344,17 +345,15 @@ function articleText(post: Post, full = false): { title?: string; text: string }
         }
     }
     const intro = raw && raw !== title ? raw : '';
-    if (full && blocks.length) return { title: title || undefined, text: [intro, ...blocks].filter(Boolean).join('\n\n') };
+    if (mode === 'full' && blocks.length) return { title: title || undefined, text: [intro, ...blocks].filter(Boolean).join('\n\n') };
     let excerpt = blocks.length ? trimVisual(blocks.join('\n\n'), PRE_TRANSLATE_ROWS, PRE_TRANSLATE_CHARS, false) : '';
-    if (!excerpt && typeof article.preview_text === 'string') {
-        const preview = cleanText(article.preview_text);
-        if (preview) {
-            excerpt = trimVisual(preview, PRE_TRANSLATE_ROWS, PRE_TRANSLATE_CHARS, false);
-            if (excerpt.length >= 180 && !/[.!?…\u3002\uff01\uff1f"'”’)\]]$/.test(excerpt)) excerpt += '…';
-        }
+    if (!excerpt && preview) {
+        excerpt = trimVisual(preview, PRE_TRANSLATE_ROWS, PRE_TRANSLATE_CHARS, false);
+        if (excerpt.length >= 180 && !/[.!?…\u3002\uff01\uff1f"'”’)\]]$/.test(excerpt)) excerpt += '…';
     }
     const joined = [intro, excerpt].filter(Boolean).join('\n\n');
-    return { title: title || undefined, text: trimVisual(joined, PRE_TRANSLATE_ROWS, PRE_TRANSLATE_CHARS, false) };
+    return { title: title || undefined, text: trimVisual(joined, PRE_TRANSLATE_ROWS, PRE_TRANSLATE_CHARS, false),
+        introParagraphs: intro ? intro.split('\n\n').length : 0 };
 }
 
 function cardMedia(card?: LinkCard): Media | null {
@@ -386,9 +385,8 @@ function articleCoverMedia(article?: Article): Media | null {
     return null;
 }
 
-async function caption(post: Post, translator: typeof translate) {
+async function caption(post: Post, translator: typeof translate, {title, text}: ReturnType<typeof articleText>) {
     const lang = typeof post.lang === 'string' ? post.lang.toLowerCase().split('-')[0] : '';
-    const { title, text } = articleText(post);
     const language = /^[a-z]{2,3}$/.test(lang) && !['en', 'und', 'zxx', 'mul'].includes(lang)
         ? languages.of(lang) : undefined;
     const combined = [title, text].filter(Boolean).join('\n\n');
@@ -490,6 +488,7 @@ interface PostPart {
     title?: string;
     text: string;
     imageText: string;
+    introParagraphs?: number;
     language?: string;
     quoted: boolean;
     parent?: PostPart;
@@ -550,13 +549,14 @@ async function previewFor(id: string, request: typeof fetch, translator: typeof 
     async function postPart(item: Post, quoted: boolean): Promise<PostPart | null> {
         // Keep the original under its own byline if translation fails.
         // Other captions and media on this timeline card can still render.
-        const translated = translator && await caption(item, translator);
-        const body = translated ?? (timeline ? { ...articleText(item, !translator), language: undefined } : null);
+        const original = articleText(item, !translator ? 'full' : timeline ? 'timeline' : 'excerpt');
+        const translated = translator && await caption(item, translator, original);
+        const body = translated ?? (timeline ? { ...original, language: undefined } : null);
         if (!body) return null;
         return {
             post: item,
             title: body.title, text: plainText(body.text), imageText: body.text,
-            language: body.language, quoted,
+            language: body.language, quoted, introParagraphs: original.introParagraphs,
         };
     }
     async function parentPart() {
@@ -948,17 +948,39 @@ function photoQuoteLink(parts: PostPart[], sections: {media: Media[]; fallback: 
     if (link) return {index, link};
 }
 
+// Translation preserves the paragraphs of the author's post followed by the
+// article preview. The cover belongs between those two sets of paragraphs.
+function splitArticle(part: PostPart, media: Media[]) {
+    const { post, title } = part;
+    if (!title || !post.article || media.length !== 1 || media[0].type !== 'photo' ||
+        media[0].url !== articleCoverMedia(post.article)?.url) return;
+    const paragraphs = part.imageText.split('\n\n');
+    const text = paragraphs.splice(0, part.introParagraphs ?? 0).join('\n\n');
+    const summary = paragraphs.join(' ').replace(/\s+/g, ' ').trim();
+    return { text, article: { title, summary: summary === text || summary === title ? '' : summary } };
+}
+
+function mediaLiteral(text: string) {
+    return text.replace(/</g, '<\u2060').replace(/^([ \t]*)(?=>|-#\s)/gm, '$1\\');
+}
+
+function articleFooter(article: NonNullable<Caption['article']>, budget: number) {
+    const limit = Math.floor(budget / 3);
+    const title = trimVisual(mediaLiteral(plainText(article.title)), 2, Math.min(140, limit));
+    const summary = trimVisual(mediaLiteral(plainText(article.summary)), 3, Math.min(180, limit));
+    return ['**' + title + '**', summary].filter(Boolean).join('\n');
+}
+
 // Keep Discord's regular text size and wrapping between the image byline and
 // media. The body is already escaped in previewFor. Only introduce our own
 // list markers, never let a post turn into a Discord quote or small print.
 function mediaTextBlocks(part: PostPart, note: string | undefined, budget: number, maxBlocks: number, link = '') {
-    const literal = (text: string) => text.replace(/</g, '<\u2060').replace(/^([ \t]*)(?=>|-#\s)/gm, '$1\\');
-    const title = part.title ? trimVisual(literal(plainText(part.title)), 3, 200) : '';
-    const context = note ? trimVisual(literal(plainText(note)), 10, Math.floor(budget / 2)) : '';
+    const title = part.title ? trimVisual(mediaLiteral(plainText(part.title)), 3, 200) : '';
+    const context = note ? trimVisual(mediaLiteral(plainText(note)), 10, Math.floor(budget / 2)) : '';
     const heading = title && '**' + title + '**';
     const footer = context && '**Community Note**\n' + context;
     const available = Math.min(MAX_CAPTION_CHARS, budget - heading.length - footer.length);
-    const text = literal(part.text)
+    const text = mediaLiteral(part.text)
         .replace(/^(?:[→•▪]|\\\*)[ \t]+(?=\S)/gmu, '- ')
         .replace(/\n\n(?=- \S)/g, '\n');
     // Estimate rows in the same way as other Discord text cards.
@@ -989,12 +1011,14 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
             length += content.length;
             card.addTextDisplayComponents(new TextDisplayBuilder().setContent(content));
         };
+        const post = parts[0].post;
         const section = (part: PostPart) => {
             const { user, name, postUrl, avatar, media, fallback } = postDetails(part.post);
             const { replies, reposts, likes, bookmarks, views } = part.post;
+            const story = black && !post.replying_to?.status && splitArticle(part, media);
             const caption: Caption = {
-                name, handle: user === 'i' ? '' : user, avatar, title: part.title,
-                text: part.imageText, quoted: part.quoted,
+                name, handle: user === 'i' ? '' : user, avatar, quoted: part.quoted,
+                ...(story || {title: part.title, text: part.imageText}),
                 translatedFrom: black ? part.language : undefined,
                 note: black && typeof part.post.community_note?.text === 'string'
                     ? part.post.community_note.text.trim() : undefined,
@@ -1013,12 +1037,11 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
                 thumbnail: await quoteThumbnail(media[0], options).catch(() => undefined),
             };
         }
-        const post = parts[0].post;
         const simplePhotoPost = black && !post.replying_to?.status && (!post.quote || !!sections[1]) &&
             parts.every(p => !p.post.possibly_sensitive);
         // Choose the media owner for replies after excluding the site banner.
-        const article = simplePhotoPost ? photoQuoteLink(parts, sections) : undefined;
-        if (article) sections[article.index].media = [];
+        const external = simplePhotoPost ? photoQuoteLink(parts, sections) : undefined;
+        if (external) sections[external.index].media = [];
         const clips = sections.flatMap(s => s.media);
         const singleClip = black && clips.length === 1 && clips[0].type === 'video';
         const parent = sections[0], quote = sections[1];
@@ -1037,23 +1060,30 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         const album = black && quote && !post.replying_to?.status ? albumPhotos(parts[1].post) : undefined;
         const albumName = album && tweetPostFilename(index, sourceId, album.map(m => m.url));
         // Check the filename budget before downloading an entire album.
-        const photoName = black && !album && clips.length && !sections.some(s => s.fallback) && clips.every(m => m.type === 'photo')
+        const siteBanner = sections.some(s => s.fallback && !s.caption.article);
+        const photoName = black && !album && clips.length && !siteBanner && clips.every(m => m.type === 'photo')
             ? tweetPostFilename(index, sourceId, clips.map(m => m.url ?? '')) : null;
         // A long post or portrait can make the whole card unreadably small.
         // Use FxTwitter's dimensions to skip the download when possible.
         const photoPost = photoName && simplePhotoPost && clips.every(m => m.url?.startsWith('https://pbs.twimg.com/media/'));
-        const useNative = !!album || !!article || (photoPost ? needsNativePhotoText(sections) : false);
+        const useNative = !!album || !!external || (photoPost ? needsNativePhotoText(sections) : false);
         const photos = photoName && !useNative
             ? await photoDetails(parts, sections.map(s => s.media), options).catch(() => null) : null;
-        const nativePhoto = useNative ?? !!(photos && needsNativePhotoText(sections, photos));
-        const framed = nativePhoto || clips.some(item => item.type === 'video') ||
+        const nativeLayout = useNative ?? !!(photos && needsNativePhotoText(sections, photos));
+        const withPlayer = clips.some(item => item.type === 'video') ||
             (separate && context.media.some(item => item.type === 'video'));
-        const captionOptions = black ? { ...options, videoFrame: !!framed || options.videoFrame, allowExcerpt: true } : options;
-        const detail = photos && !nativePhoto ? await renderTweetCaption({
+        const imageOptions = { ...options, videoFrame: !!withPlayer || options.videoFrame, allowExcerpt: true };
+        const detail = photos && !nativeLayout ? await renderTweetCaption({
             ...parent.caption, photos: photos[0],
-        }, captionOptions, quote && { ...quote.caption, photos: photos[1] }, before).catch(() => null) : null;
+        }, imageOptions, quote && { ...quote.caption, photos: photos[1] }, before).catch(() => null) : null;
+        // Failed or oversized article images keep their place between the
+        // introduction and headline in the selectable version of the card.
+        const nativePhoto = nativeLayout || (!detail && sections.some(s => s.caption.article));
+        const framed = nativePhoto || withPlayer;
+        const captionOptions = black ? { ...imageOptions, videoFrame: nativePhoto || imageOptions.videoFrame } : options;
         const galleries = sections.map(({ media }, i) =>
-            media.map(m => galleryItem(nativePhoto && m.type === 'photo' ? { ...m, url: originalPhotoURL(m.url!) } : m,
+            media.map(m => galleryItem(nativePhoto && m.type === 'photo' && m.url?.startsWith('https://pbs.twimg.com/media/')
+                ? { ...m, url: originalPhotoURL(m.url) } : m,
                 !!parts[i].post.possibly_sensitive, descriptions).entry));
         // A photo gallery alongside a player still needs readable captions.
         // Check the resolved URL because a looping GIF becomes a WebP.
@@ -1069,7 +1099,7 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         const selectable = sections.map(({caption}) => nativeText && (!caption.innerQuote || !!splitInner));
         const display: Caption[] = sections.map(({caption}, i) => ({
             ...caption,
-            ...(selectable[i] ? { text: '', title: undefined, note: undefined, innerQuote: undefined } : {}),
+            ...(selectable[i] ? { text: '', title: undefined, article: undefined, note: undefined, innerQuote: undefined } : {}),
             engagement: singleClip || videoCaptions || nativePhoto ? undefined : caption.engagement,
             hasVideo: players[i],
         }));
@@ -1118,7 +1148,7 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         const galleryCount = galleries.reduce((sum, g) => sum + Math.ceil(g.length / 10), 0);
         const authors = selectable[1] ? 2 : 1;
         // Keep the whole URL clickable even when the body needs an excerpt.
-        const budget = Math.floor((4000 / results.length - (article?.link.length ?? 0)) / authors) - 2;
+        const budget = Math.floor((4000 / results.length - (external?.link.length ?? 0)) / authors) - 2;
         if (budget < 40) return null;
         const available = Math.floor(40 / results.length) - 2 - sections.length - galleryCount
             - (combined ? 1 : 0) - (innerImage ? 1 : 0);
@@ -1128,13 +1158,17 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
             // Replies resolve the media owner from this filename.
             const i = whole ? owner : indexInPost;
             addImage(image, i);
+            const { caption } = sections[i];
+            const after = selectable[i] && caption.article ? articleFooter(caption.article, budget) : '';
             if (selectable[i]) {
-                const link = article?.index === i ? article.link : undefined;
-                mediaTextBlocks(parts[i], sections[i].caption.note, budget, maxBlocks, link).forEach(addText);
+                const link = external?.index === i ? external.link : undefined;
+                const intro = after ? { ...parts[i], title: undefined, text: plainText(caption.text) } : parts[i];
+                mediaTextBlocks(intro, caption.note, budget - after.length, maxBlocks - (after ? 1 : 0), link).forEach(addText);
             }
             if (!detail && galleries[i].length) {
                 card.addMediaGalleryComponents(...nativeGalleries(galleries[i]));
             }
+            if (after) addText(after);
         }
         if (combined) addImage(combined, 1, `x-album-${index}-${parts[1].post.id}.jpg`);
         if (innerImage) addImage(innerImage, 1);

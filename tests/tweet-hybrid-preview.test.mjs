@@ -1098,6 +1098,88 @@ const linkCard={
     image:{url:'https://pbs.twimg.com/card_img/123/banner?format=png&name=800x419'},
 };
 
+const xArticle={
+    title:'The Hidden Trail to the Top of the Falls',
+    preview_text:'A small wooden sign marks the turn beside the river. From there, a narrow path climbs through old pine trees to a clearing just above the waterfall.',
+    content:{blocks:[{text:'Full article text for the reader.'}]},
+    cover_media:{media_info:{__typename:'ApiImage',original_img_url:photo.url,ext_alt_text:'Clouds over the falls'}},
+};
+
+test('an X Article sits inside the quote, with paragraphs above the banner and a short headline and preview below',async()=>{
+    const text='We finally found the trail above the falls.\n\nThe view is worth the climb.\n\nHere’s how to get there. 👇';
+    const story={...quote,text:text+' https://x.com/i/article/555',article:xArticle};
+    const downloads=[];
+    const result=await preview({text:'One sunny weekend.\n\nOur hiking group:',quote:story},undefined,
+        {...black,photo:async(url,size)=>{downloads.push([url,size]);return swatch('red',13)}});
+    assert.deepEqual(downloads,[[photo.url+'?name=orig','large']]);
+    const {png,pixel}=await cardPixels(result);
+    assert.ok(350*28*2/png.height>=14);
+    const file=result.files[0];
+    assert.equal(file.name,'x-post-0-125.jpg-Example.png');
+    assert.ok(file.description.includes('Quoting Notes @notes\n'+text+'\nX Article\nClouds over the falls\n'+xArticle.title+'\nA small wooden sign'));
+    assert.match(file.description,/…$/);
+    assert.doesNotMatch(file.description,/Full article text|https:/);
+    assert.equal(pixel(100,355),'ff0000');
+    assert.equal(pixel(520,495),'ff0000');
+    assert.notEqual(pixel(90,495),'ff0000'); // The X Article badge.
+    assert.equal(pixel(65,355),'000000');
+    result.components[0].items[0].media.url='https://cdn.discordapp.com/attachments/123/456/'+file.name+'?ex=abc';
+    const msg=timelineMessage(result);
+    assert.deepEqual(getImageURLsFromMessage(msg),[photo.url+'?name=orig']);
+    const source=await twitterPostFromMessage(msg,async url=>{
+        assert.ok(url.endsWith('/125'));
+        return response(story);
+    });
+    assert.equal(source.image.url,photo.url);
+});
+
+test('a standalone article without an intro uses the first blocks when there is no preview',async()=>{
+    const result=await preview({text:'https://x.com/i/article/999',article:{...xArticle,preview_text:''}},
+        undefined,{...black,photo:()=>swatch('red',13)});
+    await cardPixels(result);
+    assert.equal(result.files[0].description,'Ridge @ridge\nX Article\nClouds over the falls\n'+xArticle.title+'\nFull article text for the reader.');
+    assert.deepEqual(getImageURLsFromMessage(timelineMessage(result)),[photo.url+'?name=orig']);
+});
+
+test('a translated introduction keeps its paragraphs separate from the translated article preview',async()=>{
+    const result=await preview({text:'Un détour.\n\nSuivez le guide.',lang:'fr',article:{...xArticle,title:'Le sentier',preview_text:'Depuis la rivière.'}},
+        async text=>{
+            assert.equal(text,'Le sentier\n\nUn détour.\n\nSuivez le guide.\n\nDepuis la rivière.');
+            return 'The trail\n\nA detour.\n\nFollow the guide.\n\nFrom the river.';
+        },{...black,photo:()=>swatch('red',13)});
+    await cardPixels(result);
+    assert.equal(result.files[0].description,'Ridge @ridge\nTranslated from French\nA detour.\n\nFollow the guide.\nX Article\nClouds over the falls\nThe trail\nFrom the river.');
+});
+
+test('an unavailable, tall or sensitive cover keeps the quote, cover and article in order in one frame',async()=>{
+    for(const mode of ['failed','tall','hidden']){
+        let calls=0;
+        const result=await preview({quote:{...quote,text:'Turn here.',article:xArticle,possibly_sensitive:mode==='hidden'}},
+            undefined,{...black,photo:async()=>{calls++;return mode==='failed'?null:swatch('red',80)}});
+        assert.equal(calls,mode==='hidden'?0:1);
+        const [,body,header,intro,cover,story]=playerFrame(result);
+        assert.equal(body.content,main.text);
+        assert.equal(header.items[0].description,'Quoting Notes @notes');
+        assert.equal(intro.content,'Turn here.');
+        assert.equal(cover.items[0].media.url,photo.url+'?name=orig');
+        assert.equal(cover.items[0].spoiler,mode==='hidden');
+        assert.equal(story.content,'**'+xArticle.title+'**\n'+xArticle.preview_text);
+        assert.deepEqual(getImageURLsFromMessage(uploadedMessage(result)),mode==='hidden'?[]:[photo.url+'?name=orig']);
+    }
+});
+
+test('article fallbacks across four links keep the Discord text and component budgets',async()=>{
+    const batch=tweetLinks([101,102,103,104].map(id=>'https://x.com/ridge/status/'+id).join(' '));
+    const text=Array(15).fill('The entire trail report. '.repeat(5)).join('\n\n');
+    const result=await discordTweetPreview(batch,async url=>response({...main,id:url.split('/').at(-1),text,
+        quote:{...quote,text,article:xArticle}}),undefined,true,black);
+    const pieces=result.components.flatMap(c=>[c,...(c.components??[])]);
+    const body=pieces.map(c=>c.content??'').join('');
+    assert.ok(pieces.length<=40 && body.length<=4000);
+    assert.equal(body.split(xArticle.title).length,5);
+    assert.equal(pieces.filter(c=>c.items?.[0].media.url===photo.url+'?name=orig').length,4);
+});
+
 test('a shared article stays clickable above an earlier photo by the same author',async()=>{
     const item={...photo,width:731,height:1024};
     const older={...main,id:quote.id,text:'Still open?',media:{all:[item]}};

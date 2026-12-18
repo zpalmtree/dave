@@ -61,6 +61,17 @@ export async function samples(assets) {
   const forest = await portrait(1,'forest',9/16);
   const lake = await portrait(3,'lake',2/3);
   const phonePhoto = {ids:['forest'],photos:[forest],captions:[landscapes[1][1]]};
+  const scene = photos[2];
+  const banner = createCanvas(scene.width,Math.round(scene.width * .4));
+  banner.getContext('2d').drawImage(scene,0,Math.round((banner.height-scene.height)/2));
+  const cover = banner.toBuffer('image/png');
+  assets.set('/ridge-cover.png',cover);
+  const article = {
+    ...notes, ids:['ridge-cover'],photos:[await loadImage(cover)],captions:['Clouds lifting from a ridge'],
+    text:'We finally found the trail above the falls.\n\nThe view is worth the climb.\n\nHere’s how to get there. 👇',
+    article:{title:'The Hidden Trail to the Top of the Falls',
+      preview_text:'A small wooden sign marks the turn beside the river. From there, a narrow path climbs through old pine trees to a clearing just above the waterfall.'},
+  };
   const trailReport = [
     'We spent most of yesterday looking for the old trail to the lake. The map shows a fork at the bridge, but there’s only one path there now.',
     'We found the turn on the way back. About a hundred yards before the bridge, look for two beech trees growing out of the same stump.',
@@ -137,6 +148,13 @@ export async function samples(assets) {
         'If you had one morning here, where would you go?',[]),
     ],
     photos:[
+      {timelineOnly:true,key:'article',title:'X Article inside a quote',post:{
+        ...author(ridge,'One sunny weekend.\n\nOur hiking group:',[]),quote:article,
+      }},
+      {timelineOnly:true,key:'article-only',title:'X Article with no introduction',post:{...article,text:''}},
+      {timelineOnly:true,key:'article-fallback',title:'Original cover if the download fails',post:{
+        ...author(ridge,'That’s the turn we missed.',[]),quote:article,
+      }},
       {timelineOnly:true,key:'quoted-screen',title:'Conversation above a quoted screenshot',post:{
         ...author(ridge,[
           'Jo: “How far to the top?”',

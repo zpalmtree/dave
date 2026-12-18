@@ -105,9 +105,16 @@ export async function hybridCard({sample, status, theme, assets}) {
       if (!post) continue;
       avatars.set(post.author.avatar_url,owner.avatar);
       post.media.all.forEach((item,i)=>photos.set(item.url,owner.photos[i]));
+      if (owner.article) {
+        const cover = post.media.all.shift();
+        post.article = {...owner.article, cover_media:{media_info:{
+          __typename:'ApiImage',original_img_url:cover.url,ext_alt_text:cover.alt_text,
+        }}};
+        post.author.verification = {verified:true,type:'individual'};
+      }
     }
     options.avatar = async url => avatars.get(url);
-    options.photo = async url => sample.key==='album-fallback' ? null : photos.get(url.split('?')[0]);
+    options.photo = async url => sample.key.endsWith('-fallback') ? null : photos.get(url.split('?')[0]);
   }
   // Samples exercise translation with fixed answers. Pasted links stay in their original language.
   const translate = async text => [sample?.post,sample?.post.quote,sample?.post.quote?.quote].find(p=>p?.original?.text===text)?.text ?? '';
