@@ -701,7 +701,7 @@ export async function tweetReaderSections(id: string, request = fetch) {
 }
 
 // Keep the destination separate from translated and truncated caption text.
-function cardLink(card?: LinkCard): string {
+function cardLink(card?: LinkCard, showPath = false): string {
     const raw = card?.url;
     if (typeof raw !== 'string' || !/^https?:\/\//i.test(raw) || /[\s\\]/.test(raw)) return '';
     try {
@@ -709,7 +709,15 @@ function cardLink(card?: LinkCard): string {
         if (url.username || url.password || !/^[a-z0-9.-]+$/i.test(url.hostname)) return '';
         // Parentheses can end a Discord masked link early.
         const href = url.href.replace(/\(/g, '%28').replace(/\)/g, '%29');
-        return href.length <= 2048 ? `[${url.host}](${href})` : '';
+        let label = url.host;
+        if (showPath) {
+            // Match X's shortened URLs using only the destination, never a
+            // supplied display label. Keep Markdown and query strings out.
+            const path = url.pathname.match(/^\/[a-z0-9./-]{0,14}/i)?.[0] ?? '';
+            label = label.replace(/^www\./, '') + (path === '/' ? '' : path);
+            if (path !== url.pathname) label += '…';
+        }
+        return href.length <= 2048 ? `[${label}](${href})` : '';
     } catch {
         return '';
     }
@@ -847,12 +855,25 @@ async function quoteThumbnail(post: Post, options: CaptionOptions) {
     return (await (options.photo ?? loadPostPhoto)(url, 'medium')) ?? undefined;
 }
 
+// A link card's banner is a fallback, not an uploaded photo. When the
+// other author shared photos, keep the destination in the caption instead.
+function photoQuoteLink(parts: PostPart[], sections: {media: Media[]; fallback: Media | null}[]) {
+    if (sections.length !== 2) return;
+    const index = sections.findIndex(({media, fallback}, i) =>
+        parts[i].post.card && !parts[i].post.article && (fallback || !media.length));
+    if (index < 0) return;
+    const other = sections[1 - index];
+    if (other.fallback || !other.media.length || !other.media.every(item => item.type === 'photo' &&
+        item.url?.startsWith('https://pbs.twimg.com/media/') && isTwitterImageUrl(item.url))) return;
+    const link = cardLink(parts[index].post.card, true);
+    if (link) return {index, link};
+}
+
 // Keep Discord's regular text size and wrapping between the image byline and
 // media. The body is already escaped in previewFor. Only introduce our own
 // list markers, never let a post turn into a Discord quote or small print.
-function mediaTextBlocks(part: PostPart, note: string | undefined, authorCount: number, maxBlocks: number) {
+function mediaTextBlocks(part: PostPart, note: string | undefined, budget: number, maxBlocks: number, link = '') {
     const literal = (text: string) => text.replace(/</g, '<\u2060').replace(/^([ \t]*)(?=>|-#\s)/gm, '$1\\');
-    const budget = Math.floor(4000 / authorCount) - 2;
     const title = part.title ? trimVisual(literal(plainText(part.title)), 3, 200) : '';
     const context = note ? trimVisual(literal(plainText(note)), 10, Math.floor(budget / 2)) : '';
     const heading = title && '**' + title + '**';
@@ -862,7 +883,8 @@ function mediaTextBlocks(part: PostPart, note: string | undefined, authorCount: 
         .replace(/^(?:[→•▪]|\\\*)[ \t]+(?=\S)/gmu, '- ')
         .replace(/\n\n(?=- \S)/g, '\n');
     // Estimate rows in the same way as other Discord text cards.
-    const body = trimVisual(text, visualRows(text) > 26 ? 14 : 26, available);
+    const excerpt = trimVisual(text, visualRows(text) > 26 ? 14 : 26, available);
+    const body = [excerpt, link].filter(Boolean).join('\n');
     const paragraphs = body ? body.split('\n\n') : [];
     const slots = maxBlocks - (heading ? 1 : 0) - (footer ? 1 : 0);
     if (slots < 1) return [[heading, body, footer].filter(Boolean).join('\n')];
@@ -913,6 +935,12 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
                 mediaType: media[0]?.type,
             };
         }
+        const post = parts[0].post;
+        const simplePhotoPost = black && !post.replying_to?.status && (!post.quote || !!sections[1]) && !inner &&
+            parts.every(p => !p.post.possibly_sensitive);
+        // Choose the media owner for replies after excluding the site banner.
+        const article = simplePhotoPost ? photoQuoteLink(parts, sections) : undefined;
+        if (article) sections[article.index].media = [];
         const clips = sections.flatMap(s => s.media);
         const compact = black && clips.length === 1 && clips[0].type === 'video';
         const parent = sections[0], quote = sections[1];
@@ -931,13 +959,11 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
             ? tweetPostFilename(index, sourceId, clips.map(m => m.url ?? '')) : null;
         // A long post or portrait can make the whole card unreadably small.
         // Use FxTwitter's dimensions to skip the download when possible.
-        const post = parts[0].post;
-        const photoPost = photoName && !post.replying_to?.status && (!post.quote || !!quote) && !inner &&
-            parts.every(p => !p.post.possibly_sensitive) && clips.every(m => m.url?.startsWith('https://pbs.twimg.com/media/'));
-        const nativeBySize = photoPost ? needsNativePhotoText(sections) : false;
-        const photos = photoName && !nativeBySize
+        const photoPost = photoName && simplePhotoPost && clips.every(m => m.url?.startsWith('https://pbs.twimg.com/media/'));
+        const useNative = !!article || (photoPost ? needsNativePhotoText(sections) : false);
+        const photos = photoName && !useNative
             ? await photoDetails(parts, sections.map(s => s.media), options).catch(() => null) : null;
-        const nativePhoto = nativeBySize ?? !!(photos && needsNativePhotoText(sections, photos));
+        const nativePhoto = useNative ?? !!(photos && needsNativePhotoText(sections, photos));
         const photoQuote = nativePhoto && !!quote;
         const framed = nativePhoto || clips.some(item => item.type === 'video') ||
             (separate && context.media.some(item => item.type === 'video'));
@@ -1015,6 +1041,9 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         // sharing Discord's 40 components between the native captions.
         const galleryCount = galleries.reduce((sum, g) => sum + Math.ceil(g.length / 10), 0);
         const authors = photoQuote ? 2 : 1;
+        // Keep the whole URL clickable even when the body needs an excerpt.
+        const budget = Math.floor((4000 / results.length - (article?.link.length ?? 0)) / authors) - 2;
+        if (budget < 40) return null;
         const available = Math.floor(40 / results.length) - 2 - sections.length - galleryCount;
         const maxBlocks = Math.min(6, Math.floor(available / authors));
         for (const [indexInPost, image] of images.entries()) {
@@ -1028,7 +1057,8 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
             }
             addCaption(image, i);
             if (nativeText(i)) {
-                mediaTextBlocks(parts[i], sections[i].caption.note, results.length * authors, maxBlocks).forEach(addText);
+                const link = article?.index === i ? article.link : undefined;
+                mediaTextBlocks(parts[i], sections[i].caption.note, budget, maxBlocks, link).forEach(addText);
             }
             if (whole && videoPair) {
                 const first = parent.caption.handle, second = quote.caption.handle;

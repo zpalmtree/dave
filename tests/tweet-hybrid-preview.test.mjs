@@ -943,6 +943,61 @@ test('a landscape above two quoted portraits keeps both captions and all three o
     assert.equal(source.image.url,originals[0].url);
 });
 
+const linkCard={
+    title:'The old trail is closed',
+    url:'https://www.example.org/trails/news/lake-trail-update',
+    image:{url:'https://pbs.twimg.com/card_img/123/banner?format=png&name=800x419'},
+};
+
+test('a shared article stays clickable above an earlier photo by the same author',async()=>{
+    const item={...photo,width:731,height:1024};
+    const older={...main,id:quote.id,text:'Still open?',media:{all:[item]}};
+    const result=await preview({text:main.text+'\n\n'+linkCard.url,card:linkCard,quote:older},undefined,{theme:'dark'});
+    const [header,caption,frame]=result.components;
+    assert.equal(header.items[0].media.url,'attachment://x-post-0-125.png');
+    assert.equal(caption.content,main.text+'\n[example.org/trails/news/la…]('+linkCard.url+')');
+    assert.equal(frame.type,ComponentType.Container);
+    assert.equal(frame.components[1].content,older.text);
+    assert.equal(frame.components[2].items[0].media.url,photo.url+'?name=orig');
+    assert.doesNotMatch(JSON.stringify(result.components),/card_img|View post/);
+    assert.deepEqual(await Promise.all(result.files.map(captionBackground)),['00000000','393a41ff']);
+    const msg=timelineMessage(result);
+    assert.deepEqual(getImageURLsFromMessage(msg),[photo.url+'?name=orig']);
+    const source=await twitterPostFromMessage(msg,async endpoint=>{
+        assert.ok(endpoint.endsWith('/125'));
+        return response({media:{photos:[item]}});
+    });
+    assert.equal(source.image.url,photo.url);
+});
+
+test('a quoted link stays inside its frame below the original gallery, with or without a site image',async()=>{
+    const url='https://example.org/news/(lake)?q=1';
+    for(const image of [linkCard.image,undefined]) {
+        const result=await preview({media:{all:[photo,second]},quote:{...quote,text:url,card:{...linkCard,url,image}}},
+            undefined,black);
+        const [header,body,photos,frame]=result.components;
+        assert.equal(header.items[0].media.url,'attachment://x-post-0-101.png');
+        assert.equal(body.content,main.text);
+        assert.equal(photos.items.length,2);
+        assert.equal(frame.components.length,2);
+        assert.equal(frame.components[1].content,linkCard.title+'\n[example.org/news/…](https://example.org/news/%28lake%29?q=1)');
+        assert.deepEqual(getImageURLsFromMessage(timelineMessage(result)),[photo,second].map(p=>p.url+'?name=orig'));
+    }
+});
+
+test('photo quotes reserve room for complete links across long captions and community notes',async()=>{
+    const batch=tweetLinks([101,102,103,104].map(id=>'https://x.com/ridge/status/'+id).join(' '));
+    const text='Lake trail updates. '.repeat(100);
+    const result=await discordTweetPreview(batch,async url=>response({...main,id:url.split('/').at(-1),
+        text,card:linkCard,community_note:{text:'Check local conditions.'},
+        quote:{...quote,text,media:{all:[photo]}}}),undefined,true,black);
+    const pieces=result.components.flatMap(c=>[c,...(c.components??[])]);
+    const body=pieces.map(c=>c.content??'').join('');
+    assert.ok(pieces.length<=40 && body.length<=4000);
+    assert.equal(body.split(']('+linkCard.url+')').length,5);
+    assert.equal(body.match(/Community Note/g).length,4);
+});
+
 test('a comment and its quoted photo use matching compact bylines above native text',async()=>{
     const paragraphs=['We had the wrong name for the lake all summer. The map at the trailhead calls it Mirror Lake.',
         'Now I can see why.'];

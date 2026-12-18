@@ -127,6 +127,14 @@ export async function samples(assets) {
         'If you had one morning here, where would you go?',[]),
     ],
     photos:[
+      {timelineOnly:true,key:'link-photo',title:'Article above an earlier photo',post:{
+        ...author(ridge,'They really did close the old trail. I thought the sign was left over from last winter.',[]),
+        quote:{...ridge,text:'Found the turnoff just past the bridge. Can anyone tell if this trail is still open?',...phonePhoto},
+      }},
+      {timelineOnly:true,key:'photo-link',title:'Photo above a quoted article',post:{
+        ...author(notes,'The shortcut mentioned in the trail report starts right here.',[3]),
+        quote:author(ridge,'The new route to the lake is open.',[]),
+      }},
       {timelineOnly:true,key:'quoted-landscape',title:'Comment above a quoted landscape',post:{
         ...author(notes,'We had the wrong name for the lake all summer. The map at the trailhead calls it Mirror Lake.\n\nNow I can see why.',[]),
         quote:author(ridge,'@fieldnotes Is this the turn by the old bridge?',[3]),

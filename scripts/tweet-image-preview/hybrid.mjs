@@ -36,7 +36,16 @@ function fixture(sample) {
     delete main.quote;
   }
   main.author.verification = {verified:true,type:'individual'};
-  if (sample.key==='quoted-landscape') {
+  if (sample.key==='link-photo' || sample.key==='photo-link') {
+    const source=sample.key==='link-photo' ? main : main.quote;
+    source.card={url:'https://www.example.org/trails/news/lake-trail-update',title:'Lake trail update',
+      image:{url:'https://pbs.twimg.com/card_img/123/report?format=png&name=800x419'}};
+    source.text+='\n\n'+source.card.url;
+    if (sample.key==='link-photo') {
+      main.quote.author=main.author;
+      main.quote.created_timestamp=now-400*86400;
+    }
+  } else if (sample.key==='quoted-landscape') {
     delete main.author.verification;
     main.quote.author.verification = {verified:true,type:'individual'};
     main.quote.created_timestamp = now - 7*3600;
