@@ -49,7 +49,7 @@ function fixture(sample) {
     main.quote.quote.created_timestamp = main.quote.created_timestamp - 3600;
   } else if (sample.key === 'portrait' || sample.key === 'vertical') {
     main.media.all = [{type:'video',url:portrait,alt_text:'A flower in the breeze'}];
-  } else if (['quoted-clip','self-clip','no-handle'].includes(sample.key)) {
+  } else if (['quoted-clip','wrapped-comment','self-clip','no-handle'].includes(sample.key)) {
     main.quote.media.all = [{type:'video',url:flower,alt_text:'Wildflowers moving in the breeze'}];
     if (sample.key === 'self-clip') main.quote.author = main.author;
   } else if (sample.key === 'solo' || sample.key === 'untranslated') {

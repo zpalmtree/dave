@@ -1,4 +1,4 @@
-import { createCanvas, loadImage, Path2D, type Image, type SKRSContext2D } from 'canvas';
+import { createCanvas, loadImage, Path2D, type Canvas, type Image, type SKRSContext2D } from 'canvas';
 import fetch from 'node-fetch';
 import {
     badge, drawEngagement, describeEngagement, timelineDate, type Verification, type Engagement,
@@ -15,7 +15,8 @@ const videoColors = {
     ...colors.dark, paper: colors.discord.paper, ink:'#f3f4f6', body:'#f3f4f6',
     quiet:'#c0c2cb', edge:'#5e606b', accent:'#76aff6',
 };
-// The other author's caption sits directly on the dark channel background.
+// The other author sits directly on the channel. Use the channel color
+// only around the lettering so message highlights can show through.
 const channelColors = { ...colors.dark, paper:'#313238', quiet:videoColors.quiet };
 // X mark from Simple Icons 13.21.0, icons/x.svg
 export const mark = new Path2D('M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z');
@@ -555,6 +556,40 @@ function draw(ctx: SKRSContext2D, block: RenderBlock, [avatar, innerAvatar]: (Im
         block.height - noteHeight(block.note), c);
 }
 
+// Discord already separates the caption, frame and player. Inspect just the
+// outer rows so descenders, emoji and Community Notes keep their full height.
+function trimMediaCaption(source: Canvas, onChannel: boolean) {
+    const {width, height} = source;
+    const ctx = source.getContext('2d');
+    const band = Math.min(48, Math.floor(height / 2));
+    const padding = (bottom: boolean) => {
+        const {data} = ctx.getImageData(0, bottom ? height - band : 0, width, band);
+        for (let row = 0; row < band; row++) {
+            const start = (bottom ? band - row - 1 : row) * width * 4;
+            for (let i = start + 3; i < start + width * 4; i += 4) {
+                if (data[i]) return Math.max(0, row - 6);
+            }
+        }
+        return Math.max(0, band - 6);
+    };
+    const top = onChannel ? padding(false) : 0;
+    const result = createCanvas(width, height - top - padding(true));
+    const out = result.getContext('2d');
+    if (onChannel) {
+        // Outline the lettering for light themes. Four source pixels become
+        // roughly one pixel in a phone preview.
+        for (const [x, y] of [[-4,0],[4,0],[0,-4],[0,4],[-3,-3],[3,-3],[-3,3],[3,3]]) {
+            out.drawImage(source, x, y - top);
+        }
+        out.globalCompositeOperation = 'source-in';
+    }
+    out.fillStyle = onChannel ? channelColors.paper : videoColors.paper;
+    out.fillRect(0, 0, width, result.height);
+    out.globalCompositeOperation = 'source-over';
+    out.drawImage(source, 0, -top);
+    return result;
+}
+
 // Merge consecutive bylines where possible. Native media always follows
 // its owner's text, whether the quote is nested or in a separate caption.
 export async function renderTweetCaption(part: Caption, options: CaptionOptions, nested?: Caption, parent?: Caption) {
@@ -631,7 +666,9 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     const avatars = await Promise.all(blocks.map(({part}) =>
         Promise.all([getAvatar(part.avatar), getAvatar(part.innerQuote?.avatar)])));
     const framed = timeline && options.videoFrame;
-    const c = framed ? videoColors : timeline && options.channelBackground ? channelColors : colors[options.theme ?? 'discord'];
+    const onChannel = !!(timeline && !framed && options.channelBackground);
+    const c = framed ? videoColors : onChannel ? channelColors : colors[options.theme ?? 'discord'];
+    const trimCaption = onChannel || (fullWidth && !!(part.title || part.text || part.note));
     // The native player container already provides outer padding. Remove
     // the redundant margins without changing line wrapping or quote indents.
     const trimX = framed ? 12 : 0, trimY = framed ? 8 : 0;
@@ -647,8 +684,10 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     const canvas = createCanvas(Math.round(contentWidth * scale), Math.round((height - 2 * trimY) * scale));
     const ctx = canvas.getContext('2d');
     ctx.scale(scale, scale);
-    ctx.fillStyle = c.paper;
-    ctx.fillRect(0, 0, width, height);
+    if (!trimCaption) {
+        ctx.fillStyle = c.paper;
+        ctx.fillRect(0, 0, width, height);
+    }
     ctx.translate(-trimX, topPad - trimY);
     for (const [i, block] of blocks.entries()) {
         ctx.save();
@@ -664,6 +703,6 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     if (showActions && engagement) {
         drawEngagement(ctx, engagement, c.quiet, column, bottomPad, width - column - rightPad);
     }
-    const buffer = await canvas.encode('png');
+    const buffer = await (trimCaption ? trimMediaCaption(canvas, onChannel) : canvas).encode('png');
     return buffer.length > 8 * 1024 * 1024 ? null : { buffer, alt };
 }

@@ -115,7 +115,10 @@ text goes directly below the header.
 
 For a post and quote with one video, the frame groups the player with its
 author. When the quoted author posted the video, the comment appears above
-the frame and both posts use X-style image captions. When the main author
+the frame and both posts use X-style image captions. The outside caption has
+a transparent background and follows the channel highlight. The renderer
+trims empty rows around the lettering, leaving Discord's own spacing between
+the caption and the frame. When the main author
 posted it, the video keeps its selectable caption and the quote follows the
 frame. Reply threads keep their connected captions with a small video icon
 beside the author who supplied the clip. The bot draws the caption inside the

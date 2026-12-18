@@ -289,7 +289,7 @@ test('the comment sits above a frame containing only the quoted author and their
     const fields={likes:22,quote:{...quote,media:{all:[{...video,alt_text:'Trail video'}]}}};
     const visible=await preview(fields,undefined,black);
     assert.deepEqual(visible.files.map(f=>f.description),['Ridge @ridge\nThe view at six.','Quoting Notes @notes\nVideo\nMorning!']);
-    assert.deepEqual(await Promise.all(visible.files.map(captionBackground)),['313238ff','393a41ff']);
+    assert.deepEqual(await Promise.all(visible.files.map(captionBackground)),['00000000','393a41ff']);
     const liveQuote=await preview(fields,undefined,{theme:'dark'});
     assert.deepEqual(liveQuote.components.map(c=>c.type),[ComponentType.MediaGallery,ComponentType.Container]);
     assert.ok(visible.files.every((file,i)=>file.attachment.equals(liveQuote.files[i].attachment)));
@@ -313,6 +313,40 @@ test('the comment sits above a frame containing only the quoted author and their
         assert.ok(live.files.every(file=>file.description==null));
         const parts=live.components.flatMap(c=>c.components??c);
         assert.ok(parts.flatMap(c=>c.items??[]).every(item=>item.description===undefined));
+    }
+});
+
+test('quoted videos leave only a few clear rows around the comment and above the player',async()=>{
+    for (const fields of [
+        {text:'If you get a chance to walk this trail in the morning, take the turn by the old bridge. Here’s why.'},
+        {text:'Looking up 🏔️',community_note:{text:'Watch the crossing.'}},
+        {text:'The cliffs at sunset.',lang:'fr'},
+    ]) {
+        const result=await preview({...fields,quote:{...quote,text:'Wildflowers in spring.',media:{all:[video]}}},
+            async()=>'The cliffs at sunset.',black);
+        const [comment,caption]=await Promise.all(result.files.map(f=>loadImage(f.attachment)));
+        const ctx=createCanvas(comment.width,comment.height).getContext('2d');
+        ctx.drawImage(comment,0,0);
+        const pixels=ctx.getImageData(0,0,comment.width,comment.height).data;
+        const occupied=(y)=>pixels.subarray(y*comment.width*4,(y+1)*comment.width*4)
+            .some((v,i)=>i%4===3 && v);
+        // Both edges have a transparent safety margin, including after a
+        // descender or emoji. No rectangle shows on a highlighted message.
+        for(const edge of [0,comment.height-1]) {
+            assert.equal(occupied(edge),false);
+            assert.equal(occupied(edge===0?4:edge-4),true);
+        }
+        for(const color of ['#313238','#3e3f45','#f8f8f8']) {
+            ctx.fillStyle=color;
+            ctx.fillRect(0,0,comment.width,comment.height);
+            ctx.drawImage(comment,0,0);
+            assert.equal(Buffer.from(ctx.getImageData(8,comment.height/2,1,1).data).toString('hex'),color.slice(1)+'ff');
+        }
+        const lower=createCanvas(caption.width,caption.height).getContext('2d');
+        lower.drawImage(caption,0,0);
+        const row=y=>lower.getImageData(0,y,caption.width,1).data;
+        assert.ok(row(caption.height-1).every((v,i)=>v===[57,58,65,255][i%4]));
+        assert.ok(row(caption.height-10).some((v,i)=>i%4===0 && v>100));
     }
 });
 
@@ -892,7 +926,7 @@ test('a landscape above two quoted portraits keeps both captions and all three o
     assert.deepEqual(landscape.items.map(i=>i.media.url),urls.slice(0,1));
     assert.deepEqual(portraits.items.map(i=>i.media.url),urls.slice(1));
     assert.equal(result.files.length,2);
-    assert.equal(await captionBackground(result.files[0]),'313238ff');
+    assert.equal(await captionBackground(result.files[0]),'00000000');
     assert.equal(await captionBackground(result.files[1]),'393a41ff');
     for(const header of [byline,quoted]) {
         const media=header.items[0].media;
@@ -1143,7 +1177,7 @@ test('the main video plays above its text quote even when its caption is empty',
     assert.equal(frame.components[0].items[0].description,'Ridge @ridge\nVideo');
     assert.equal(frame.components[1].items[0].media.url,video.url);
     assert.equal(after.items[0].description,'Quoting Notes @notes\nMorning!');
-    assert.deepEqual(await Promise.all(result.files.map(captionBackground)),['393a41ff','313238ff']);
+    assert.deepEqual(await Promise.all(result.files.map(captionBackground)),['393a41ff','00000000']);
 });
 
 test('self-quotes keep the spoiler and reply source with the right clip after Discord renames URLs',async()=>{
