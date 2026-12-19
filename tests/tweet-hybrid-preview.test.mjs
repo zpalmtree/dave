@@ -693,7 +693,53 @@ test('large quoted albums and nested excerpts share the component and file budge
     assert.equal(result.files.filter(f=>f.description?.includes('Quoting Trail @trail')).length,4);
 });
 
-test('a parent with two photos and its own quote shares one frame with the linked reply',async()=>{
+test('a parent portrait and square open together at their own proportions above the linked reply',async()=>{
+    const reply={...main,replying_to:{status:quote.id},likes:9};
+    const photos=[{...photo,width:236,height:367},{...second,width:400,height:400,alt_text:'At noon'}];
+    const parent={...quote,media:{all:photos},quote:inner};
+    const calls=[];
+    const card=await discordTweetPreview(links,async url=>response(url.endsWith('/101')?reply:parent),undefined,true,
+        {...black,photo:async(url,size)=>{
+            calls.push([url,size]);
+            const {width,height}=photos.find(p=>url.startsWith(p.url));
+            const canvas=createCanvas(width,height);
+            const ctx=canvas.getContext('2d');
+            ctx.fillStyle=width===236?'red':'blue';
+            ctx.fillRect(0,0,width,height);
+            ctx.fillStyle='lime';
+            for(const y of [0,height-12])ctx.fillRect(0,y,width,12);
+            return loadImage(canvas.toBuffer('image/png'));
+        }});
+    const originals=photos.map(p=>p.url+'?name=orig');
+    assert.deepEqual(calls,originals.map(url=>[url,'large']));
+    const parts=playerFrame(card);
+    assert.deepEqual(parts.map(c=>c.items.length),[1,1,1]);
+    assert.deepEqual(parts.map(c=>c.items[0].description),['Notes @notes\nMorning!','At dawn\nAt noon',
+        'Ridge @ridge\nThe view at six.\nLikes 9']);
+    const pair=card.files[1];
+    assert.match(pair.name,/^x-pair-\d+\.jpg-Example\.jpg-Other\.jpg$/);
+    assert.equal(parts[1].items[0].media.url,'attachment://'+pair.name);
+    const image=await loadImage(pair.attachment);
+    const ctx=createCanvas(image.width,image.height).getContext('2d');
+    ctx.drawImage(image,0,0);
+    const left=Math.round(image.height*236/367);
+    assert.ok(Math.abs(image.width-(left+2+image.height))<=1);
+    const pixel=(x,y)=>ctx.getImageData(x,y,1,1).data;
+    for(const x of [8,left-8,left+10,image.width-8]){
+        for(const y of [6,image.height-7])assert.ok(pixel(x,y)[1]>240);
+        assert.ok(pixel(x,100)[x<left?0:2]>240);
+    }
+    assert.deepEqual(getImageURLsFromMessage(timelineMessage(card)),originals);
+    const msg=uploadedMessage(card);
+    assert.deepEqual(getImageURLsFromMessage(msg),originals);
+    assert.deepEqual(getImageURLsFromMessage(msg,undefined,{includeEmbeds:false}),[]);
+    assert.equal((await twitterPostFromMessage(msg,async endpoint=>{
+        assert.ok(endpoint.endsWith('/101'));
+        return response(reply);
+    })).text,reply.text);
+});
+
+test('a failed pair keeps both photos in one native gallery with the parent and linked reply',async()=>{
     const reply={...main,replying_to:{status:quote.id},likes:9};
     const photos=[photo,second].map(p=>({...p,url:p.url+'?name=orig'}));
     const parent={...quote,media:{all:photos},quote:inner};
@@ -1015,9 +1061,11 @@ test('a photo-only quote keeps all four edges of square and portrait photos at t
     }
 });
 
-test('one failed tile preserves the entire native gallery without broken image links',async()=>{
+test('one failed tile preserves the entire native gallery without a second download',async()=>{
+    const loads=[];
     const result=await preview({media:{all:[photo,second]},quote},undefined,
-        {...black,photo:async url=>url.startsWith(photo.url)?swatch('red'):null});
+        {...black,photo:async url=>{loads.push(url);return url.startsWith(photo.url)?swatch('red'):null;}});
+    assert.deepEqual(loads,[photo,second].map(p=>p.url+'?name=orig'));
     assert.equal(result.files.length,2);
     const parts=playerFrame(result);
     assert.deepEqual(parts[1].items.map(i=>i.media.url),[photo.url,second.url]);
@@ -1086,11 +1134,11 @@ test('a landscape above two quoted portraits keeps both captions and all three o
     const originals=album(3).map((item,i)=>({...item,width:[1290,1206,1179][i],height:[760,2622,1820][i]}));
     const text='The view from the other side of the lake.';
     const paragraphs=['We followed the river back to the lake.','Here are the two photos I took on the way.'];
-    let downloads=0;
+    const downloads=[];
     const result=await preview({text,media:{all:originals.slice(0,1)},
         quote:{...quote,text:paragraphs.join('\n\n'),media:{all:originals.slice(1)}}},undefined,
-        {...black,photo:async()=>{downloads++;return null;}});
-    assert.equal(downloads,0);
+        {...black,photo:async url=>{downloads.push(url);return null;}});
+    assert.deepEqual(downloads,originals.slice(1).map(item=>item.url+'?name=orig'));
     const [byline,body,landscape,quoted,...rest]=playerFrame(result);
     assert.equal(byline.items[0].description,'Ridge @ridge');
     assert.equal(body.content,text);
@@ -1309,6 +1357,62 @@ test('a longer comment can push an otherwise compact quoted gallery over the rea
     const parts=playerFrame(result);
     assert.equal(parts[1].content,text);
     assert.equal(parts.at(-1).items.length,2);
+});
+
+test('a tall photo pair reuses the decoded tiles and retains both originals after a native caption',async()=>{
+    const loads=[];
+    const items=[photo,second];
+    const result=await preview({media:{all:items},text:'The river was running high. '.repeat(12)},undefined,
+        {...black,photo:async(url,size)=>{loads.push([url,size]);return swatch('red',60);}});
+    const urls=items.map(item=>item.url+'?name=orig');
+    assert.deepEqual(loads,urls.map(url=>[url,'medium']));
+    const [,text,grid]=playerFrame(result);
+    assert.match(text.content,/The river/);
+    assert.equal(grid.items.length,1);
+    assert.match(grid.items[0].media.url,/^attachment:\/\/x-pair-/);
+    assert.deepEqual(getImageURLsFromMessage(uploadedMessage(result)),urls);
+});
+
+test('both authors can have a pair, with native fallbacks when a batch reaches ten files',async()=>{
+    const items=album(4).map(p=>({...p,width:400,height:800}));
+    const batch=tweetLinks([101,102,103,104].map(id=>'https://x.com/ridge/status/'+id).join(' '));
+    let loads=0;
+    const result=await discordTweetPreview(batch,async url=>response({...main,id:url.split('/').at(-1),
+        media:{all:items.slice(0,2)},quote:{...quote,media:{all:items.slice(2)}}}),undefined,true,
+        {theme:'dark',photo:async()=>{loads++;return swatch('red',64);}});
+    assert.equal(loads,4);
+    assert.equal(new Set(result.files.map(f=>f.name)).size,10);
+    const cards=result.components.filter(c=>c.type===ComponentType.Container);
+    assert.equal(cards.length,4);
+    const originals=items.map(item=>item.url+'?name=orig');
+    for(const [i,card] of cards.entries()){
+        const media=card.components.filter(c=>c.items && !/x-(?:caption|post)-/.test(c.items[0].media.url));
+        assert.deepEqual(media.map(c=>c.items.length),i===0?[1,1]:[2,2]);
+        assert.deepEqual(getImageURLsFromMessage(timelineMessage({components:[card]})),originals);
+    }
+});
+
+test('a video keeps its player and quoted pairs skip cropping only when safe and needed',async()=>{
+    const items=[{...photo,width:236,height:367},{...second,width:400,height:400}];
+    const square={...items[0],width:367};
+    const long={...items[0],url:'https://pbs.twimg.com/media/'+'a'.repeat(226)+'.png'};
+    for(const [photos,hidden,fit] of [[items,false,true],[items,true,false],[[square,items[1]],false,false],
+        [[long,items[1]],false,false],[[items[0],gif],false,false]]){
+        let loads=0;
+        const result=await preview({media:{all:[video]},quote:{...quote,media:{all:photos},possibly_sensitive:hidden}},
+            undefined,{...black,photo:async()=>{loads++;return swatch('red',50);}});
+        const parts=playerFrame(result);
+        assert.equal(parts[2].items[0].media.url,video.url);
+        assert.equal(parts.at(-1).items.length,fit?1:2);
+        assert.equal(loads,fit?2:0);
+        if(fit){
+            assert.deepEqual(getImageURLsFromMessage(uploadedMessage(result)),photos.map(p=>p.url+'?name=orig'));
+            assert.equal((await twitterPostFromMessage(uploadedMessage(result),async url=>{
+                assert.ok(url.endsWith('/101'));
+                return response({...main,media:{videos:[video]}});
+            })).clip.clip_url,video.url);
+        } else if(hidden) assert.ok(parts.at(-1).items.every(item=>item.spoiler));
+    }
 });
 
 test('decoded portraits stay with their author on either side of the quote',async()=>{

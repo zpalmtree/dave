@@ -60,6 +60,9 @@ export async function samples(assets) {
   }
   const forest = await portrait(1,'forest',9/16);
   const lake = await portrait(3,'lake',2/3);
+  const trail = await portrait(1,'trail',236/367);
+  const cabin = await portrait(3,'cabin',1);
+  const summit = await portrait(2,'summit',1);
   const phonePhoto = {ids:['forest'],photos:[forest],captions:[landscapes[1][1]]};
   const scene = photos[2];
   const banner = createCanvas(scene.width,Math.round(scene.width * .4));
@@ -95,15 +98,22 @@ export async function samples(assets) {
   const albumCaptions = badges.map(id=>'Trail badge '+id);
   return {
     text:[
-      {timelineOnly:true,...example('reply-photos','Reply to a post with two photos',
-        '@fieldnotes I know that cabin. Is the footbridge on the way to the lake open again?',[],
-        'The long way home.',[1,3])},
-      {timelineOnly:true,...example('reply-fallback','Gallery when the photo download fails',
+      {timelineOnly:true,key:'reply-photos',title:'Portrait and square in one image',post:{
+        ...author(ridge,'@fieldnotes I know that cabin. Is the footbridge on the way to the lake open again?',[]),
+        quote:{...notes,text:'The long way home.',ids:['trail','cabin'],photos:[trail,cabin],
+          captions:[landscapes[1][1],landscapes[3][1]]},
+      }},
+      {timelineOnly:true,key:'reply-squares',title:'Two squares that open separately',post:{
+        ...author(ridge,'I can see that ridge from the dock.',[]),
+        quote:{...notes,text:'Looking back at our starting point.',ids:['cabin','summit'],photos:[cabin,summit],
+          captions:[landscapes[3][1],landscapes[2][1]]},
+      }},
+      {timelineOnly:true,...example('reply-fallback','Gallery if the pair cannot load',
         'We could see the fog from the campsite, too.',[],
-        'First light from the lookout.',[0])},
-      {timelineOnly:true,...example('reply-spoiler','Reply to a hidden photo',
+        'First light from the lookout.',[0,2])},
+      {timelineOnly:true,...example('reply-spoiler','Reply to two hidden photos',
         'I was hoping you’d found it!',[],
-        'The view from the end of the mystery trail.',[2])},
+        'The view from the end of the mystery trail.',[2,5])},
       {timelineOnly:true,...example('excerpt','Long quote with a photo thumbnail',
         'This is the report I was looking for. If you take the lake trail this weekend, read the part about the return trip before you head out.',[],
         [

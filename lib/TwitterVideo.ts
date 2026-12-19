@@ -54,11 +54,13 @@ type MessageWithLinks = {
 // the PNG or uploaded separately, keep only public CDN keys so replies
 // need no visible links, extra lookup or in-memory cache.
 export const MAX_CARD_PHOTOS = 20;
-const photoKeys = String.raw`(?:\.(?:jpg|jpeg|png|webp)-[\w-]+){1,${MAX_CARD_PHOTOS}}`;
+const photoKeyPattern = String.raw`(?:\.(?:jpg|jpeg|png|webp)-[\w-]+)`;
+const photoKeys = `${photoKeyPattern}{1,${MAX_CARD_PHOTOS}}`;
 const validKeys = new RegExp('^' + photoKeys + '$');
 const postFile = new RegExp(String.raw`^x-post-\d+-(\d{1,20})(${photoKeys}|\.z-[\w-]{1,220})?\.png$`);
 const captionFile = /^x-caption-\d+-[01]-\d{1,20}\.png$/;
 const albumFile = /^x-album-\d+-\d{1,20}\.jpg$/;
+const pairFile = new RegExp(String.raw`^x-pair-\d+(${photoKeyPattern}{2})\.jpg$`);
 const uploadedPhoto = /^x-media-\d+-([\w-]+)\.(jpg|jpeg|png|webp)$/;
 const uploadedVideo = /^x-media-\d+\.mp4$/;
 
@@ -79,15 +81,31 @@ export function tweetMediaFilename(index: number, src: string) {
     return name.length <= 240 && uploadedPhoto.test(name) ? name : null;
 }
 
-export function tweetPostFilename(index: number, id: string, photos: string[]) {
-    if (photos.length > MAX_CARD_PHOTOS) return null;
-    const prefix = `x-post-${index}-${id}`;
+function encodePhotoKeys(photos: string[]) {
     let keys = '';
     for (const src of photos) {
         const key = photoKey(src);
         if (!key) return null;
         keys += `.${key.format}-${key.id}`;
     }
+    return keys;
+}
+
+// A frame may have a pair before or after other media. Keep its two
+// original keys on the JPEG so it expands in place for image commands.
+export function tweetPairFilename(index: number, photos: string[]) {
+    if (photos.length !== 2) return null;
+    const keys = encodePhotoKeys(photos);
+    if (!keys) return null;
+    const name = `x-pair-${index}${keys}.jpg`;
+    return name.length <= 240 && pairFile.test(name) ? name : null;
+}
+
+export function tweetPostFilename(index: number, id: string, photos: string[]) {
+    if (photos.length > MAX_CARD_PHOTOS) return null;
+    const prefix = `x-post-${index}-${id}`;
+    let keys = encodePhotoKeys(photos);
+    if (keys === null) return null;
     // Album keys often share a long prefix. Compress just the public keys
     // when the plain list would overflow Discord's attachment filename.
     if (prefix.length + keys.length + 4 > 240 && photos.length > 8 && keys.length <= 1024) {
@@ -107,9 +125,14 @@ function originalKeys(keys = '') {
     }
 }
 
+function originalPhotoUrls(keys?: string) {
+    return [...originalKeys(keys).matchAll(/\.(\w+)-([\w-]+)/g)].map(([, format, key]) =>
+        `https://pbs.twimg.com/media/${key}.${format}?name=orig`);
+}
+
 export function isTweetPreviewFile(message: MessageWithLinks, name?: string | null) {
     return !!message.author?.id && message.author.id === message.client?.user?.id
-        && !!name && (postFile.test(name) || captionFile.test(name) || albumFile.test(name) ||
+        && !!name && (postFile.test(name) || captionFile.test(name) || albumFile.test(name) || pairFile.test(name) ||
             uploadedPhoto.test(name) || uploadedVideo.test(name));
 }
 
@@ -126,9 +149,7 @@ function galleryFile(part?: PreviewPart) {
 function captionSources(parts: readonly PreviewPart[]) {
     const post = postFile.exec(galleryFile(parts[0]));
     if (post) {
-        const originals = [...originalKeys(post[2]).matchAll(/\.(\w+)-([\w-]+)/g)].map(([, format, key]) => ({
-            media: { url: `https://pbs.twimg.com/media/${key}.${format}?name=orig` }, spoiler: false,
-        }));
+        const originals = originalPhotoUrls(post[2]).map(url => ({ media: { url }, spoiler: false }));
         const native = parts.slice(1).flatMap(part => part.type === ComponentType.MediaGallery &&
             !captionFile.test(galleryFile(part)) && !albumFile.test(galleryFile(part)) ? part.items : []);
         // Combined albums and older private buttons store the quote's keys
@@ -202,7 +223,10 @@ export function tweetPreviewImages(message: MessageWithLinks) {
         captionSources(card).flatMap(({items}) => items.flatMap(item => {
             if (item.spoiler) return [];
             const url = item.media.url;
-            const photo = uploadedPhoto.exec(attachmentFilename(url));
+            const filename = attachmentFilename(url);
+            const pair = pairFile.exec(filename);
+            if (pair) return originalPhotoUrls(pair[1]);
+            const photo = uploadedPhoto.exec(filename);
             if (photo) return [`https://pbs.twimg.com/media/${photo[1]}.${photo[2]}?name=orig`];
             return isTwitterImageUrl(url) ? [url] : [];
         })));
