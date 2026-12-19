@@ -1042,17 +1042,17 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         // Choose the media owner for replies after excluding the site banner.
         const external = simplePhotoPost ? photoQuoteLink(parts, sections) : undefined;
         if (external) sections[external.index].media = [];
-        const clips = sections.flatMap(s => s.media);
-        const singleClip = black && clips.length === 1 && clips[0].type === 'video';
+        const postItems = sections.flatMap(s => s.media);
+        const singleClip = black && postItems.length === 1 && postItems[0].type === 'video';
         const parent = sections[0], quote = sections[1];
         const previous = parts[0].parent;
         const context = previous && section(previous);
         const contextPhotos = previous && context && !context.fallback
             ? await photoDetails([previous], [context.media], options).catch(() => null) : null;
-        // Keep the linked post as the command source. Parent clips and
-        // sensitive attachments stay native, directly below their own byline.
-        const separate = context && context.media.length > 0 && !contextPhotos;
-        const before = context && !separate ? { ...context.caption, photos: contextPhotos?.[0] } : undefined;
+        // Keep the linked post as the command source even when its parent
+        // needs a native gallery directly below its own byline.
+        const hasParentGallery = !!context && context.media.length > 0 && !contextPhotos;
+        const before = context && !hasParentGallery ? { ...context.caption, photos: contextPhotos?.[0] } : undefined;
         const owner = !parent.media.length && quote?.media.length ? 1 : 0;
         const sourceId = parts[owner].post.id;
         // Keep the original image keys for reply commands even after a restart.
@@ -1061,26 +1061,27 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         const albumName = album && tweetPostFilename(index, sourceId, album.map(m => m.url));
         // Check the filename budget before downloading an entire album.
         const siteBanner = sections.some(s => s.fallback && !s.caption.article);
-        const photoName = black && !album && clips.length && !siteBanner && clips.every(m => m.type === 'photo')
-            ? tweetPostFilename(index, sourceId, clips.map(m => m.url ?? '')) : null;
+        const photoName = black && !album && postItems.length && !siteBanner && postItems.every(m => m.type === 'photo')
+            ? tweetPostFilename(index, sourceId, postItems.map(m => m.url ?? '')) : null;
         // A long post or portrait can make the whole card unreadably small.
         // Use FxTwitter's dimensions to skip the download when possible.
-        const photoPost = photoName && simplePhotoPost && clips.every(m => m.url?.startsWith('https://pbs.twimg.com/media/'));
+        const photoPost = photoName && simplePhotoPost && postItems.every(m => m.url?.startsWith('https://pbs.twimg.com/media/'));
         const useNative = !!album || !!external || (photoPost ? needsNativePhotoText(sections) : false);
         const photos = photoName && !useNative
             ? await photoDetails(parts, sections.map(s => s.media), options).catch(() => null) : null;
         const nativeLayout = useNative ?? !!(photos && needsNativePhotoText(sections, photos));
-        const withPlayer = clips.some(item => item.type === 'video') ||
-            (separate && context.media.some(item => item.type === 'video'));
-        const imageOptions = { ...options, videoFrame: !!withPlayer || options.videoFrame, allowExcerpt: true };
+        // Match the parent's frame even if the reply fits in one PNG.
+        const imageOptions = { ...options, videoFrame: hasParentGallery || options.videoFrame, allowExcerpt: true };
         const detail = photos && !nativeLayout ? await renderTweetCaption({
             ...parent.caption, photos: photos[0],
         }, imageOptions, quote && { ...quote.caption, photos: photos[1] }, before).catch(() => null) : null;
         // Failed or oversized article images keep their place between the
         // introduction and headline in the selectable version of the card.
         const nativePhoto = nativeLayout || (!detail && sections.some(s => s.caption.article));
-        const framed = nativePhoto || withPlayer;
-        const captionOptions = black ? { ...imageOptions, videoFrame: nativePhoto || imageOptions.videoFrame } : options;
+        // Any media outside the rendered image needs the same container
+        // and matching caption background as a native video player.
+        const framed = hasParentGallery || (!detail && postItems.length > 0);
+        const captionOptions = black ? { ...imageOptions, videoFrame: framed || options.videoFrame } : options;
         const galleries = sections.map(({ media }, i) =>
             media.map(m => galleryItem(nativePhoto && m.type === 'photo' && m.url?.startsWith('https://pbs.twimg.com/media/')
                 ? { ...m, url: originalPhotoURL(m.url) } : m,
@@ -1134,7 +1135,7 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
             files.push(file);
             card.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(item));
         };
-        if (separate && previous && context) {
+        if (hasParentGallery && previous && context) {
             const image = await renderTweetCaption({ ...context.caption, engagement: undefined }, captionOptions);
             if (image) {
                 addImage(image, 0);
