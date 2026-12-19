@@ -95,6 +95,15 @@ export async function samples(assets) {
   const albumCaptions = badges.map(id=>'Trail badge '+id);
   return {
     text:[
+      {timelineOnly:true,...example('reply-photos','Reply to a post with two photos',
+        '@fieldnotes I know that cabin. Is the footbridge on the way to the lake open again?',[],
+        'The long way home.',[1,3])},
+      {timelineOnly:true,...example('reply-fallback','Gallery when the photo download fails',
+        'We could see the fog from the campsite, too.',[],
+        'First light from the lookout.',[0])},
+      {timelineOnly:true,...example('reply-spoiler','Reply to a hidden photo',
+        'I was hoping you’d found it!',[],
+        'The view from the end of the mystery trail.',[2])},
       {timelineOnly:true,...example('excerpt','Long quote with a photo thumbnail',
         'This is the report I was looking for. If you take the lake trail this weekend, read the part about the return trip before you head out.',[],
         [

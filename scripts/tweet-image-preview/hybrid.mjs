@@ -19,7 +19,7 @@ function fixture(sample) {
   const main = status(sample.post,'122');
   if (sample.post.quote) main.quote = status(sample.post.quote,'125');
   const now = Math.floor(Date.now()/1000);
-  const reply = sample.key==='reply' || sample.key==='reply-clip';
+  const reply = sample.key==='reply' || sample.key.startsWith('reply-');
   main.created_timestamp = now - (reply ? 38*60 : 12*3600);
   if (main.quote) main.quote.created_timestamp = now - (reply ? 12*3600 : 36*3600);
   if (sample.key==='note' || sample.key==='photo-note') {
@@ -34,6 +34,9 @@ function fixture(sample) {
     main.quote.author.verification={verified:true,type:'organization'};
     main.parent=main.quote;
     delete main.quote;
+    // The parent has its own quote, but a reply only shows the immediate parent.
+    if (sample.key==='reply-photos') main.parent.quote={type:'status',id:'130',text:'Which trail did you take?'};
+    if (sample.key==='reply-spoiler') main.parent.possibly_sensitive=true;
   }
   main.author.verification = {verified:true,type:'individual'};
   if (sample.key==='link-photo' || sample.key==='photo-link') {

@@ -73,8 +73,10 @@ Both bots render X timeline cards in Discord channels where they can attach file
 Posts under 24 hours old show their age when the image was generated (for
 example, `12h`). Older posts show the date in New York time.
 A linked reply includes its immediate parent when available. The bot never walks
-the rest of the thread. Published Community Notes appear under the relevant
-post when supplied by FxTwitter.
+the rest of the thread. When media appears in a separate gallery, the parent,
+gallery and reply [share one Discord frame](http://localhost:4199/?set=text#reply-photos).
+You can still open each photo individually. Published Community Notes appear
+under the relevant post when supplied by FxTwitter.
 
 For a quote within a quote, the bot can show a third author with up to two
 lines and one thumbnail. Adjacent authors must differ, and only one post
@@ -104,7 +106,7 @@ text under their X byline, followed by their original photos. Both posts
 share one Discord frame. A thin divider labeled “Quoted post” separates
 the two authors, with both avatars aligned on the left. These previews
 omit the engagement row and share Discord's text budget between authors.
-Reply threads and sensitive photos keep their existing layouts.
+Reply threads keep their image captions and sensitive photos retain spoiler controls.
 
 For a quote with 5 to 20 photos, the bot combines the album into one
 expandable JPEG below the selectable caption, even when the linked post

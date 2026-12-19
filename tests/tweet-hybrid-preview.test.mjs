@@ -693,6 +693,34 @@ test('large quoted albums and nested excerpts share the component and file budge
     assert.equal(result.files.filter(f=>f.description?.includes('Quoting Trail @trail')).length,4);
 });
 
+test('a parent with two photos and its own quote shares one frame with the linked reply',async()=>{
+    const reply={...main,replying_to:{status:quote.id},likes:9};
+    const photos=[photo,second].map(p=>({...p,url:p.url+'?name=orig'}));
+    const parent={...quote,media:{all:photos},quote:inner};
+    const calls=[];
+    const card=await discordTweetPreview(links,async endpoint=>{
+        calls.push(endpoint.split('/').at(-1));
+        return response(calls.length===1?reply:parent);
+    },undefined,true,black);
+    assert.deepEqual(calls,[reply.id,parent.id]);
+    const parts=playerFrame(card);
+    assert.equal(parts.length,3);
+    const [before,album,after]=parts;
+    assert.equal(before.items[0].description,'Notes @notes\nMorning!');
+    assert.deepEqual(album.items.map(item=>item.media.url),photos.map(p=>p.url));
+    assert.equal(after.items[0].description,'Ridge @ridge\nThe view at six.\nLikes 9');
+    assert.deepEqual(await Promise.all(card.files.map(captionBackground)),['393a41ff','393a41ff']);
+    const sent=await attachTweetMedia(card,async()=>new Response(Buffer.from('photo'),{headers:{'content-type':'image/jpeg'}}));
+    const message=uploadedMessage(sent);
+    assert.equal(sent.files.length,4);
+    assert.deepEqual(getImageURLsFromMessage(message),photos.map(p=>p.url));
+    const source=await twitterPostFromMessage(message,async endpoint=>{
+        assert.ok(endpoint.endsWith('/101'));
+        return response(reply);
+    });
+    assert.equal(source.text,reply.text);
+});
+
 test('parent media stays above the linked reply and sensitive media keeps its spoiler',async()=>{
     for(const [item,sensitive] of [[photo,false],[photo,true],[video,false]]) {
         const result=await discordTweetPreview(links,async url=>response(url.endsWith('/101')
@@ -704,13 +732,12 @@ test('parent media stays above the linked reply and sensitive media keeps its sp
             assert.equal(pixel(140,150),'ff0000');
             assert.equal(pixel(140,490),'0000ff');
         } else {
-            const parts=item===video?playerFrame(result):result.components;
+            const parts=playerFrame(result);
             assert.equal(parts.length,3);
             assert.equal(parts[1].items[0].media.url,item.url);
             assert.equal(parts[1].items[0].spoiler,sensitive);
             assert.match(result.files[1].description,/Ridge @ridge/);
-            const paper=item===video?'393a41ff':'000000ff';
-            assert.deepEqual(await Promise.all(result.files.map(captionBackground)),[paper,paper]);
+            assert.deepEqual(await Promise.all(result.files.map(captionBackground)),['393a41ff','393a41ff']);
         }
         assert.deepEqual(getImageURLsFromMessage(timelineMessage(result)),[second.url+'?name=orig']);
     }
@@ -951,7 +978,7 @@ test('failed, hidden and oversized albums keep all originals in native galleries
             return url.startsWith(items[11].url)?null:blank;
         }});
         assert.equal(calls,hidden||n>20?0:13);
-        const galleries=result.components.slice(1);
+        const galleries=playerFrame(result).slice(1);
         assert.ok(galleries.every(c=>c.type===ComponentType.MediaGallery && c.items.length<=10));
         assert.deepEqual(galleries.flatMap(c=>c.items.map(i=>i.media.url)),items.map(p=>p.url));
         assert.ok(galleries.every(c=>c.items.every(item=>item.spoiler===hidden)));
@@ -992,8 +1019,9 @@ test('one failed tile preserves the entire native gallery without broken image l
     const result=await preview({media:{all:[photo,second]},quote},undefined,
         {...black,photo:async url=>url.startsWith(photo.url)?swatch('red'):null});
     assert.equal(result.files.length,2);
-    assert.deepEqual(result.components[1].items.map(i=>i.media.url),[photo.url,second.url]);
-    assert.ok(result.components.every(c=>c.type===ComponentType.MediaGallery));
+    const parts=playerFrame(result);
+    assert.deepEqual(parts[1].items.map(i=>i.media.url),[photo.url,second.url]);
+    assert.ok(parts.every(c=>c.type===ComponentType.MediaGallery));
 });
 
 test('spoilers and mixed media skip photo downloads',async()=>{
@@ -1002,7 +1030,7 @@ test('spoilers and mixed media skip photo downloads',async()=>{
     for(const fields of [{possibly_sensitive:true},{media:{all:[photo,second,gif]}},
         {quote:{...quote,possibly_sensitive:true,media:{all:[second]}}}]) {
         const result=await preview({media:{all:[photo]},...fields},undefined,options);
-        const parts=result.components;
+        const parts=playerFrame(result);
         assert.equal(parts[1].items[0].media.url,photo.url);
         assert.ok(parts.every(c=>c.type===ComponentType.MediaGallery));
     }
@@ -1344,8 +1372,9 @@ test('failed photo loads keep native galleries under their owners, including a q
     for (const own of [true,false]) {
         const result=await preview({media:{all:own?[photo]:[]},quote:{...quote,media:{all:[second]}}},undefined,black);
         assert.equal(result.files.length,own?2:1);
-        assert.equal(result.components.at(-1).items[0].media.url,second.url);
-        if(own)assert.equal(result.components[1].items[0].media.url,photo.url);
+        const parts=playerFrame(result);
+        assert.equal(parts.at(-1).items[0].media.url,second.url);
+        if(own)assert.equal(parts[1].items[0].media.url,photo.url);
         const msg=timelineMessage(result);
         assert.deepEqual(getImageURLsFromMessage(msg),own?[photo.url,second.url]:[second.url]);
         const source=await twitterPostFromMessage(msg,async endpoint=>{
@@ -1361,8 +1390,11 @@ test('black cards separate batched posts without a footer and keep spoilers hidd
     const result=await discordTweetPreview(list,async url=>response({...main,id:url.split('/').at(-1),
         possibly_sensitive:url.endsWith('101'),media:{all:[url.endsWith('101')?photo:second]}}),undefined,true,black);
     const message=timelineMessage(result);
-    assert.equal(result.components[1].items[0].spoiler,true);
-    assert.deepEqual(result.components[2],{type:ComponentType.Separator,divider:true});
+    const [first,divider,last]=result.components;
+    assert.equal(first.type,ComponentType.Container);
+    assert.equal(first.components[1].items[0].spoiler,true);
+    assert.deepEqual(divider,{type:ComponentType.Separator,divider:true});
+    assert.equal(last.type,ComponentType.Container);
     assert.deepEqual(getImageURLsFromMessage(message),[second.url]);
     await assert.rejects(twitterPostFromMessage(message,async()=>assert.fail()),/exactly one/);
 });
@@ -1404,7 +1436,7 @@ test('a long CDN key falls back to a native gallery and cannot start a new post'
     const long={...photo,url:'https://pbs.twimg.com/media/'+'a'.repeat(226)+'.png'};
     const named={...photo,url:'https://pbs.twimg.com/media/x-post-0-123.png'};
     const result=await preview({media:{all:[named,long]}},undefined,{...black,photo:()=>swatch('red')});
-    assert.equal(result.components.length,2);
+    assert.equal(playerFrame(result).length,2);
     const msg=timelineMessage(result);
     assert.deepEqual(getImageURLsFromMessage(msg),[named.url,long.url]);
     await assert.rejects(twitterPostFromMessage(msg,async endpoint=>{
