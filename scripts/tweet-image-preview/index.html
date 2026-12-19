@@ -406,7 +406,7 @@ if (!flat) {
 }
 if(group==='text' && !comparison) {
   find('main').className='text';
-  find('#intro').textContent=flat?'Select a card to enlarge the whole PNG.':theme==='dark'?'The original post, its gallery and the reply share one frame. Select a photo to enlarge it.':'Open a caption to zoom in, or use the links below it to read each post separately.';
+  find('#intro').textContent=flat?'Select a card to enlarge the whole PNG.':theme==='dark'?'Select the portrait and square to zoom in together. Two square photos open separately.':'Open a caption to zoom in, or use the links below it to read each post separately.';
   if (!flat && theme==='dark') find('h1').textContent='X posts and replies';
   find('#credit').textContent='Local preview · Sample posts open locally';
 }

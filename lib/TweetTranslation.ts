@@ -11,7 +11,7 @@ import { config } from './Config.js';
 import { isTwitterGifVideoUrl } from './GifVideo.js';
 import { recordTokenSpend } from './TokenSpend.js';
 import { tweetUploadBytes } from './TweetMedia.js';
-import { isTwitterImageUrl, isTwitterVideoUrl, MAX_CARD_PHOTOS, tweetPostFilename } from './TwitterVideo.js';
+import { isTwitterImageUrl, isTwitterVideoUrl, MAX_CARD_PHOTOS, tweetPairFilename, tweetPostFilename } from './TwitterVideo.js';
 import type { Caption, CaptionOptions, PhotoSize } from './TweetCaption.js';
 import type { Verification } from './TweetTimeline.js';
 
@@ -860,12 +860,17 @@ function originalPhotoURL(source: string) {
     return url.href;
 }
 
+function ordinaryPhoto(item: Media) {
+    return item.type === 'photo' && !item.sensitive_media_warning &&
+        item.url?.startsWith('https://pbs.twimg.com/media/') && isTwitterImageUrl(item.url);
+}
+
 // Only ordinary photo albums can be combined. Spoilers, clips and GIFs
 // keep their own controls. Older private album buttons use the same check.
 function albumPhotos(post: Post) {
     const { media } = postDetails(post);
     if (post.possibly_sensitive || media.length < 5 || media.length > MAX_CARD_PHOTOS ||
-        !media.every(m => m.type === 'photo' && m.url?.startsWith('https://pbs.twimg.com/media/') && isTwitterImageUrl(m.url))) return;
+        !media.every(ordinaryPhoto)) return;
     return media.map(m => ({ ...m, url: originalPhotoURL(m.url!) }));
 }
 
@@ -875,17 +880,16 @@ export async function tweetAlbumItems(id: string, request = fetch) {
     return result && albumPhotos(result.post)?.map(photo => galleryItem(photo, false).entry);
 }
 
-// Validate both galleries before downloading any stills. Videos, GIFs and
-// spoilers keep their native Discord controls.
+// An omitted download can still be used for a separate gallery. Return
+// null on failure so we don't retry the same photos during this render.
 async function photoDetails(parts: PostPart[], media: Media[][], options: CaptionOptions) {
-    if (options.theme !== 'dark' || (parts.length === 1 && parts[0].post.quote)) return null;
+    if (options.theme !== 'dark' || (parts.length === 1 && parts[0].post.quote)) return;
     const count = media.reduce((n, group) => n + group.length, 0);
-    if (!count || count > MAX_CARD_PHOTOS) return null;
+    if (!count || count > MAX_CARD_PHOTOS) return;
     for (const [i, group] of media.entries()) {
-        if (parts[i].post.possibly_sensitive || group.some(item => item.type !== 'photo' ||
-            !item.url?.startsWith('https://pbs.twimg.com/media/') || !isTwitterImageUrl(item.url))) return null;
+        if (parts[i].post.possibly_sensitive || !group.every(ordinaryPhoto)) return;
     }
-    return downloadPhotos(media, options);
+    return downloadPhotos(media, options).catch(() => null);
 }
 
 async function downloadPhotos(media: Media[][], options: CaptionOptions, albumSize?: PhotoSize) {
@@ -912,12 +916,13 @@ async function downloadPhotos(media: Media[][], options: CaptionOptions, albumSi
 // A 4K canvas and its decoded inputs are much larger than the JPEG. If
 // another message is already building one, send Discord's regular gallery.
 let renderingAlbum = false;
-async function combineAlbum(media: Media[], options: CaptionOptions, maxBytes: number) {
+async function combineAlbum(media: Media[], options: CaptionOptions, maxBytes: number, decoded?: Caption['photos']) {
     if (renderingAlbum || maxBytes <= 0) return null;
     renderingAlbum = true;
     try {
         const { renderTweetAlbum } = await import('./TweetCaption.js');
-        const [photos] = await downloadPhotos([media], options, media.length <= 8 ? 'large' : 'medium');
+        const photos = decoded ?? (await downloadPhotos([media], options, media.length <= 8 ? 'large' : 'medium'))[0];
+        if (photos.length === 2 && photos.every(({image}) => image.width === image.height)) return null;
         return await renderTweetAlbum(photos, maxBytes);
     } finally {
         renderingAlbum = false;
@@ -1048,7 +1053,7 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         const previous = parts[0].parent;
         const context = previous && section(previous);
         const contextPhotos = previous && context && !context.fallback
-            ? await photoDetails([previous], [context.media], options).catch(() => null) : null;
+            ? await photoDetails([previous], [context.media], options) : undefined;
         // Keep the linked post as the command source even when its parent
         // needs a native gallery directly below its own byline.
         const hasParentGallery = !!context && context.media.length > 0 && !contextPhotos;
@@ -1068,7 +1073,7 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         const photoPost = photoName && simplePhotoPost && postItems.every(m => m.url?.startsWith('https://pbs.twimg.com/media/'));
         const useNative = !!album || !!external || (photoPost ? needsNativePhotoText(sections) : false);
         const photos = photoName && !useNative
-            ? await photoDetails(parts, sections.map(s => s.media), options).catch(() => null) : null;
+            ? await photoDetails(parts, sections.map(s => s.media), options) : undefined;
         const nativeLayout = useNative ?? !!(photos && needsNativePhotoText(sections, photos));
         // Match the parent's frame even if the reply fits in one PNG.
         const imageOptions = { ...options, videoFrame: hasParentGallery || options.videoFrame, allowExcerpt: true };
@@ -1109,17 +1114,28 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
             // Keep the two authors together, even for a video-only post.
             whole = await renderTweetCaption(display[0], captionOptions, display[1], before);
         }
-        const [images, innerImage] = await Promise.all([
+        const [images, innerImage, contextImage] = await Promise.all([
             whole ? [whole] : Promise.all(display.map((caption, i) =>
                 renderTweetCaption(caption, captionOptions, undefined, i === 0 ? before : undefined))),
             splitInner && renderMediaQuote(splitInner, options).catch(() => null),
+            hasParentGallery && context
+                ? renderTweetCaption({ ...context.caption, engagement: undefined }, captionOptions) : null,
         ]);
         // Never lose an author's byline or native media to make room for a grid.
-        const reserved = files.length + images.length + (innerImage ? 1 : 0) + 2 * (results.length - index - 1);
-        const imageBytes = images.reduce((total, image) => total + (image?.buffer.length ?? 0), innerImage?.buffer.length ?? 0);
-        const combined = album && albumName && reserved < 10
-            ? await combineAlbum(album, options, Math.floor(tweetUploadBytes / results.length) - imageBytes).catch(() => null)
-            : null;
+        const captions = [...images, innerImage, contextImage].filter(Boolean);
+        let slots = 10 - files.length - captions.length - 2 * (results.length - index - 1);
+        let bytes = Math.floor(tweetUploadBytes / results.length)
+            - captions.reduce((total, image) => total + (image?.buffer.length ?? 0), 0);
+        const grid = async (media: Media[], decoded?: Caption['photos']) => {
+            if (slots <= 0) return null;
+            const image = await combineAlbum(media, options, bytes, decoded).catch(() => null);
+            if (image) {
+                slots--;
+                bytes -= image.buffer.length;
+            }
+            return image;
+        };
+        const combined = album && albumName ? await grid(album) : null;
         if (combined) galleries[1] = [];
         let firstName = black ? (combined ? albumName : detail ? photoName : tweetPostFilename(index, sourceId, [])) : null;
         const addImage = ({buffer, alt}: {buffer: Buffer; alt: string}, i: number, filename?: string) => {
@@ -1135,13 +1151,21 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
             files.push(file);
             card.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(item));
         };
-        if (hasParentGallery && previous && context) {
-            const image = await renderTweetCaption({ ...context.caption, engagement: undefined }, captionOptions);
-            if (image) {
-                addImage(image, 0);
-                const media = context.media.map(m => galleryItem(m, !!previous.post.possibly_sensitive, descriptions).entry);
-                card.addMediaGalleryComponents(...nativeGalleries(media));
+        const addGallery = async (items: MediaGalleryItemBuilder[], media: Media[], decoded?: Caption['photos'] | null) => {
+            // Discord crops two items to equal squares. Keep both edges of
+            // non-square photos by sending the same fitted row as an album.
+            if (black && decoded !== null && media.length === 2 && media.every(ordinaryPhoto)
+                && !items.some(item => item.data.spoiler) && !media.every(m => m.width && m.width === m.height)) {
+                const name = tweetPairFilename(files.length, media.map(m => m.url!));
+                const pair = name && await grid(media, decoded);
+                if (pair) return addImage(pair, 0, name);
             }
+            card.addMediaGalleryComponents(...nativeGalleries(items));
+        };
+        if (contextImage && previous && context) {
+            addImage(contextImage, 0);
+            const items = context.media.map(m => galleryItem(m, !!previous.post.possibly_sensitive, descriptions).entry);
+            await addGallery(items, context.media, contextPhotos && contextPhotos[0]);
         }
         if (black && index) components.push(new SeparatorBuilder().setDivider(true).toJSON());
         // Reserve a divider, a frame, the bylines and all galleries before
@@ -1167,7 +1191,7 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
                 mediaTextBlocks(intro, caption.note, budget - after.length, maxBlocks - (after ? 1 : 0), link).forEach(addText);
             }
             if (!detail && galleries[i].length) {
-                card.addMediaGalleryComponents(...nativeGalleries(galleries[i]));
+                await addGallery(galleries[i], sections[i].media, photos && photos[i]);
             }
             if (after) addText(after);
         }

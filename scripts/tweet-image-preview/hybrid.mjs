@@ -35,7 +35,7 @@ function fixture(sample) {
     main.parent=main.quote;
     delete main.quote;
     // The parent has its own quote, but a reply only shows the immediate parent.
-    if (sample.key==='reply-photos') main.parent.quote={type:'status',id:'130',text:'Which trail did you take?'};
+    if (['reply-photos','reply-squares'].includes(sample.key)) main.parent.quote={type:'status',id:'130',text:'Which trail did you take?'};
     if (sample.key==='reply-spoiler') main.parent.possibly_sensitive=true;
   }
   main.author.verification = {verified:true,type:'individual'};
@@ -145,7 +145,7 @@ export async function hybridCard({sample, status, theme, assets}) {
       const url = item.media.url;
       if (paths.has(url)) {
         item.media.url = paths.get(url);
-        if (url.startsWith('attachment://x-album-')) {
+        if (url.startsWith('attachment://x-album-') || url.startsWith('attachment://x-pair-')) {
           item.album = true;
           continue;
         }

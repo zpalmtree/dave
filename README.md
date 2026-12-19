@@ -75,8 +75,7 @@ example, `12h`). Older posts show the date in New York time.
 A linked reply includes its immediate parent when available. The bot never walks
 the rest of the thread. When media appears in a separate gallery, the parent,
 gallery and reply [share one Discord frame](http://localhost:4199/?set=text#reply-photos).
-You can still open each photo individually. Published Community Notes appear
-under the relevant post when supplied by FxTwitter.
+Published Community Notes appear under the relevant post when supplied by FxTwitter.
 
 For a quote within a quote, the bot can show a third author with up to two
 lines and one thumbnail. Adjacent authors must differ, and only one post
@@ -107,6 +106,13 @@ share one Discord frame. A thin divider labeled “Quoted post” separates
 the two authors, with both avatars aligned on the left. These previews
 omit the engagement row and share Discord's text budget between authors.
 Reply threads keep their image captions and sensitive photos retain spoiler controls.
+
+When a separate gallery would crop a pair of photos into squares, the bot
+fits both photos into one expandable JPEG at their original proportions.
+This works for the linked post, its quote and the parent of a reply. Image
+commands still see both originals in order. Two square photos keep their
+individual controls. Spoilers, mixed media and pairs that cannot be combined
+stay in Discord's regular gallery.
 
 For a quote with 5 to 20 photos, the bot combines the album into one
 expandable JPEG below the selectable caption, even when the linked post
