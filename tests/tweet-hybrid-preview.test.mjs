@@ -6,7 +6,7 @@ import {createCanvas, loadImage} from 'canvas';
 import {font, lines, renderTweetAlbum, renderTweetCaption} from '../dist/TweetCaption.js';
 import {attachTweetMedia} from '../dist/TweetMedia.js';
 import {timelineDate} from '../dist/TweetTimeline.js';
-import {discordTweetPreview, tweetLinks} from '../dist/TweetTranslation.js';
+import {discordTweetPreview, tweetLinks, tweetReaderSections} from '../dist/TweetTranslation.js';
 import {twitterPostFromMessage} from '../dist/TwitterVideo.js';
 import {getImageURLsFromMessage} from '../dist/Utilities.js';
 import {videoSourcesFromMessages} from '../dist/VideoGeneration.js';
@@ -1180,6 +1180,73 @@ const xArticle={
     content:{blocks:[{text:'Full article text for the reader.'}]},
     cover_media:{media_info:{__typename:'ApiImage',original_img_url:photo.url,ext_alt_text:'Clouds over the falls'}},
 };
+
+test('a quoted long post keeps the entire comment, five quote lines and the linked post’s counts in one black image',async()=>{
+    const text='The path to the falls is open again. '.repeat(6)+'We will see you tomorrow.';
+    const opening=['One long walk along the ridge. '.repeat(4).trim(),'The sky is clear all morning. '.repeat(2).trim(),
+        'The sky is clear all morning. '.repeat(3)+'Bring'].join('\n');
+    assert.deepEqual([text.length,opening.length],[247,279]);
+    const story={...quote,is_note_tweet:true,card:linkCard,media:{},reposts:999,
+        text:opening+' a camera. '+'The new trail crosses the river. '.repeat(25)+'Last paragraph.\n\n'+linkCard.url};
+    const fields={text,quote:story,created_timestamp:Date.parse('2026-12-20T17:45:53-05:00')/1000,
+        replies:71,reposts:164,quotes:110,likes:1420,bookmarks:474,views:86300};
+    const result=await preview(fields,undefined,black);
+    const {png,pixel}=await cardPixels(result);
+    // The 598px post spans the avatar column. Four 24px rows precede
+    // a full-width quote with five 20px rows, a timestamp and actions.
+    assert.deepEqual([png.width,png.height],[1196,856]);
+    assert.equal(pixel(0,0),'000000');
+    assert.equal(pixel(16,220),'2f3336');
+    for(const y of [174,327,380,427]) assert.equal(pixel(120,y),'2f3336');
+    const [outer,nested]=result.files[0].description.split('\n\nQuoting ');
+    assert.equal(outer,'Ridge @ridge\n'+text+'\n5:45 PM · Dec 20, 2026 · 86,300 views · Replies 71 · Reposts 274 · Likes 1,420 · Bookmarks 474');
+    assert.equal(nested.split('\n').length,6);
+    assert.equal(nested.replaceAll('\n',' '),'Notes @notes '+opening.replaceAll('\n',' '));
+    assert.equal(result.files[0].name,'x-post-0-101.png');
+    assert.deepEqual(getImageURLsFromMessage(timelineMessage(result)),[]);
+    assert.doesNotMatch(JSON.stringify(result.components),/card_img|example\.org|Last paragraph|…/);
+    const production=await preview(fields,undefined,{theme:'dark'});
+    assert.ok(production.files[0].attachment.equals(result.files[0].attachment));
+    assert.equal(production.files[0].description,null);
+    const withoutFlag=await preview({...fields,quote:{...story,is_note_tweet:undefined}},undefined,black);
+    assert.ok(withoutFlag.files[0].attachment.equals(result.files[0].attachment));
+    // The existing reader and ordinary embeds still receive the unabridged source.
+    const sections=await tweetReaderSections(main.id,async()=>response({...main,...fields}));
+    assert.match(sections[1].body,/Last paragraph\.$/);
+    const fallback=await discordTweetPreview(links,async()=>response({...main,...fields}));
+    assert.equal(fallback.embeds[0].image.url,linkCard.image.url);
+    assert.ok(fallback.embeds[0].description.includes(linkCard.url));
+});
+
+test('long quote previews respect hard breaks, translations, whole words and emoji without needing a site image',async()=>{
+    const fields={...quote,is_note_tweet:true};
+    const list=await preview({quote:{...fields,text:'One\nTwo\nThree\nFour\nFive\nSix\n'+'More. '.repeat(80)}},undefined,black);
+    assert.equal(list.files[0].description,'Ridge @ridge\n'+main.text+'\n\nQuoting Notes @notes\nOne\nTwo\nThree\nFour\nFive…');
+    const {png}=await cardPixels(list);
+    assert.equal(png.height,2*(102+154+48)); // No empty timestamp band.
+    const prefix='Walk '.repeat(55)+'up';
+    for(const [ending,visible] of [[' 🧑🏽‍🚀 today',' 🧑🏽‍🚀'],[' there tomorrow',''],[' on. Next sentence.',' on']]) {
+        const result=await preview({quote:{...fields,text:prefix+ending}},undefined,black);
+        const alt=result.files[0].description.split('Notes @notes\n')[1].replaceAll('\n',' ');
+        assert.equal(alt,prefix+visible);
+    }
+    const translated=await preview({quote:{...fields,lang:'es',text:'La ruta. '.repeat(70),card:linkCard}},
+        async()=>'The route is open.',black);
+    assert.match(translated.files[0].description,/Translated from Spanish\nThe route is open\.$/);
+    assert.deepEqual(translated.components.map(c=>c.type),[ComponentType.MediaGallery]);
+});
+
+test('the long quote layout leaves uploaded photos, players, articles and short website previews intact',async()=>{
+    const story={...quote,is_note_tweet:true,text:'A long update. '.repeat(24)};
+    for(const item of [photo,video]) {
+        const result=await preview({quote:{...story,media:{all:[item]}}},undefined,black);
+        assert.ok(playerFrame(result).some(c=>c.items?.[0].media.url.startsWith(item.url)));
+    }
+    const site=await preview({quote:{...quote,card:linkCard}},undefined,black);
+    assert.equal(playerFrame(site).at(-1).items[0].media.url,linkCard.image.url);
+    const article=await preview({quote:{...story,article:xArticle}},undefined,black);
+    assert.ok(playerFrame(article).some(c=>c.content?.includes(xArticle.title)));
+});
 
 test('an X Article sits inside the quote, with paragraphs above the banner and a short headline and preview below',async()=>{
     const text='We finally found the trail above the falls.\n\nThe view is worth the climb.\n\nHere’s how to get there. 👇';

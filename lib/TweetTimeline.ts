@@ -7,6 +7,7 @@ export interface Verification {
 export interface Engagement {
     replies?: number;
     reposts?: number;
+    quotes?: number;
     likes?: number;
     bookmarks?: number;
     views?: number;
@@ -75,6 +76,11 @@ const icons = [
     'M6.5 9.5L12 4L17.5 9.5M12 4V15.5M4 14.5V18Q4 20 6 20H18Q20 20 20 18V14.5',
 ].map(path => new Path2D(path));
 
+// On a post page the fourth icon moves to the header, leaving bookmarks
+// and their count directly after likes.
+const detailIcons = [icons[0], icons[1], icons[2], icons[4], icons[5]];
+const timeHeight = 52, actionsHeight = 48;
+
 function drawIcon(ctx: SKRSContext2D, path: Path2D, left: number, top: number, size: number) {
     ctx.save();
     ctx.translate(left, top);
@@ -84,34 +90,71 @@ function drawIcon(ctx: SKRSContext2D, path: Path2D, left: number, top: number, s
     ctx.restore();
 }
 
+export function drawPostMenu(ctx: SKRSContext2D, right: number, center: number, color: string) {
+    ctx.strokeStyle = color;
+    drawIcon(ctx, icons[3], right - 47, center - 9.5, 19);
+}
+
 function metric(value?: number) {
     return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 
-// Preserve the precise time and full counts in the accessible description.
-export function describeEngagement(data: Engagement, timestamp?: number) {
+// X groups quotes with reposts. Use the same values for the visible row
+// and the full counts in the accessible description.
+export function postEngagement(data: Engagement, timestamp?: number, detail = false) {
     const time = detailTime(timestamp);
     const views = metric(data.views);
-    const values = [data.replies, data.reposts, data.likes, data.bookmarks].map(metric);
+    const reposts = metric(data.reposts), quotes = metric(data.quotes);
+    const total = reposts == null ? quotes : metric(reposts + (quotes ?? 0)) ?? reposts;
+    const values = [data.replies, total, data.likes, data.bookmarks].map(metric);
     const labels = ['Replies', 'Reposts', 'Likes', 'Bookmarks'];
-    return [time, views != null && (views.toLocaleString('en-US') + (views === 1 ? ' view' : ' views')),
+    const description = [time, views != null && (views.toLocaleString('en-US') + (views === 1 ? ' view' : ' views')),
         ...values.map((v, i) => v != null && labels[i] + ' ' + v.toLocaleString('en-US'))].filter(Boolean).join(' · ');
+    const showTime = detail && (!!time || views != null);
+    const height = detail ? actionsHeight + (showTime ? timeHeight : 0) : 32;
+    return {time, views, values, detail, showTime, height, description};
 }
 
-export function drawEngagement(ctx: SKRSContext2D, data: Engagement, color: string, x: number, y: number, width: number) {
-    const values = [data.replies, data.reposts, data.likes];
+export function drawEngagement(ctx: SKRSContext2D, data: ReturnType<typeof postEngagement>,
+    color: string, x: number, y: number, width: number) {
+    const {time, views, values, detail} = data;
     const size = 22;
     const last = x + width - size;
-    const step = (width - 3 * size - 24) / 3;
+    const step = detail ? (width - size - 8) / 4 : (width - 3 * size - 24) / 3;
     ctx.save();
-    ctx.fillStyle = ctx.strokeStyle = color;
-    ctx.font = '18px "Liberation Sans"';
     ctx.letterSpacing = '0px';
-    for (const [i, path] of icons.entries()) {
-        const left = i < 3 ? x + i * step : last - (5 - i) * (size + 12);
+    if (detail) {
+        if (data.showTime) {
+            const stamp = time + (time && views != null ? ' · ' : '');
+            ctx.font = '15px "Liberation Sans"';
+            ctx.fillStyle = color;
+            ctx.fillText(stamp, x, y + 31);
+            if (views != null) {
+                const left = x + ctx.measureText(stamp).width;
+                const value = count.format(views);
+                ctx.font = 'bold 15px "Liberation Sans"';
+                ctx.fillStyle = '#e7e9ea';
+                ctx.fillText(value, left, y + 31);
+                const label = left + ctx.measureText(value).width;
+                ctx.font = '15px "Liberation Sans"';
+                ctx.fillStyle = color;
+                ctx.fillText(views === 1 ? ' View' : ' Views', label, y + 31);
+            }
+            y += timeHeight;
+        }
+        ctx.fillStyle = '#2f3336';
+        ctx.fillRect(x, y, width, 1);
+        ctx.fillRect(x, y + actionsHeight - 1, width, 1);
+        y += (actionsHeight - 20) / 2;
+    }
+    ctx.fillStyle = ctx.strokeStyle = color;
+    ctx.font = detail ? '13px "Liberation Sans"' : '18px "Liberation Sans"';
+    for (const [i, path] of (detail ? detailIcons : icons).entries()) {
+        const left = detail ? x + 4 + i * step
+            : i < 3 ? x + i * step : last - (5 - i) * (size + 12);
         drawIcon(ctx, path, left, y + (20 - size) / 2, size);
-        const value = values[i];
-        if (value && Number.isSafeInteger(value) && value > 0) ctx.fillText(count.format(value), left + size + 4, y + 16);
+        const value = (detail || i < 3) && values[i];
+        if (value) ctx.fillText(count.format(value), left + size + 4, y + (detail ? 15 : 16));
     }
     ctx.restore();
 }

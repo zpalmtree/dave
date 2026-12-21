@@ -39,7 +39,13 @@ function fixture(sample) {
     if (sample.key==='reply-spoiler') main.parent.possibly_sensitive=true;
   }
   main.author.verification = {verified:true,type:'individual'};
-  if (sample.key==='link-photo' || sample.key==='photo-link') {
+  if (sample.key==='quoted-note' || sample.key==='quoted-list') {
+    main.quote.is_note_tweet=true;
+    main.quote.author.verification={verified:true,type:'individual'};
+    main.quote.created_timestamp=now-13*3600;
+    main.quotes=12;
+  }
+  if (['link-photo','photo-link','quoted-note'].includes(sample.key)) {
     const source=sample.key==='link-photo' ? main : main.quote;
     source.card={url:'https://www.example.org/trails/news/lake-trail-update',title:'Lake trail update',
       image:{url:'https://pbs.twimg.com/card_img/123/report?format=png&name=800x419'}};

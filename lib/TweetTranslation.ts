@@ -110,10 +110,12 @@ interface Post {
     author?: { id?: string; name?: string; screen_name?: string; avatar_url?: string; verification?: Verification; blocking?: boolean };
     replies?: number;
     reposts?: number;
+    quotes?: number;
     likes?: number;
     bookmarks?: number;
     views?: number;
     created_timestamp?: number;
+    is_note_tweet?: boolean;
     quote?: Post;
     replying_to?: { status?: string } | null;
     reposted_by?: unknown;
@@ -164,6 +166,10 @@ interface VisualToken {
     space: boolean;
 }
 
+function columnWidth(segment: string) {
+    return ZERO_WIDTH.test(segment) ? 0 : WIDE_GRAPHEME.test(segment) ? 2 : 1;
+}
+
 function tokenizeLine(line: string, escaped = true): VisualToken[] {
     const tokens: VisualToken[] = [];
     let i = 0;
@@ -177,8 +183,7 @@ function tokenizeLine(line: string, escaped = true): VisualToken[] {
         const chunk = line.slice(i, nextSlash === -1 ? line.length : nextSlash);
         if (chunk) {
             for (const { segment } of graphemes.segment(chunk)) {
-                const cols = ZERO_WIDTH.test(segment) ? 0 : WIDE_GRAPHEME.test(segment) ? 2 : 1;
-                tokens.push({ text: segment, cols, space: /^\s+$/.test(segment) });
+                tokens.push({ text: segment, cols: columnWidth(segment), space: /^\s+$/.test(segment) });
             }
             i += chunk.length;
         } else {
@@ -953,6 +958,33 @@ function photoQuoteLink(parts: PostPart[], sections: {media: Media[]; fallback: 
     if (link) return {index, link};
 }
 
+// FxTwitter expands a quoted long post, including the site banner for a
+// link at the end. X shows only the opening text inside the quote. Bound it
+// before measuring the pair so it can't crowd out the linked author's text.
+function quotedNotePreview([main, quote]: PostPart[]) {
+    if (!quote || quote.innerQuote || main.post.replying_to || main.post.article || hasMedia(main.post)) return;
+    const { post, imageText } = quote;
+    if (!imageText || post.article || postMedia(post).length || post.media?.external || post.media?.broadcast) return;
+    // Some responses lack the flag. Only infer a long post in that case
+    // when a link card accompanies more than a normal post's worth of text.
+    if (!(post.is_note_tweet ?? post.card)) return;
+    let width = 0;
+    let end = 0;
+    for (const { segment } of graphemes.segment(imageText)) {
+        width += columnWidth(segment);
+        if (width > 280) {
+            const prefix = imageText.slice(0, end);
+            // Back up within a word, but keep complete emoji, punctuation
+            // and text in scripts that do not use spaces between words.
+            const inWord = /^[\p{L}\p{N}]/u.test(segment) && !WIDE_GRAPHEME.test(segment);
+            return (inWord ? prefix.replace(/\s+[\p{L}\p{N}\p{M}’'-]{1,30}$/u, '') : prefix).trimEnd();
+        }
+        end += segment.length;
+    }
+    // A translation can be shorter than the original long post.
+    return post.is_note_tweet ? imageText : undefined;
+}
+
 // Translation preserves the paragraphs of the author's post followed by the
 // article preview. The cover belongs between those two sets of paragraphs.
 function splitArticle(part: PostPart, media: Media[]) {
@@ -1019,7 +1051,7 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         const post = parts[0].post;
         const section = (part: PostPart) => {
             const { user, name, postUrl, avatar, media, fallback } = postDetails(part.post);
-            const { replies, reposts, likes, bookmarks, views } = part.post;
+            const { replies, reposts, quotes, likes, bookmarks, views } = part.post;
             const story = black && !post.replying_to?.status && splitArticle(part, media);
             const caption: Caption = {
                 name, handle: user === 'i' ? '' : user, avatar, quoted: part.quoted,
@@ -1029,11 +1061,16 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
                     ? part.post.community_note.text.trim() : undefined,
                 created: part.post.created_timestamp, verification: part.post.author?.verification,
                 // One set of counts belongs to the outer post, regardless of where its media plays.
-                engagement: part.quoted ? undefined : { replies, reposts, likes, bookmarks, views },
+                engagement: part.quoted ? undefined : { replies, reposts, quotes, likes, bookmarks, views },
             };
             return { caption, media, postUrl, fallback };
         };
         const sections = parts.map(section);
+        const notePreview = black && quotedNotePreview(parts);
+        if (notePreview) {
+            sections[1].caption.text = notePreview;
+            sections[1].media = [];
+        }
         const inner = parts[1]?.innerQuote;
         if (inner) {
             const { caption, media } = section(inner);
@@ -1112,7 +1149,7 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         let whole = detail;
         if (!whole && !nativeText && quote && (singleClip || (!parent.media.length && (black || !quote.media.length)))) {
             // Keep the two authors together, even for a video-only post.
-            whole = await renderTweetCaption(display[0], captionOptions, display[1], before);
+            whole = await renderTweetCaption(display[0], { ...captionOptions, postDetail: !!notePreview }, display[1], before);
         }
         const [images, innerImage, contextImage] = await Promise.all([
             whole ? [whole] : Promise.all(display.map((caption, i) =>

@@ -1,7 +1,7 @@
 import { createCanvas, loadImage, Path2D, type Canvas, type Image, type SKRSContext2D } from 'canvas';
 import fetch from 'node-fetch';
 import {
-    badge, drawEngagement, describeEngagement, timelineDate, type Verification, type Engagement,
+    badge, drawEngagement, drawPostMenu, postEngagement, timelineDate, type Verification, type Engagement,
 } from './TweetTimeline.js';
 
 export const colors = {
@@ -25,7 +25,7 @@ const Segmenter = (Intl as unknown as {
 const graphemes = new Segmenter('en', {granularity:'grapheme'});
 export const font = (px: number, bold = false) => (bold ? 'bold ' : '') + px + 'px "Liberation Sans", "Noto Color Emoji", "IPAGothic", "WenQuanYi Zen Hei", "DejaVu Sans"';
 
-export function lines(ctx: SKRSContext2D, text: string, width: number, indents?: number[]) {
+export function lines(ctx: SKRSContext2D, text: string, width: number, indents?: number[], balance = true) {
     if (!text) return [];
     const out: string[] = [];
     for (const paragraph of text.split('\n')) {
@@ -33,7 +33,7 @@ export function lines(ctx: SKRSContext2D, text: string, width: number, indents?:
         const marker = indents && paragraph.match(/^(?:[→•▪*-]|\d{1,3}[.)]) (?=\S)/u)?.[0];
         if (marker) {
             const indent = ctx.measureText(marker).width;
-            const item = lines(ctx, paragraph.slice(marker.length), width - indent);
+            const item = lines(ctx, paragraph.slice(marker.length), width - indent, undefined, balance);
             item[0] = marker + item[0];
             for (let i = 1; i < item.length; i++) indents[out.length + i] = indent;
             out.push(...item);
@@ -58,7 +58,7 @@ export function lines(ctx: SKRSContext2D, text: string, width: number, indents?:
         // Keep a final word or emoji with its neighbor. Only move a word
         // across a soft wrap, never across the author's line breaks.
         line = line.trimEnd();
-        if (out.length > first && /^\S+$/u.test(line)) {
+        if (balance && out.length > first && /^\S+$/u.test(line)) {
             const tail = out.at(-1)?.match(/^(\S.*\s\S+)\s+(\S+)$/u);
             if (tail && ctx.measureText(tail[2] + ' ' + line).width <= width) {
                 out[out.length - 1] = tail[1];
@@ -84,6 +84,7 @@ export type PhotoSize = 'small' | 'medium' | 'large';
 export interface CaptionOptions {
     theme?: keyof typeof colors;
     videoFrame?: boolean;
+    postDetail?: boolean;
     allowExcerpt?: boolean;
     descriptions?: boolean;
     avatar?: (url: string) => Promise<Image | null>;
@@ -138,6 +139,10 @@ const timelineWidth = 598, compactWidth = 482, column = 64, rightPad = 16;
 const captionPixels = 1024;
 const postType = { size: 24, lead: 31 };
 const videoType = { size: 27, lead: 34 };
+// The full-width X post page stacks the name and handle, then starts the
+// body below the avatar. Inside the quote the byline stays on one line.
+const detailPost = { size: 17, lead: 24, top: 12, header: 54 };
+const detailQuote = { size: 15, lead: 20, top: 13, header: 28 };
 // Leave the author's paragraphs readable alongside a full-width article cover.
 const articleType = { size: 28, lead: 32 };
 const noteSize = 21, noteLead = 27, translationLead = 26;
@@ -191,15 +196,15 @@ function photoGrid<Photo extends Dimensions>(images: Photo[], available: number,
     return { tiles, width, height, scale: 1 };
 }
 
-function excerpt(ctx: SKRSContext2D, text: string, width: number, limit: number, indents?: number[]) {
-    const rows = lines(ctx, text, width, indents);
+function excerpt(ctx: SKRSContext2D, text: string, width: number, limit: number, indents?: number[], balance = true) {
+    const rows = lines(ctx, text, width, indents, balance);
     if (rows.length <= limit) return rows;
     rows.length = limit;
     while (rows.length && !rows.at(-1)) rows.pop();
     if (!rows.length) return ['…'];
     // Prefer a complete thought when the last visible row starts another sentence.
     const last = rows[rows.length - 1];
-    const sentence = last.match(/^(.+[.!?。！？]["”']?)\s+\S/u);
+    const sentence = balance && last.match(/^(.+[.!?。！？]["”']?)\s+\S/u);
     const available = width - (indents?.[rows.length - 1] ?? 0);
     let end = sentence ? sentence[1] + ' ' : last;
     // Keep a whole word before the ellipsis when a wrapped row is full.
@@ -226,7 +231,7 @@ function innerLayout(ctx: SKRSContext2D, part: InnerQuote, left: number, right: 
     const height = start + Math.max(part.thumbnail ? 64 : 0, body.length * postType.lead) + 4;
     const alt = ['Quoting ' + [part.name, part.handle && '@' + part.handle].filter(Boolean).join(' '),
         translation, ...body].filter(Boolean).join('\n');
-    return {part, left, inset, right, avatarSize, top: 0, fullWidth: false, translation, start, body, textX, height, alt};
+    return {part, left, inset, right, avatarSize, top: 0, fullWidth: false, detail: false, translation, start, body, textX, height, alt};
 }
 
 function articleLayout(ctx: SKRSContext2D, article: NonNullable<Caption['article']>, width: number) {
@@ -247,16 +252,18 @@ function layout<Photo extends Dimensions>(ctx: SKRSContext2D, part: Caption<Phot
     const timeline = options.theme === 'dark';
     const { quoted } = part;
     const width = timeline ? timelineWidth : compactWidth;
-    const inset = timeline ? (quoted ? column + 13 : column) : (quoted ? 12 : 5);
+    const detail = timeline && options.postDetail ? (quoted ? detailQuote : detailPost) : undefined;
+    const left = detail ? 16 : column;
+    const inset = timeline ? (quoted ? left + 13 : left) : (quoted ? 12 : 5);
     const edge = width - (timeline ? rightPad + (quoted ? 13 : 0) : inset);
     const photos = part.photos ?? [];
     const grid = photoGrid(photos.map(p => p.image), edge - inset, thumbnail);
     const textRight = edge - (thumbnail ? grid.width + 12 : 0);
-    const type = options.articleCard ? articleType : options.videoFrame ? videoType : postType;
+    const type = detail ?? (options.articleCard ? articleType : options.videoFrame ? videoType : postType);
     const size = timeline ? type.size : (quoted ? 14 : 15);
     const lead = timeline ? type.lead : size + 4;
     const avatarSize = timeline ? (quoted ? 24 : 40) : (quoted ? 21 : 26);
-    const top = timeline ? (options.articleCard ? 10 : 13) : (quoted ? 10 : 4);
+    const top = detail?.top ?? (timeline ? (options.articleCard ? 10 : 13) : (quoted ? 10 : 4));
     const textX = fullWidth ? 16 : inset;
     ctx.font = font(size, true);
     const headline = lines(ctx, part.title ?? '', textRight - textX);
@@ -264,15 +271,17 @@ function layout<Photo extends Dimensions>(ctx: SKRSContext2D, part: Caption<Phot
     // Match Chirp's average text advance with the server's sans-serif font.
     ctx.letterSpacing = timeline ? '0.18px' : '0px';
     const indents = timeline ? [] as number[] : undefined;
-    if (part.innerQuote) maxRows = Math.min(maxRows ?? 5, 5);
-    const text = maxRows ? part.text.replace(/\n{2,}/g, ' ') : part.text;
-    const body = maxRows ? excerpt(ctx, text, textRight - textX, maxRows, indents) : lines(ctx, text, textRight - textX, indents);
+    if (part.innerQuote || (detail && quoted)) maxRows = Math.min(maxRows ?? 5, 5);
+    const text = maxRows && !detail ? part.text.replace(/\n{2,}/g, ' ') : part.text;
+    const body = maxRows ? excerpt(ctx, text, textRight - textX, maxRows, indents, !detail)
+        : lines(ctx, text, textRight - textX, indents, !detail);
     ctx.letterSpacing = '0px';
-    const rowHeight = (line: string) => line ? lead : options.articleCard ? 8 : Math.ceil(lead / 2);
+    const rowHeight = (line: string) => line || detail ? lead : options.articleCard ? 8 : Math.ceil(lead / 2);
     const rows = [...headline, ...body];
     const gap = headline.length && body.length ? 4 : 0;
     const translation = part.translatedFrom ? 'Translated from ' + part.translatedFrom : '';
-    const start = timeline ? top + (fullWidth ? avatarSize + 8 : quoted ? 33 : 29) + (translation ? translationLead : 0)
+    const header = detail?.header ?? (fullWidth ? avatarSize + 8 : quoted ? 33 : 29);
+    const start = timeline ? top + header + (translation ? translationLead : 0)
         : top + avatarSize + (rows.length ? 6 : 0);
     const bottom = start + rows.reduce((sum, line) => sum + rowHeight(line), 0) + gap;
     const textEnd = Math.max(top + avatarSize, bottom);
@@ -292,7 +301,7 @@ function layout<Photo extends Dimensions>(ctx: SKRSContext2D, part: Caption<Phot
         ...(article ? ['X Article', photos[0]?.alt, article.title.join(' '), article.summary.join(' ')] : labels),
         inner?.alt].filter(Boolean).join('\n');
     return { part, alt, note, inner, article, translation, inset, size, avatarSize, top, headline, body, rowHeight, gap, start, height, width,
-        right: edge, timeline, grid, photoX, photoY, thumbnail, textX, fullWidth, indents };
+        left, right: edge, timeline, detail: !!detail, grid, photoX, photoY, thumbnail, textX, fullWidth, indents };
 }
 
 const descriptionLimit = 1024;
@@ -422,36 +431,41 @@ const playRadius = 11, playGap = 10;
 
 function timelineByline(ctx: SKRSContext2D, block: RenderBlock | ReturnType<typeof innerLayout>,
     c: typeof colors.dark, {video = false, menu = !block.part.quoted} = {}) {
-    const { part, inset, right, top, fullWidth } = block;
+    const { part, inset, right, top, fullWidth, detail } = block;
     const { name, handle, quoted, verification } = part;
-    const x = quoted && !fullWidth ? inset + 28 : inset;
-    const center = top + (fullWidth ? block.avatarSize / 2 : 13);
-    const date = timelineDate(part.created);
+    const user = name && handle ? '@' + handle : '';
+    const stacked = detail && !quoted;
+    const x = stacked ? inset + 48 : quoted && !fullWidth ? inset + 28 : inset;
+    const center = top + (stacked && user ? 10 : fullWidth || detail ? block.avatarSize / 2 : 13);
+    const date = stacked ? '' : timelineDate(part.created);
     const suffix = date ? ' · ' + date : '';
     const verified = verification?.verified === true;
-    const user = name && handle ? '@' + handle : '';
-    ctx.font = font(21);
+    const metadataFont = font(detail ? 15 : 21);
+    const badgeWidth = detail ? 21 : 25;
+    ctx.font = metadataFont;
     // Reserve room before shortening either name. Keep the icon beside the
     // account, even when the post has no handle or timestamp.
-    const end = right - (menu ? 28 : 0) - (video ? playGap + 2 * playRadius : 0);
-    const baseline = center + 7;
+    const end = right - (stacked ? 56 : menu ? 28 : 0) - (video ? playGap + 2 * playRadius : 0);
+    const baseline = center + (detail ? 5.5 : 7);
     const dateWidth = ctx.measureText(suffix).width;
-    const room = end - x - dateWidth - (verified ? 25 : 0) - 6;
-    const reserve = Math.min(ctx.measureText(user).width, room / 2);
-    ctx.font = font(23, true);
+    const room = end - x - dateWidth - (verified ? badgeWidth : 0) - 6;
+    const reserve = stacked ? 0 : Math.min(ctx.measureText(user).width, room / 2);
+    ctx.font = font(detail ? 15.5 : 23, true);
     ctx.fillStyle = c.ink;
     const display = cut(ctx, name || (handle ? '@' + handle : 'X post'), room - reserve);
     ctx.fillText(display, x, baseline);
     let next = x + ctx.measureText(display).width;
     if (verified) {
-        badge(ctx, next + 4, center, verification.type);
-        next += 25;
+        badge(ctx, next + (detail ? 2 : 4), center, verification.type);
+        next += badgeWidth;
     }
-    ctx.font = font(21);
+    if (stacked) drawPostMenu(ctx, right, center, c.ink);
+    ctx.font = metadataFont;
     ctx.fillStyle = c.quiet;
-    if (user) next += 6;
+    if (stacked) next = x;
+    else if (user) next += detail ? 4 : 6;
     const metadata = cut(ctx, user, end - next - dateWidth) + suffix;
-    ctx.fillText(metadata, next, baseline);
+    ctx.fillText(metadata, next, baseline + (stacked ? 20 : 0));
     if (video) {
         ctx.save();
         ctx.translate(next + ctx.measureText(metadata).width + playGap + playRadius, center);
@@ -470,7 +484,7 @@ function timelineByline(ctx: SKRSContext2D, block: RenderBlock | ReturnType<type
         ctx.lineWidth = 1.35;
         ctx.lineCap = ctx.lineJoin = 'round';
         ctx.stroke(translationIcon);
-        ctx.font = font(20);
+        ctx.font = font(detail ? 15 : 20);
         ctx.fillText(cut(ctx, block.translation, right - left - 21), 21, 14);
         ctx.restore();
     }
@@ -561,7 +575,7 @@ function draw(ctx: SKRSContext2D, block: RenderBlock, [avatar, innerAvatar]: (Im
     const { quoted, name, handle } = part;
     if (quoted && timeline) {
         ctx.beginPath();
-        ctx.roundRect(column + .5, .5, width - column - rightPad - 1, height - 1, 16);
+        ctx.roundRect(block.left + .5, .5, width - block.left - rightPad - 1, height - 1, 16);
         ctx.strokeStyle = c.edge;
         ctx.stroke();
     } else if (quoted) {
@@ -706,10 +720,11 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     const videoByline = parts.length > 1 ? parts.findIndex(p => p.hasVideo) : -1;
     const compactVideo = part.hasVideo && parts.length === 1;
     const maxHeight = !timeline ? 640 : compactVideo ? 960 : 1500;
-    const engagement = timeline ? part.engagement : undefined;
+    const detail = timeline && !!options.postDetail;
+    const engagement = timeline && part.engagement ? postEngagement(part.engagement, part.created, detail) : undefined;
     const gap = timeline ? 0 : 8;
     const topPad = timeline && part.quoted ? 12 : 0;
-    const bottomPad = timeline && (nested || part.quoted) ? 12 : 0;
+    const bottomPad = timeline && !detail && (nested || part.quoted) ? 12 : 0;
     // Bound the measurement work for very long posts.
     const blocks = parts.map(p => {
         const measured = p.text.length > 4096 ? { ...p, text: p.text.slice(0, 4096) + '…' } : p;
@@ -737,10 +752,10 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
         blocks[1].alt = 'Reply · ' + blocks[1].alt;
     }
     const natural = blocks.reduce((sum, b) => sum + b.height, topPad + bottomPad + (nested ? gap : 0));
-    let height = fitPhotos(blocks, natural, maxHeight - (engagement ? 32 : 0));
+    let height = fitPhotos(blocks, natural, maxHeight - (engagement?.height ?? 0));
     if (height > maxHeight) return null;
-    const showActions = engagement && height + 32 <= maxHeight;
-    if (showActions) height += 32;
+    const showActions = engagement && height + engagement.height <= maxHeight;
+    if (showActions) height += engagement.height;
 
     const descriptions: string[] = [];
     let postIndex = 0;
@@ -749,7 +764,7 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
         descriptions.push(block.alt);
         if (block.note.length) descriptions.push('Community Note\n' + block.part.note);
     }
-    const stats = engagement && describeEngagement(engagement, part.created);
+    const stats = engagement?.description;
     if (stats && descriptions.join('\n\n').length + 1 + stats.length <= descriptionLimit) {
         descriptions[postIndex] += '\n' + stats;
     }
@@ -764,7 +779,7 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
         const canvas = mediaByline(blocks[0], avatars[0][0]);
         return {buffer: await canvas.encode('png'), alt};
     }
-    const c = framed ? videoColors : colors[options.theme ?? 'discord'];
+    const c = detail ? { ...colors.dark, quiet: '#71767b' } : framed ? videoColors : colors[options.theme ?? 'discord'];
     const trimCaption = fullWidth && !!(part.title || part.text || part.note);
     // The native player container already provides outer padding. Remove
     // the redundant margins without changing line wrapping or quote indents.
@@ -798,7 +813,8 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
         ctx.translate(0, block.height + gap);
     }
     if (showActions && engagement) {
-        drawEngagement(ctx, engagement, c.quiet, column, bottomPad, width - column - rightPad);
+        const left = blocks[0].left;
+        drawEngagement(ctx, engagement, c.quiet, left, bottomPad, width - left - rightPad);
     }
     const buffer = await (trimCaption ? trimMediaCaption(canvas) : canvas).encode('png');
     return buffer.length > 8 * 1024 * 1024 ? null : { buffer, alt };

@@ -98,6 +98,26 @@ export async function samples(assets) {
   const albumCaptions = badges.map(id=>'Trail badge '+id);
   return {
     text:[
+      {timelineOnly:true,...example('quoted-note','A full post above a long quote',
+        'The bridge is finally open again. We were the first hikers across this morning, just as the mist was lifting off the river. The new path is a little longer, but it takes you past a waterfall you couldn’t see from the old one. Bring a camera.',[],
+        [
+          'After six months of work, the crew has finished rebuilding the footbridge over Mill Creek. Both banks are open to hikers again.\nThe new bridge is a short walk upstream from the old crossing.\nFollow the blue markers until you reach the wooden steps on the right side of the trail. The path below them is closed while the crew removes the old bridge.',
+          'The new route adds half a mile to the loop. There are benches on the far bank and a place to refill water bottles just beyond the turn for the falls.',
+          'The first stretch of boardwalk can be slippery in the morning. Volunteers will be out this weekend to put down a new surface.',
+          'If you arrive by bus, get off at the mill. Drivers can use the small gravel lot across the road until the lower lot reopens.',
+          'The updated trail map shows the new crossing and both parking areas. You can pick up a printed copy at the visitor center.',
+        ].join('\n\n'),[])},
+      {timelineOnly:true,...example('quoted-list','Five lines from a longer list',
+        'Our plan for Saturday. See you at the mill!',[],
+        [
+          'Here’s the route for our next walk.',
+          '1. Meet at the old mill at nine.',
+          '2. Follow the trail through the birches.',
+          '3. Cross the new footbridge.',
+          '4. Stop at the falls for lunch.',
+          '5. Climb the steps by the lake to the lookout.',
+          '6. Take the lower trail back to the mill. The last bus leaves at four.',
+        ].join('\n'),[])},
       {timelineOnly:true,key:'reply-photos',title:'Portrait and square in one image',post:{
         ...author(ridge,'@fieldnotes I know that cabin. Is the footbridge on the way to the lake open again?',[]),
         quote:{...notes,text:'The long way home.',ids:['trail','cabin'],photos:[trail,cabin],
