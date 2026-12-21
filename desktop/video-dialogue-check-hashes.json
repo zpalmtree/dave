@@ -1,18 +1,40 @@
 {
-  "test_video_gen.py": {
-    "before_sha256": "2b5de1908eb5714b561d863131c28bb72a0044f85ee50e93544660186f08b14b",
-    "after_sha256": "cbb2493f1ac3936f8bf51fd167b4b991aee22315e48534a7cd2c9a1523dc0211"
+  "original": {
+    "test_video_gen.py": {
+      "before": "2b5de1908eb5714b561d863131c28bb72a0044f85ee50e93544660186f08b14b",
+      "previous": "cbb2493f1ac3936f8bf51fd167b4b991aee22315e48534a7cd2c9a1523dc0211",
+      "after": "a5d64c3d1f67ffb88a412f01abeecf318d862e4e9cf016ea9ad0dfebb15db3f3"
+    },
+    "test_video_recovery.py": {
+      "before": "a3f14ce5831160986c260edbbf7d5971008d761151252e3163a29c4998ba6515",
+      "previous": "e67d34b9e2905f4bdd420ae6a8ae221baceef25599f2908e6e703be4a79ddb75",
+      "after": "e67d34b9e2905f4bdd420ae6a8ae221baceef25599f2908e6e703be4a79ddb75"
+    },
+    "video_gen.py": {
+      "before": "d0ce9b225a3b06c76784c5fa3ea133b6841d647de53de2edefb96a75edbd877f",
+      "previous": "c7a44ddf0c5ba6430f323c186830385929610ab04bc2b671e372c3eaca96a3e4",
+      "after": "caaa8c2ee4f961d93700843dff43e45e161f60fe23b9b8ba93509d17d0c96a1c"
+    },
+    "video_recovery.py": {
+      "before": "1abcd3208a18c3c6a74aa2d55ef3ea45e8060236993f531639cd6bce31dc8513",
+      "previous": "60c4877766cd144ed18184ed7ac165cf005550314b0e0180eb9b45548d34f7e6",
+      "after": "60c4877766cd144ed18184ed7ac165cf005550314b0e0180eb9b45548d34f7e6"
+    }
   },
-  "test_video_recovery.py": {
-    "before_sha256": "a3f14ce5831160986c260edbbf7d5971008d761151252e3163a29c4998ba6515",
-    "after_sha256": "e67d34b9e2905f4bdd420ae6a8ae221baceef25599f2908e6e703be4a79ddb75"
+  "four_image_changes": {
+    "test_video_recovery.py": {
+      "before": "8dfd3e834af30a47504475e1d9fb3d806edd549a0dbd267d8a3c30e224c7b8e2",
+      "previous": "1e07c834407bd3ef9d9dc9f029993606486cf1e06c20ccfbacd1cd2d39491117",
+      "after": "1e07c834407bd3ef9d9dc9f029993606486cf1e06c20ccfbacd1cd2d39491117"
+    },
+    "video_gen.py": {
+      "before": "1940649267dc7b221ce4e81e2fb58dfc08c3253ca50408a5723dee01b4efb9fd",
+      "previous": "27c689c0757e1bcd3bdefeb4c45e7ee62fb545bbefe61021b25aa1b311f8b98e",
+      "after": "12ceafba2b2ca55e9d9c10617d69f742c933f2e4a5e7a25923a3e5b4546f3e3d"
+    }
   },
-  "video_gen.py": {
-    "before_sha256": "d0ce9b225a3b06c76784c5fa3ea133b6841d647de53de2edefb96a75edbd877f",
-    "after_sha256": "c7a44ddf0c5ba6430f323c186830385929610ab04bc2b671e372c3eaca96a3e4"
-  },
-  "video_recovery.py": {
-    "before_sha256": "1abcd3208a18c3c6a74aa2d55ef3ea45e8060236993f531639cd6bce31dc8513",
-    "after_sha256": "60c4877766cd144ed18184ed7ac165cf005550314b0e0180eb9b45548d34f7e6"
+  "previous_modules": {
+    "test_video_dialogue_check.py": "89529f7cc5ef106afee4375f8af60cb02fcb40291f5016f0cf1f5694270b0382",
+    "video_dialogue_check.py": "4548b8c543b2c852d4da4a9c98bc54d24b4ddf303ae330d2a3d9cb1a772cc373"
   }
 }

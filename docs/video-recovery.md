@@ -85,16 +85,17 @@ composition, without inheriting a frame-zero crop restriction. Cloud-generated o
 pass through the image generator's own identity and composition repair. Local fallback
 openings with identity references use the bounded check described below.
 
-No model reviews complete rendered scenes. Model review rejected usable videos over
-minor issues and added Sol, Gemini, or local Qwen calls to every scene, so it
-was removed on 2026-09-21. A scene is accepted once its render produces a
-decodable clip. The worker still records each scene's file hash with the broker
-(the video `review` call makes no model request), so final approval can
-require the exact rendered scenes. The worker permits two image attempts per
-recovery pass. A render that produces no valid output is retried once with the
-requested renderer: two render attempts total per scene, across reconnects and
-recovery passes. The worker persists this count and stops before reserving more
-GPU work once it is exhausted.
+The video `review` call records the file hash of each decodable take for
+final approval. It makes no model request. For H3 scenes with English
+dialogue tags, the desktop also [checks the speech locally](../desktop/README.md#h3-dialogue-checks).
+An extra utterance, missing phrase or clipped line can trigger a new seed.
+If the retry fails, scores worse or gives an inconclusive result, the worker
+can reuse the first take after verifying its hash.
+
+The worker permits two image attempts per recovery pass. Invalid outputs
+and speech retries share the same limit of two render attempts per scene
+across reconnects and recovery passes. The worker persists this count and
+stops before reserving more GPU work once it is exhausted.
 
 Broker timing repair and validation use the desktop renderer's dialogue estimate,
 including punctuation pauses, speaker turns, and rapid delivery. A final cut must

@@ -3,8 +3,25 @@
 import argparse
 import hashlib
 import json
-import subprocess
 from pathlib import Path
+import subprocess
+import tempfile
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def revision(directory, hashes):
+    # The four-image opening fix landed separately on the desktop. Keep it
+    # intact and require the generator, recovery and tests to agree as a set.
+    original = hashes['original']
+    actual = {name: digest(directory / name) for name in original}
+    for files in (original, original | hashes['four_image_changes']):
+        for state in ('after', 'previous', 'before'):
+            if all(actual[name] == expected[state] for name, expected in files.items()):
+                return files, state
+    raise SystemExit('Mixed or unexpected desktop revisions; inspect before applying.')
 
 
 def main():
@@ -14,33 +31,36 @@ def main():
     args = parser.parse_args()
     archive = Path(__file__).resolve().parents[1] / 'desktop'
     hashes = json.loads((archive / 'video-dialogue-check-hashes.json').read_text())
-    state = []
-    for name, expected in hashes.items():
-        digest = hashlib.sha256((args.directory / name).read_bytes()).hexdigest()
-        match = next((key for key in ('before', 'after') if digest == expected[key + '_sha256']), None)
-        if match is None:
-            raise SystemExit(f'Unexpected desktop revision: {name}; inspect before applying.')
-        state.append(match)
-    if len(set(state)) != 1:
-        raise SystemExit('Mixed desktop revisions; inspect before applying.')
-    modules = ('test_video_dialogue_check.py', 'video_dialogue_check.py')
-    for name in modules:
+    files, state = revision(args.directory, hashes)
+    modules = hashes['previous_modules']
+    for name, previous in modules.items():
         target = args.directory / name
-        if target.exists() and target.read_bytes() != (archive / name).read_bytes():
+        if target.exists() and digest(target) not in (previous, digest(archive / name)):
             raise SystemExit(f'Unexpected existing {name}; inspect before installing.')
-    patch = str(archive / 'video-dialogue-check.patch')
-    if state[0] == 'before':
-        subprocess.run(['git', 'apply', '--check', patch], cwd=args.directory, check=True)
-    if args.check:
-        print('Desktop dialogue-check patch verified:', state[0])
-        return
-    for name in modules:
-        (args.directory / name).write_bytes((archive / name).read_bytes())
-    if state[0] == 'before':
-        subprocess.run(['git', 'apply', patch], cwd=args.directory, check=True)
-    for name, expected in hashes.items():
-        if hashlib.sha256((args.directory / name).read_bytes()).hexdigest() != expected['after_sha256']:
-            raise SystemExit(f'Post-install verification failed: {name}')
+
+    # Validate the complete upgrade before touching live files, even when
+    # the second patch depends on the first.
+    with tempfile.TemporaryDirectory() as directory:
+        stage = Path(directory)
+        for name in files:
+            (stage / name).write_bytes((args.directory / name).read_bytes())
+        if state == 'before':
+            subprocess.run(['git', 'apply', str(archive / 'video-dialogue-check.patch')], cwd=stage, check=True)
+        if state != 'after':
+            subprocess.run(['git', 'apply', str(archive / 'video-dialogue-language.patch')], cwd=stage, check=True)
+        for name, expected in files.items():
+            if digest(stage / name) != expected['after']:
+                raise SystemExit(f'Pre-install verification failed: {name}')
+        if args.check:
+            print('Desktop dialogue-check patch verified:', state)
+            return
+        for name in [*files, *modules]:
+            source = (archive if name in modules else stage) / name
+            target = args.directory / name
+            if not target.exists() or digest(target) != digest(source):
+                target.write_bytes(source.read_bytes())
+            if digest(target) != digest(source):
+                raise SystemExit(f'Post-install verification failed: {name}')
     print('H3 dialogue check installed and verified. Reload the supervised worker while idle.')
 
 
