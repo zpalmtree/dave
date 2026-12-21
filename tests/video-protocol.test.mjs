@@ -2070,6 +2070,15 @@ test('dialogue language keeps only the language name', () => {
     }
 });
 
+test('the planner picks a single language tag even for bilingual dialogue', () => {
+    const dialogue = VIDEO_PLAN_SCHEMA.properties.segments.items.properties.shots.items.properties.dialogue.items;
+    for (const instruction of [dialogue.properties.language.description, VIDEO_PLANNER_INSTRUCTIONS]) {
+        assert.match(instruction, /one language name per line/i);
+        assert.match(instruction, /keep all words in their original languages/i);
+        assert.doesNotMatch(instruction, /Spanish-English code-switching/i);
+    }
+});
+
 test('best-effort compiler strips fidelity notes from dialogue.language', () => {
     const plan = frontierPlan([{
         speaker_id: 'OALGO',

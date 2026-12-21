@@ -1,0 +1,91 @@
+--- a/video_gen.py
++++ b/video_gen.py
+@@ -3770,25 +3770,27 @@
+     return candidate
+ 
+ 
+-def dialogue_language(text: str) -> str:
++def dialogue_language(text: str, *, single: bool = False) -> str:
+     normalized = " " + re.sub(
+         r"[^\wáéíóúüñ]+", " ", text.casefold(), flags=re.UNICODE
+     ) + " "
+-    has_spanish = bool(re.search(
++    spanish = re.findall(
+         r"\b(?:ahora|aquí|callados?|como|cuando|donde|el|ella|en|estos?|la|llegó|los|"
+         r"mientras|mi|mis|no\s+mames|pero|por|porque|que|qued[ao]n|se|una?|y|yo)\b",
+         normalized,
+         flags=re.IGNORECASE,
+-    ))
+-    has_english = bool(re.search(
++    )
++    english = re.findall(
+         r"\b(?:a|and|are|be|do|for|how|i|in|is|it|need|now|of|the|these|to|we|what|"
+         r"when|where|why|will|with|won't|you)\b",
+         normalized,
+         flags=re.IGNORECASE,
+-    ))
+-    if has_spanish and has_english:
++    )
++    if single:
++        return "Spanish" if len(spanish) > len(english) else "English"
++    if spanish and english:
+         return "Spanish-English code-switching"
+-    return "Spanish" if has_spanish else "English"
++    return "Spanish" if spanish else "English"
+ 
+ 
+ def preserve_direct_utterance_dialogue(
+@@ -5575,6 +5577,18 @@
+     return music
+ 
+ 
++def h3_dialogue_language(line: dict[str, Any]) -> str:
++    """Use one language inside <d>, even for mixed labels in saved and local plans."""
++    language = normalized_language(line.get("language"))
++    tokens = re.findall(r"[a-z]+", language.casefold())
++    names = [LANGUAGE_ALIASES[token] for token in tokens if token in LANGUAGE_ALIASES]
++    if "spanglish" in tokens or set(names) == {"English", "Spanish"}:
++        return dialogue_language(rendered_dialogue_text(line), single=True)
++    if len(names) > 1 or re.search(r"\bcode[- ]?switch", language, re.I):
++        return names[0] if names else "English"
++    return language
++
++
+ def shot_dialogue_h3(shot: dict[str, Any], speaker_map: dict[str, str]) -> str:
+     # H3 can voice prose between <d> tags. Keep performance notes ahead of
+     # the first line and only speaker bindings and speech in the turn list.
+@@ -5602,7 +5616,7 @@
+                 voices.add(speaker)
+             notes.append(f"Line {index + 1} ({speaker}): {delivery.rstrip('.')}.")
+         lines.append(
+-            f"{binding} says: <d>[{normalized_language(line['language'])}] {rendered_dialogue_text(line)}</d>"
++            f"{binding} says: <d>[{h3_dialogue_language(line)}] {rendered_dialogue_text(line)}</d>"
+         )
+     return " ".join(notes + lines)
+ 
+--- a/test_video_gen.py
++++ b/test_video_gen.py
+@@ -3764,6 +3764,23 @@
+         self.assertIn("<d>[English] ok nn time to rv the mind of astra</d>", prompt)
+         self.assertNotIn("as written", prompt)
+ 
++    def test_h3_mixed_language_tags_follow_each_line_without_changing_the_words(self):
++        for label in ("Spanish-English code-switching", "English/Spanish", "Spanglish"):
++            with self.subTest(label=label):
++                segment = sample_plan("That's it? Just walk to a gate?")["segments"][0]
++                lines = segment["shots"][0]["dialogue"]
++                lines[0]["language"] = label
++                lines.extend({**lines[0], "text": text} for text in (
++                    "No mames wey, easiest trip of my life.",
++                    "Pero yo quiero mi dinero ahora, man.",
++                ))
++                prompt = video_gen.compile_h3_prompt(segment, False)
++                self.assertNotIn(label, prompt)
++                self.assertEqual(prompt.count("<d>"), 3)
++                for line, name in zip(lines, ("English", "English", "Spanish")):
++                    self.assertIn(f"<d>[{name}] {line['text']}</d>", prompt)
++                    self.assertEqual(line["language"], label)
++
+     def test_h3_strips_dialogue_cues_from_shot_visual_without_touching_props(self):
+         plan = sample_plan("no README neither. if u gotta ask what it does it's not for u.")
+         plan["segments"][0]["shots"][0]["visual"] = (

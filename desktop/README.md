@@ -4,11 +4,19 @@
 
 The H3 compiler puts gestures and effects before the first spoken line of
 each shot. Multi-line shots carry voice and performance directions up front.
-The speaker bindings and dialogue tags retain the planned order and language.
+The planner gives each line a single language name. For older plans and
+local fallbacks tagged as mixed Spanish and English, the H3 compiler counts
+common words in each language to choose the tag for each line. This keeps
+mixing instructions out of the voice track. The speaker order, dialogue
+words and accent directions are preserved.
 
-The recovery worker checks English speech in H3 and fast H3 scenes using
-local CPU transcription and voice activity detection. It skips source audio,
-silent shots without scripted dialogue, mixed-language scenes and LTX.
+The recovery worker checks H3 and fast H3 scenes whose rendered tags are
+all English, including English lines containing Spanish slang. It skips
+source audio, scenes without scripted dialogue, other languages and LTX.
+It compares local CPU transcription with voice activity and word timing.
+If transcription skips a whole utterance, the checker looks for at least
+one second of speech separated from the matched words by 350 ms or more.
+It ignores gaps that could contain script words the transcriber missed.
 An unexpected phrase, missing phrase, silence or speech at a vulnerable clip
 edge can trigger one fresh seed within the existing two-render limit. A
 second attempt can add a full scene's render time. The worker keeps the
@@ -33,10 +41,14 @@ python3 scripts/apply-video-dialogue-check-desktop.py --check
 python3 scripts/apply-video-dialogue-check-desktop.py
 ```
 
+The installer supports the original desktop revision and the subsequent
+four-image opening fix. It checks both fresh installs and upgrades from
+the first dialogue checker in a temporary directory before writing files.
 The Windows worker invokes `/home/zp/.venvs/video-dialogue/bin/python`
 through WSL. Set `VIDEO_DIALOGUE_PYTHON` to override that path. Run
-`test_video_dialogue_check` and `test_video_recovery` with the embedded
-Windows Python. Reload the supervised worker child during an idle dispatch
+`test_video_dialogue_check`, `test_video_recovery` and
+`test_video_gen.CompilerTests.test_h3_mixed_language_tags_follow_each_line_without_changing_the_words`
+with the embedded Windows Python. Reload the supervised worker child during an idle dispatch
 hold and deploy both branches with `scripts/deploy-bots.sh --with-broker`.
 
 ## Silent mouth-motion refinement

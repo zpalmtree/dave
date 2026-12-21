@@ -14,7 +14,28 @@ def words(text: str) -> list[str]:
     return re.findall(r"[^\W_]+", text.casefold().replace("'", "").replace("’", ""))
 
 
-def compare(script: str, heard: str, speech: list[tuple[float, float]], seconds: float) -> dict:
+def unmatched_speech(alignment: difflib.SequenceMatcher, speech: list[tuple[float, float]],
+                     times: list[tuple[float, float]]) -> bool:
+    """Find an isolated utterance the recognizer missed or only partly captured."""
+    # Only inspect gaps between consecutive *matched* words, including the
+    # start and end of the script. A missed Spanish phrase can otherwise look
+    # like an insertion in an English transcription.
+    anchors = {-1: -1, len(alignment.a): len(times)}
+    for a, b, size in alignment.get_matching_blocks():
+        anchors.update((a + offset, b + offset) for offset in range(size))
+    for index, following in anchors.items():
+        if index - 1 not in anchors:
+            continue
+        previous = anchors[index - 1]
+        left = times[previous][1] + 0.35 if previous >= 0 else 0
+        right = times[following][0] - 0.35 if following < len(times) else float('inf')
+        if any(left <= start and end <= right and end - start >= 1.0 for start, end in speech):
+            return True
+    return False
+
+
+def compare(script: str, heard: str, speech: list[tuple[float, float]], seconds: float,
+            times: list[tuple[float, float]] | None = None) -> dict:
     """Tolerate ordinary ASR substitutions. Look for sustained insertions and lost phrases."""
     expected, actual = words(script), words(heard)
     issues = []
@@ -24,10 +45,13 @@ def compare(script: str, heard: str, speech: list[tuple[float, float]], seconds:
         return {'issues': ['silent'], 'penalty': 100} if not actual and len(expected) >= 3 else {}
     if not actual:
         return {}  # Speech is present but recognition was inconclusive.
+    if times and (len(times) != len(actual) or not any(end > start for start, end in times)):
+        times = None
     alignment = difflib.SequenceMatcher(None, expected, actual, autojunk=False)
     matched = sum(block.size for block in alignment.get_matching_blocks())
     extra = missing = 0
-    for op, a, b, c, d in alignment.get_opcodes():
+    edits = alignment.get_opcodes()
+    for op, a, b, c, d in edits:
         if op == 'equal':
             continue
         delta = (d - c) - (b - a)
@@ -35,6 +59,11 @@ def compare(script: str, heard: str, speech: list[tuple[float, float]], seconds:
             extra += delta
         if delta <= -3:
             missing -= delta
+    # A whole utterance may be absent from the transcript even when the
+    # recognizer captured every scripted word. Score it as a short insertion.
+    if (not extra and times and matched >= max(3, len(expected) * 0.6)
+            and unmatched_speech(alignment, speech, times)):
+        extra = 3
     # Require the intended line to be identifiable before calling additions
     # real. Many small spelling changes or a single name mismatch are benign.
     if extra and matched >= len(expected) * 0.6:
@@ -44,7 +73,12 @@ def compare(script: str, heard: str, speech: list[tuple[float, float]], seconds:
     if matched >= min(3, len(expected)):
         if speech[0][0] <= 0.032:
             issues.append('abrupt_start')
-        if seconds - speech[-1][1] <= 0.032 and actual[-1] != expected[-1]:
+        # A completed final word can be spelled differently (e.g. a name).
+        # Keep the original edge check for a missing or truncated phrase.
+        last_op, a, b, c, d = edits[-1]
+        finished_word = (last_op == 'replace' and b - a == d - c == 1
+                         and times and seconds - times[-1][1] > 0.25)
+        if seconds - speech[-1][1] <= 0.032 and actual[-1] != expected[-1] and not finished_word:
             issues.append('abrupt_end')
     # A take with little recognizable speech must not displace a complete
     # fallback just because the recognizer couldn't identify any insertions.
@@ -64,8 +98,12 @@ def analyze(path: Path, script: str) -> dict:
     speech = [(item['start'] / 16000, item['end'] / 16000) for item in intervals]
     model = WhisperModel(str(Path(sys.prefix) / 'model'), device='cpu', compute_type='int8',
                          cpu_threads=4, local_files_only=True)
-    segments, _ = model.transcribe(audio, language='en', beam_size=4, condition_on_previous_text=False)
-    return compare(script, ' '.join(s.text for s in segments), speech, len(audio) / 16000)
+    segments, _ = model.transcribe(audio, language='en', beam_size=4, condition_on_previous_text=False,
+                                   word_timestamps=True)
+    segments = list(segments)
+    times = [(word.start, word.end) for segment in segments for word in segment.words or []
+             for _ in words(word.word)]
+    return compare(script, ' '.join(s.text for s in segments), speech, len(audio) / 16000, times)
 
 
 def check_dialogue(path: Path, segment: dict, renderer: str, source_audio: bool) -> dict:
@@ -76,8 +114,8 @@ def check_dialogue(path: Path, segment: dict, renderer: str, source_audio: bool)
     if not lines:
         return {}
     try:
-        from video_gen import normalized_language, rendered_dialogue_text
-        if any(normalized_language(line.get('language')).casefold() != 'english' for line in lines):
+        from video_gen import h3_dialogue_language, rendered_dialogue_text
+        if any(h3_dialogue_language(line) != 'English' for line in lines):
             return {}
         script = ' '.join(rendered_dialogue_text(line) for line in lines)
         python = os.getenv('VIDEO_DIALOGUE_PYTHON', '/home/zp/.venvs/video-dialogue/bin/python')
