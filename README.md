@@ -69,8 +69,9 @@ FxTwitter. The local link preview skips translation.
 
 ### X previews in Discord
 
-Both bots render X timeline cards in Discord channels where they can attach files.
-Posts under 24 hours old show their age when the image was generated (for
+Both bots render X cards in Discord channels where they can attach files.
+The repost count includes quote posts. On timeline cards, posts under 24
+hours old show their age when the image was generated (for
 example, `12h`). Older posts show the date in New York time.
 A linked reply includes its immediate parent when available. The bot never walks
 the rest of the thread. When media appears in a separate gallery, the parent,
@@ -91,7 +92,14 @@ asks Discord to hide the original embed as soon as it starts the lookup. If
 delivery fails, it asks Discord to restore any embed it hid. The bot leaves
 previously suppressed embeds alone.
 
-Text-only cards show up to 30 wrapped lines before switching to an excerpt.
+When a text post directly quotes a [long-form X post](http://localhost:4199/?set=text#quoted-note),
+the bot uses X’s full-width post layout. The quote shows up to five lines
+from its opening 280 weighted characters. A website banner from later in the
+quote stays out of the image. The linked post keeps its own caption, with
+the New York posting time, views and engagement below the quote. Open the
+image to zoom in or follow the original X link to read the complete quote.
+
+Other text-only cards show up to 30 wrapped lines before switching to an excerpt.
 Cards with photos can switch earlier when they exceed
 20 lines and 800 layout pixels in height. Excerpts show up to 14 lines for
 a single post or share 12 across authors, giving the longer author any

@@ -104,8 +104,8 @@ dialog .arrows span{font-size:13px}
 #source .gallery{background:#2e2f35}
 #viewer .canvas{max-height:calc(90dvh - 72px);overflow:auto;background:#191b20;overscroll-behavior:contain}
 #viewer img{max-height:calc(90dvh - 72px);object-fit:contain}
-#viewer .album img{cursor:zoom-in}
-#viewer .album:not(.zoom) img{width:auto;max-width:100%;margin:auto}
+#viewer .zoomable img{cursor:zoom-in}
+#viewer .zoomable:not(.zoom) img{width:auto;max-width:100%;margin:auto}
 #viewer .zoom img{width:auto;max-height:none;cursor:zoom-out}
 main.single{grid-template-columns:minmax(0,624px)}
 main.text{grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr))}
@@ -170,12 +170,13 @@ viewer.onclose=()=>{
 function openImage(images,position) {
   current=images;
   index=(position+images.length)%images.length;
-  const {src,alt,name,album}=images[index];
+  const {src,alt,name,album,caption}=images[index];
   const canvas=find('#viewer .canvas');
   const zoom=find('#zoom');
-  canvas.className=album?'canvas album':'canvas';
+  const zoomable=album || caption;
+  canvas.className=zoomable?'canvas zoomable':'canvas';
   canvas.scrollTo(0,0);
-  zoom.hidden=!album;
+  zoom.hidden=!zoomable;
   zoom.textContent='Zoom in';
   function magnify(e) {
     const img=find('#viewer img');
@@ -187,7 +188,7 @@ function openImage(images,position) {
     if(active) canvas.scrollTo(img.width*x-canvas.clientWidth/2,img.height*y-canvas.clientHeight/2);
   }
   zoom.onclick=()=>magnify();
-  find('#viewer img').onclick=album?magnify:null;
+  find('#viewer img').onclick=zoomable?magnify:null;
   find('#viewer img').src=src;
   find('#viewer img').alt=alt;
   find('#viewer a').href=src;
@@ -353,7 +354,7 @@ function renderParts(card,components,sample) {
       renderParts(frame,part.components,sample);
     } else if(part.items?.[0].caption) {
       const item=part.items[0];
-      const entry={src:item.media.url,alt:item.description,name:'caption-'+i+'.png'};
+      const entry={src:item.media.url,alt:item.description,name:'caption-'+i+'.png',caption:theme==='dark' && components.length===1};
       clickable(card,entry,'caption',()=>openImage([entry],0));
     } else if(part.items) {
       gallery(card,part.items);
@@ -406,7 +407,7 @@ if (!flat) {
 }
 if(group==='text' && !comparison) {
   find('main').className='text';
-  find('#intro').textContent=flat?'Select a card to enlarge the whole PNG.':theme==='dark'?'Select the portrait and square to zoom in together. Two square photos open separately.':'Open a caption to zoom in, or use the links below it to read each post separately.';
+  find('#intro').textContent=flat?'Select a card to enlarge the whole PNG.':theme==='dark'?'Long quotes show up to five lines below the original post. Select a card or photo to enlarge it.':'Open a caption to zoom in, or use the links below it to read each post separately.';
   if (!flat && theme==='dark') find('h1').textContent='X posts and replies';
   find('#credit').textContent='Local preview · Sample posts open locally';
 }
