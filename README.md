@@ -73,6 +73,12 @@ Both bots render X cards in Discord channels where they can attach files.
 The repost count includes quote posts. On timeline cards, posts under 24
 hours old show their age when the image was generated (for
 example, `12h`). Older posts show the date in New York time.
+The bot [fits the author name](http://localhost:4199/?set=text#author-name)
+using the width of the lettering, emoji, badge, handle and date. When the
+line gets crowded, the handle moves below the name. A standalone text post
+then shows the time, views and actions below the text. Replies, quotes and
+media keep the date with the handle. Very wide names can use two lines.
+
 A linked reply includes its immediate parent when available. The bot never walks
 the rest of the thread. When media appears in a separate gallery, the parent,
 gallery and reply [share one Discord frame](http://localhost:4199/?set=text#reply-photos).

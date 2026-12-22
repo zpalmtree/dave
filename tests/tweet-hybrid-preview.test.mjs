@@ -3,7 +3,7 @@ import test from 'node:test';
 import {ComponentType, ContainerComponent, MediaGalleryComponent, MessageFlags, TextDisplayComponent} from 'discord.js';
 import {Response} from 'node-fetch';
 import {createCanvas, loadImage} from 'canvas';
-import {font, lines, renderTweetAlbum, renderTweetCaption} from '../dist/TweetCaption.js';
+import {font, lines, needsNativePhotoText, renderTweetAlbum, renderTweetCaption} from '../dist/TweetCaption.js';
 import {attachTweetMedia} from '../dist/TweetMedia.js';
 import {timelineDate} from '../dist/TweetTimeline.js';
 import {discordTweetPreview, tweetLinks, tweetReaderSections} from '../dist/TweetTranslation.js';
@@ -186,7 +186,7 @@ async function cardPixels(result) {
     const ctx=createCanvas(png.width,png.height).getContext('2d');
     ctx.drawImage(png,0,0);
     const scale=png.width/598;
-    return {png,pixel:(x,y)=>Buffer.from(ctx.getImageData(scale*x,scale*y,1,1).data).toString('hex').slice(0,6)};
+    return {png,ctx,pixel:(x,y)=>Buffer.from(ctx.getImageData(scale*x,scale*y,1,1).data).toString('hex').slice(0,6)};
 }
 
 test('timeline post and quote wrap to the right of the avatar',async()=>{
@@ -204,9 +204,78 @@ test('timeline post and quote wrap to the right of the avatar',async()=>{
     assert.equal(pixel(578,175),'ff0000');
 });
 
+test('a crowded author line uses X’s post view with both flags, badge and handle intact',async t=>{
+    const author={name:'Jeremy Stamper 🇨🇦 🇺🇦',screen_name:'jeremymstamper',verification:{verified:true,type:'individual'}};
+    const created=Date.parse('2026-12-21T16:10:00-05:00')/1000;
+    t.mock.method(Date,'now',()=>1000*(created+25*3600));
+    const engagement={replies:124,reposts:98,likes:2000,bookmarks:215,views:182100};
+    const fields={author,created_timestamp:created,...engagement};
+    const result=await preview(fields,undefined,black);
+    assert.match(result.files[0].description,/^Jeremy Stamper 🇨🇦 🇺🇦 @jeremymstamper\n/);
+    const {png,ctx,pixel}=await cardPixels(result);
+    // Stacked header, one normal-size body row, full timestamp and actions.
+    assert.equal(png.height,2*(13+54+31+52+48));
+    assert.equal(pixel(16,150),'2f3336');
+    // A transcript can be complete even when the PNG cuts off the flags.
+    const top=ctx.getImageData(128,24,900,53).data;
+    assert.ok(top.some((r,i)=>i%4===0 && r>200 && top[i+1]<80 && top[i+2]<80)); // Canada
+    assert.ok(top.some((r,i)=>i%4===0 && r>200 && top[i+1]>170 && top[i+2]<80)); // Ukraine
+    assert.ok(Buffer.from(top).includes(Buffer.from('1d9bf0ff','hex')));
+    const second=Buffer.from(ctx.getImageData(128,78,350,46).data);
+    assert.ok(second.includes(Buffer.from('71767bff','hex')));
+    const live=await preview(fields,undefined,{theme:'dark'});
+    assert.ok(live.files[0].attachment.equals(result.files[0].attachment));
+    assert.equal(live.files[0].description,null);
+});
+
+test('the rendered width of the name, handle, badge and date determines when to stack',async()=>{
+    const author={name:'W'.repeat(15),screen_name:'ridge'};
+    const height=async(a,created_timestamp)=>(await cardPixels(await preview({author:a,created_timestamp},undefined,black))).png.height;
+    const single=await height(author);
+    assert.equal(single,2*(86+32));
+    const old=1142974214;
+    assert.equal(await height({...author,name:'i'.repeat(15)},old),single);
+    assert.ok(await height(author,old)>single);
+    assert.ok(await height({...author,screen_name:'wwwwwwwwwwwwwww'})>single);
+    assert.equal(await height({...author,screen_name:'wwwwwwww'}),single);
+    assert.ok(await height({...author,screen_name:'wwwwwwww',verification:{verified:true}})>single);
+});
+
+test('a very wide name wraps before its final flag and keeps the badge on that line',async()=>{
+    // Starting the long word on the second line would lose the flag.
+    const name='A '+'W'.repeat(43)+' 🇨🇦';
+    const author={name,screen_name:'wildlife',verification:{verified:true}};
+    const result=await preview({author},undefined,black);
+    const {ctx}=await cardPixels(result);
+    const row=y=>Buffer.from(ctx.getImageData(128,y,900,40).data);
+    const badge=Buffer.from('1d9bf0ff','hex');
+    assert.ok(!row(26).includes(badge));
+    const second=row(66);
+    assert.ok(second.some((r,i)=>i%4===0 && r>200 && second[i+1]<80 && second[i+2]<80));
+    assert.ok(second.includes(badge));
+    assert.ok(row(106).includes(Buffer.from('71767bff','hex')));
+    assert.equal(result.files[0].description,name+' @wildlife\n'+main.text);
+});
+
+test('nested quotes, video icons and photo sizing reserve space for the extra author row',async()=>{
+    const short={name:'Ridge',handle:'wwwwwwww',text:'The river.',quoted:false};
+    const wide={...short,name:'W'.repeat(15)};
+    const height=async(...args)=>(await loadImage((await renderTweetCaption(...args)).buffer)).height;
+    // The same author fits inline on the main post, but not next to a play icon.
+    const reply=await height(wide,black,undefined,short);
+    assert.equal(await height({...wide,hasVideo:true},black,undefined,short),reply+2*24);
+    const quote=author=>({...author,quoted:true,translatedFrom:'French'});
+    const thread=author=>height(short,black,{...quote(author),innerQuote:quote(author)});
+    assert.equal(await thread(wide),await thread(short)+2*2*24);
+    const gallery=caption=>needsNativePhotoText([{caption,media:[{width:518,height:460}]}]);
+    assert.equal(gallery({...wide,engagement:{}}),false);
+    assert.equal(gallery({...wide,engagement:{},verification:{verified:true}}),true);
+});
+
 test('body text on image cards stays legible after fitting the PNG into a phone message column',async()=>{
     // Measure capital letters at chat width, independent of the PNG's device scale.
-    for (const [width,fields] of [[356,{}],[324,{replying_to:{status:'999'},media:{all:[video]}}]]) {
+    for (const [width,fields] of [[356,{}],[356,{author:{name:'W'.repeat(18),screen_name:'wildlife'}}],
+        [324,{replying_to:{status:'999'},media:{all:[video]}}]]) {
         const result=await preview({text:'H\nH',...fields},undefined,{theme:'dark'});
         const png=await loadImage(result.files[0].attachment);
         const height=Math.round(png.height*width/png.width);
@@ -1405,6 +1474,7 @@ test('quoted headers preserve the entire byline width and translation alignment'
         const result=await renderTweetCaption({...author,quoted},{theme:'dark',videoFrame:true});
         return loadImage(result.buffer);
     }));
+    assert.equal(parent.height,Math.round((4+2*24+6+26+4)*1.5));
     const ctx=createCanvas(parent.width,parent.height).getContext('2d');
     ctx.drawImage(parent,0,0);
     const pixels=()=>ctx.getImageData(0,0,parent.width,parent.height).data;

@@ -21,6 +21,7 @@ function fixture(sample) {
   const now = Math.floor(Date.now()/1000);
   const reply = sample.key==='reply' || sample.key.startsWith('reply-');
   main.created_timestamp = now - (reply ? 38*60 : 12*3600);
+  if (sample.key==='author-name') main.created_timestamp = now - 36*3600;
   if (main.quote) main.quote.created_timestamp = now - (reply ? 12*3600 : 36*3600);
   if (sample.key==='note' || sample.key==='photo-note') {
     main.quote.community_note={text:'Only the north approach has reopened. The south entrance remains closed while the trail crew replaces the steps.'};
@@ -39,6 +40,7 @@ function fixture(sample) {
     if (sample.key==='reply-spoiler') main.parent.possibly_sensitive=true;
   }
   main.author.verification = {verified:true,type:'individual'};
+  if (sample.key==='author-quote') main.quote.author.verification={verified:true,type:'organization'};
   if (sample.key==='quoted-note' || sample.key==='quoted-list') {
     main.quote.is_note_tweet=true;
     main.quote.author.verification={verified:true,type:'individual'};
