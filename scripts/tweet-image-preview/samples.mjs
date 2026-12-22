@@ -35,6 +35,8 @@ export async function samples(assets) {
   const ridge = {name:'Ridge Journal',handle:'ridge',avatar:await avatar('00507')};
   const notes = {name:'Field Notes',handle:'fieldnotes',avatar:await avatar('01496')};
   const scout = {name:'Summit Log',handle:'summitlog',avatar:await avatar('01863')};
+  const walker = {...scout,name:'Jordan Winters 🇨🇦 🇺🇦',handle:'jordanmwinters'};
+  const reserve = {...notes,name:'North Ridge Nature Reserve and Wildlife Observatory',handle:'ridgewildlife'};
   function author(person, text, ids) {
     return {...person,text,ids,photos:ids.map(i=>photos[i]),captions:ids.map(i=>landscapes[i][1])};
   }
@@ -98,6 +100,29 @@ export async function samples(assets) {
   const albumCaptions = badges.map(id=>'Trail badge '+id);
   return {
     text:[
+      {timelineOnly:true,key:'author-name',title:'Full name with two flags',post:author(walker,
+        'We spent a week following this trail through the mountains. The lake was worth every step.',[])},
+      {timelineOnly:true,key:'author-inline',title:'Short name on one line',post:author(ridge,
+        'The trail to the lake is open again. Follow the blue markers from the bridge.',[])},
+      {timelineOnly:true,key:'author-quote',title:'Long name in a translated quote',post:{
+        ...author(ridge,'We saw our first otter there this morning.',[]),
+        quote:{...author(reserve,'The observation deck by the river has reopened.',[]),
+          original:{lang:'fr',text:'La plateforme d’observation au bord de la rivière est de nouveau ouverte.'}},
+      }},
+      {timelineOnly:true,key:'reply-names',title:'Reply with two long names',post:{
+        ...author({...scout,name:'📚 山田太郎の写真日記 ｜ 週末のハイキング 🌳',handle:'taro_walking'},
+          'We took the footpath behind the mill.',[]),
+        quote:author(reserve,'Which way did you come down from the lookout?',[]),
+      }},
+      {timelineOnly:true,key:'author-wrap',title:'Name that needs two lines',post:{
+        ...author({...notes,name:'北海道自然観察センター 北の森と野生動物の調査チーム・活動記録 🦉',handle:'kitano_mori'},
+          'An owl has returned to the beech tree by the pond.',[]),
+        original:{lang:'ja',text:'池のそばのブナの木にフクロウが戻ってきました。'},
+      }},
+      {timelineOnly:true,key:'author-missing',title:'Quoted author without a handle',post:{
+        ...author(scout,'See you all on Saturday.',[]),
+        quote:author({...reserve,handle:''},'Meet the trail crew by the old mill at nine.',[]),
+      }},
       {timelineOnly:true,...example('quoted-note','A full post above a long quote',
         'The bridge is finally open again. We were the first hikers across this morning, just as the mist was lifting off the river. The new path is a little longer, but it takes you past a waterfall you couldn’t see from the old one. Bring a camera.',[],
         [
@@ -319,15 +344,17 @@ export async function samples(assets) {
         'If you get a chance to walk this trail in the morning, take the turn by the old bridge. Here’s why.',[],
         'The view from the north bank.',[])},
       example('film','Video from the main post','The first blooms on the trail.',[],'Where should we look this week?',[]),
-      {timelineOnly:true,...example('reply-clip','Video in a reply',
-        'Just past the bridge. Here’s what to look for.',[],'Where did you see the flowers?',[])},
+      {timelineOnly:true,key:'reply-clip',title:'Video in a reply',post:{
+        ...author(walker,'Just past the bridge. Here’s what to look for.',[]),
+        quote:author(notes,'Where did you see the flowers?',[]),
+      }},
       {timelineOnly:true,key:'self-clip',title:'Quoting an earlier video',post:{
         ...author(ridge,'Same spot, one week ago.',[]),
         quote:author(ridge,'',[]),
       }},
       {timelineOnly:true,key:'no-handle',title:'Quoted author without a handle',post:{
         ...author(ridge,'The first signs of spring.',[]),
-        quote:author({...notes,handle:'',name:'North Ridge Nature Reserve and Wildlife Observatory'},'At the edge of the woods.',[]),
+        quote:author({...reserve,handle:''},'At the edge of the woods.',[]),
       }},
       {timelineOnly:true,...example('untranslated','Video with a quote when translation is unavailable',
         'We spotted one just past the trailhead.',[],'山道上有兔子吗？',[])},
@@ -351,7 +378,7 @@ export async function samples(assets) {
       {timelineOnly:true,key:'solo',title:'Landscape video',post:author(ridge,'We had company at the trailhead.',[])},
       {timelineOnly:true,key:'silent',title:'Video without a caption',post:author(ridge,'',[])},
       {timelineOnly:true,key:'translated-video',title:'Translation with a Community Note',post:{
-        ...author(ridge,'The trail is open again. Look for bluebells by the river.',[]),
+        ...author(reserve,'The trail is open again. Look for bluebells by the river.',[]),
         original:{lang:'es',text:'El sendero ha reabierto. Busca campanillas junto al río.'},
       }},
       {timelineOnly:true,key:'long-video',title:'Long video caption',post:author(ridge,
