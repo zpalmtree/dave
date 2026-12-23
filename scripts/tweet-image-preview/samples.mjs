@@ -65,6 +65,11 @@ export async function samples(assets) {
   const trail = await portrait(1,'trail',236/367);
   const cabin = await portrait(3,'cabin',1);
   const summit = await portrait(2,'summit',1);
+  const ridgeView = await portrait(4,'ridge-view',5/7);
+  const shortPortrait = {
+    ...ridge,text:'The last patch of sun before the clouds rolled over the ridge.',
+    ids:['ridge-view'],photos:[ridgeView],captions:[landscapes[4][1]],
+  };
   const phonePhoto = {ids:['forest'],photos:[forest],captions:[landscapes[1][1]]};
   const scene = photos[2];
   const banner = createCanvas(scene.width,Math.round(scene.width * .4));
@@ -212,6 +217,14 @@ export async function samples(assets) {
         'If you had one morning here, where would you go?',[]),
     ],
     photos:[
+      {timelineOnly:true,key:'short-square',title:'Short caption with a square photo',post:{
+        ...scout,text:'We had the whole ridge to ourselves until the first light hit the trail.',
+        ids:['summit'],photos:[summit],captions:[landscapes[2][1]],
+      }},
+      {timelineOnly:true,key:'short-portrait',title:'Larger text with a portrait photo',post:shortPortrait},
+      {timelineOnly:true,key:'tall-portrait',title:'Selectable text with a tall photo',
+        post:{...notes,text:'The trail after the rain.',...phonePhoto}},
+      {timelineOnly:true,key:'portrait-fallback',title:'Original photo if the preview fails',post:shortPortrait},
       {timelineOnly:true,key:'article',title:'X Article inside a quote',post:{
         ...author(ridge,'One sunny weekend.\n\nOur hiking group:',[]),quote:article,
       }},
