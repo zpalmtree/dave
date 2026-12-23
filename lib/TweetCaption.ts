@@ -90,6 +90,13 @@ export interface CaptionOptions {
     descriptions?: boolean;
     avatar?: (url: string) => Promise<Image | null>;
     photo?: (url: string, size: PhotoSize) => Promise<Image | null>;
+    player?: (id: string) => Promise<LinkPlayer | null>;
+}
+
+// A linked YouTube video. X shows its site, title and a still below the text.
+export interface LinkPlayer {
+    title: string;
+    thumbnail?: Image | null;
 }
 
 export interface Caption<Photo = Image> {
@@ -107,6 +114,7 @@ export interface Caption<Photo = Image> {
     photos?: { image: Photo; alt?: string }[];
     article?: { title: string; summary: string };
     hasVideo?: boolean;
+    player?: LinkPlayer;
     innerQuote?: InnerQuote;
 }
 
@@ -131,6 +139,28 @@ export async function loadPostPhoto(url: string, size: PhotoSize = 'large'): Pro
     const response = await fetch(src.href, { redirect: 'error', size: 5 * 1024 * 1024, signal: AbortSignal.timeout(4000) });
     if (!response.ok || !/^image\/(png|jpeg|webp)\b/i.test(response.headers.get('content-type') || '')) return null;
     return loadImage(await response.buffer());
+}
+
+// FxTwitter supplies the video's address but not its title. The caller
+// validates the video ID. A missing still leaves room for the play button.
+export async function loadYouTube(id: string): Promise<LinkPlayer | null> {
+    const get = (url: string, size: number) => fetch(url, { redirect: 'error', size, signal: AbortSignal.timeout(2400) });
+    const still = async (name: string) => {
+        const response = await get(`https://i.ytimg.com/vi/${id}/${name}.jpg`, 2 * 1024 * 1024);
+        return response.ok ? loadImage(await response.buffer()) : null;
+    };
+    const details = async () => {
+        const url = encodeURIComponent('https://www.youtube.com/watch?v=' + id);
+        const response = await get('https://www.youtube.com/oembed?format=json&url=' + url, 64 * 1024);
+        const title = response.ok ? (await response.json())?.title : '';
+        return typeof title === 'string' ? title.replace(/\s+/g, ' ').trim() : '';
+    };
+    const [title, thumbnail] = await Promise.all([
+        details().catch(() => ''),
+        // Older and low-resolution uploads don't have the largest still.
+        still('maxresdefault').catch(() => null).then(image => image ?? still('mqdefault')).catch(() => null),
+    ]);
+    return title ? { title, thumbnail } : null;
 }
 
 // Discord scales the entire attachment to the message column. At a phone
@@ -329,6 +359,13 @@ function articleLayout(ctx: SKRSContext2D, article: NonNullable<Caption['article
     return { title, summary, rows, height: 8 + title.length * 30 + (summary.length ? 4 + summary.length * 27 : 0) };
 }
 
+const playerHeight = 120;
+function playerLayout(ctx: SKRSContext2D, player: LinkPlayer, width: number) {
+    const textX = playerHeight + 16;
+    ctx.font = font(22);
+    return { ...player, width, textX, rows: excerpt(ctx, player.title.slice(0, 512), width - textX - 14, 3) };
+}
+
 type LayoutOptions = CaptionOptions & {
     articleCard?: boolean; videoByline?: boolean; standalone?: boolean;
     photoStyle?: typeof photoStyles[number];
@@ -383,7 +420,9 @@ function layout<Photo extends Dimensions>(ctx: SKRSContext2D, part: Caption<Phot
     const note = lines(ctx, part.note ?? '', edge - textX);
     const inner = part.innerQuote && innerLayout(ctx, part.innerQuote, inset, edge);
     const article = part.article && articleLayout(ctx, part.article, edge - inset);
-    const height = contentHeight + (article?.height ?? 0) + noteHeight(note) + (inner ? inner.height + 8 : 0);
+    const player = part.player && playerLayout(ctx, part.player, edge - inset);
+    const height = contentHeight + (article?.height ?? 0) + noteHeight(note) + (inner ? inner.height + 8 : 0)
+        + (player ? 12 + playerHeight : 0);
     const photoY = thumbnail ? Math.round((start + contentHeight - top - grid.height) / 2) : textEnd + 12;
     const photoX = thumbnail ? edge - grid.width : inset;
     const author = [part.name, part.handle && '@' + part.handle].filter(Boolean).join(' ') || 'X post';
@@ -391,8 +430,8 @@ function layout<Photo extends Dimensions>(ctx: SKRSContext2D, part: Caption<Phot
     const attribution = (quoted ? 'Quoting ' : '') + author;
     const alt = [attribution, part.hasVideo && 'Video', translation, part.title, maxRows ? body.join('\n') : part.text,
         ...(article ? ['X Article', photos[0]?.alt, article.title.join(' '), article.summary.join(' ')] : labels),
-        inner?.alt].filter(Boolean).join('\n');
-    return { part, alt, note, inner, article, translation, inset, size, avatarSize, top, headline, body, rowHeight, gap, start, height, width,
+        player && 'youtube.com\n' + player.title, inner?.alt].filter(Boolean).join('\n');
+    return { part, alt, note, inner, article, player, playerY: textEnd + 12, translation, inset, size, avatarSize, top, headline, body, rowHeight, gap, start, height, width,
         left, right: edge, timeline, detail: !!detail, byline, grid, photoX, photoY, thumbnail, textX, fullWidth, indents };
 }
 
@@ -513,6 +552,54 @@ function drawArticle(ctx: SKRSContext2D, block: RenderBlock, c: typeof colors.da
         ctx.font = row.font;
         ctx.fillText(row.text, x, bottom + row.y);
     }
+    ctx.restore();
+}
+
+function drawPlayer(ctx: SKRSContext2D, block: RenderBlock, c: typeof colors.dark) {
+    const { player, inset, playerY } = block;
+    if (!player) return;
+    const { width, textX, rows, thumbnail } = player;
+    const size = playerHeight, center = size / 2;
+    ctx.save();
+    ctx.translate(inset, playerY);
+    ctx.letterSpacing = '0px';
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(0, 0, width, size, 16);
+    ctx.clip();
+    ctx.fillStyle = c.edge;
+    ctx.fillRect(0, 0, size, size);
+    if (thumbnail?.width && thumbnail.height) {
+        const crop = Math.min(thumbnail.width, thumbnail.height);
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(thumbnail, (thumbnail.width - crop) / 2, (thumbnail.height - crop) / 2, crop, crop, 0, 0, size, size);
+    }
+    ctx.restore();
+    ctx.beginPath();
+    ctx.arc(center, center, 24, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(0,0,0,.65)';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(center - 7, center - 12);
+    ctx.lineTo(center + 13, center);
+    ctx.lineTo(center - 7, center + 12);
+    ctx.closePath();
+    ctx.fillStyle = '#fff';
+    ctx.fill();
+    ctx.fillStyle = c.edge;
+    ctx.fillRect(size, 0, 1, size);
+    ctx.beginPath();
+    ctx.roundRect(.5, .5, width - 1, size - 1, 16);
+    ctx.strokeStyle = c.edge;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    const top = (size - 25 - rows.length * 27) / 2;
+    ctx.fillStyle = c.quiet;
+    ctx.font = font(19);
+    ctx.fillText('youtube.com', textX, top + 18);
+    ctx.fillStyle = c.ink;
+    ctx.font = font(22);
+    rows.forEach((row, i) => ctx.fillText(row, textX, top + 25 + 21 + i * 27));
     ctx.restore();
 }
 
@@ -725,6 +812,7 @@ function draw(ctx: SKRSContext2D, block: RenderBlock, [avatar, innerAvatar]: (Im
     }
     if (block.grid.height) drawPhotos(ctx, block, c.edge);
     if (block.article) drawArticle(ctx, block, c);
+    if (block.player) drawPlayer(ctx, block, c);
     if (block.inner) {
         ctx.save();
         ctx.translate(0, height - noteHeight(block.note) - block.inner.height - 12);
@@ -873,7 +961,7 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
         Promise.all([getAvatar(options, part.avatar), getAvatar(options, part.innerQuote?.avatar)])));
     const framed = timeline && options.videoFrame;
     if (framed && parts.length === 1 && !part.title && !part.text &&
-        !part.note && !part.photos?.length && !part.innerQuote && !engagement) {
+        !part.note && !part.photos?.length && !part.player && !part.innerQuote && !engagement) {
         const canvas = mediaByline(measure, blocks[0], avatars[0][0]);
         return {buffer: await canvas.encode('png'), alt};
     }

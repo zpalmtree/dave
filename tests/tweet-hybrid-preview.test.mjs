@@ -369,7 +369,7 @@ test('native video captions neutralize mentions, Discord formatting and links, a
         media:{all:[video]},possibly_sensitive:true,lang:'es'};
     const result=await preview(post,async()=>'',{theme:'dark'});
     const [header,body,clip]=playerFrame(result);
-    assert.equal(body.content,'@\u2060everyone \\*\\*bold\\*\\* <\u2060@\u2060123> <\u2060#456>\n\\>>> quote\n\\-# subtext\n- First\n- Second');
+    assert.equal(body.content,'@\u2060everyone \\*\\*bold\\*\\* <\u2060@\u2060123> <\u2060#456>\n\\>>> quote\n\\-# subtext\n- First\n- Second\n[example.org](https://example.org/)');
     assert.deepEqual(result.allowedMentions.parse,[]);
     assert.equal(header.items[0].description,undefined);
     assert.equal(result.files[0].description,null);
@@ -910,7 +910,8 @@ test('two photos stay side by side above a quoted thumbnail with all originals a
         quote:{...quote,media:{all:[third]},card:{url:'https://example.org/map'}},
         created_timestamp:1142974214,views:321},undefined,
         {...black,photo:async(url,size)=>{sizes.push(size);return images[urls.indexOf(url)]}});
-    const {png,pixel}=await cardPixels(result);
+    assert.equal(result.components[1].content,'[example.org/map](https://example.org/map)');
+    const {png,pixel}=await cardPixels({...result,components:result.components.slice(0,1)});
     assert.deepEqual(sizes,['medium','medium','large']);
     assert.equal(pixel(100,170),'ff0000');
     assert.equal(pixel(490,170),'0000ff');
@@ -918,7 +919,7 @@ test('two photos stay side by side above a quoted thumbnail with all originals a
     assert.equal(pixel(500,409),'00ff00');
     assert.equal(pixel(20,png.height/2-32),'000000');
     assert.match(result.files[0].description,/林晓东 @ridge.*321 views.*Quoting Notes.*Trail map/s);
-    assert.doesNotMatch(JSON.stringify(result.components),/example\.org|View post|Open quoted image/);
+    assert.doesNotMatch(JSON.stringify(result.components),/View post|Open quoted image/);
     assert.deepEqual(getImageURLsFromMessage(timelineMessage(result)),urls);
 });
 
@@ -1355,6 +1356,95 @@ const linkCard={
     image:{url:'https://pbs.twimg.com/card_img/123/banner?format=png&name=800x419'},
 };
 
+const youtube=id=>({external:{type:'video',url:'https://www.youtube.com/embed/'+id,width:1280,height:720}});
+const videoTitle='A Winter Walk Around the Lake | Trail Diaries Ep. 1';
+
+test('a YouTube post draws the video card and keeps its address clickable below the image',async()=>{
+    const id='abc-DEF_123', url='https://www.youtube.com/watch?v='+id, ids=[];
+    const thumbnail=await swatch('red');
+    const fields={text:main.text+'\n'+url,media:youtube(id),replies:3};
+    const player=async value=>{ids.push(value);return {title:videoTitle,thumbnail};};
+    const result=await preview(fields,undefined,{...black,player});
+    assert.deepEqual(ids,[id]);
+    assert.deepEqual(result.components.map(c=>c.type),[ComponentType.MediaGallery,ComponentType.TextDisplay]);
+    assert.equal(result.components[1].content,'[youtube.com/watch]('+url+')');
+    assert.ok(result.files[0].description.includes(main.text+'\nyoutube.com\n'+videoTitle));
+    const {png,pixel}=await cardPixels({...result,components:result.components.slice(0,1)});
+    const plain=await cardPixels(await preview({replies:3},undefined,black));
+    assert.equal(png.height-plain.png.height,2*(12+120));
+    const y=plain.png.height/2-32-13+12;
+    assert.equal(pixel(64+20,y+60),'ff0000');
+    assert.equal(pixel(64+58,y+60),'ffffff'); // Play button.
+    assert.equal(pixel(64+130,y+60),'000000');
+    const source=await twitterPostFromMessage(timelineMessage(result),async endpoint=>{
+        assert.ok(endpoint.endsWith('/101'));
+        return response(main);
+    });
+    assert.equal(source.text,main.text);
+
+    // A quoted video uses the same card inside the quote.
+    const quoted=await preview({quote:{...quote,text:quote.text+' '+url,media:youtube(id)}},undefined,{...black,player});
+    assert.match(quoted.files[0].description,/Quoting Notes @notes\nMorning!\nyoutube\.com\nA Winter Walk/);
+    assert.equal(quoted.components.at(-1).content,'[youtube.com/watch]('+url+')');
+});
+
+test('YouTube links survive a failed lookup, and unknown players are never requested',async()=>{
+    const id='abc-DEF_123', url='https://www.youtube.com/watch?v='+id;
+    for(const player of [async()=>null,async()=>{throw new Error('offline');}]) {
+        const result=await preview({media:youtube(id)},undefined,{...black,player});
+        assert.equal(result.files[0].description,'Ridge @ridge\n'+main.text);
+        assert.equal(result.components[1].content,'[youtube.com/watch]('+url+')');
+    }
+    // A short address for the same video isn't repeated.
+    const short=await preview({text:main.text+' https://youtu.be/'+id+'?t=30',media:youtube(id)},undefined,
+        {...black,player:async()=>({title:videoTitle})});
+    assert.equal(short.components[1].content,'[youtu.be/abc-DEF…](https://youtu.be/'+id+'?t=30)');
+    const player=()=>assert.fail('Requested an unsupported player');
+    for(const bad of ['https://www.youtube.com/embed/../../x','https://youtube.com.example.org/embed/'+id,42]) {
+        const result=await preview({media:{external:{url:bad}}},undefined,{...black,player});
+        assert.deepEqual(result.components.map(c=>c.type),[ComponentType.MediaGallery]);
+    }
+    // Uploaded photos take the place of the video card, as they do on X.
+    const photos=await preview({text:main.text+' '+url,media:{...youtube(id),all:[photo]}},undefined,{...black,player});
+    assert.ok(JSON.stringify(photos.components).includes(']('+url+')'));
+    const plain=await preview({media:youtube(id)});
+    assert.ok(JSON.stringify(plain).includes(']('+url+')'));
+});
+
+test('website links removed from a rendered caption stay clickable once, without links back to X',async()=>{
+    const text=main.text+' https://example.org/map, https://t.co/abc https://x.com/notes/status/125 https://example.org/map';
+    const result=await preview({text,quote:{...quote,text:quote.text+' (https://notes.test/sun)'}},undefined,black);
+    assert.deepEqual(result.components.map(c=>c.type),[ComponentType.MediaGallery,ComponentType.TextDisplay]);
+    assert.equal(result.components[1].content,'[example.org/map](https://example.org/map)\n[notes.test/sun](https://notes.test/sun)');
+    const site=await preview({text:main.text+' '+linkCard.url,card:linkCard},undefined,black);
+    const [,banner,link]=playerFrame(site);
+    assert.equal(banner.items[0].media.url,linkCard.image.url);
+    assert.equal(link.content,'[example.org/trails/news/la…]('+linkCard.url+')');
+});
+
+test('a reply keeps links from both posts below their shared image',async()=>{
+    const parent={...quote,text:quote.text+' https://notes.test/sun'};
+    const reply={...main,text:main.text+' https://example.org/map',replying_to:{status:parent.id}};
+    const result=await discordTweetPreview(links,async url=>response(url.endsWith('/101')?reply:parent),undefined,true,black);
+    assert.equal(result.files.length,1);
+    assert.equal(result.components.at(-1).content,'[notes.test/sun](https://notes.test/sun)\n[example.org/map](https://example.org/map)');
+});
+
+test('long links across four posts are kept whole or left out within the Discord limits',async()=>{
+    const batch=tweetLinks([101,102,103,104].map(id=>'https://x.com/ridge/status/'+id).join(' '));
+    const long='https://example.org/'+'a'.repeat(700);
+    const text=[main.text,long,...Array.from({length:8},(_,i)=>'https://example.org/'+i)].join(' ');
+    for(const media of [{},{all:[video]}]) {
+        const result=await discordTweetPreview(batch,async url=>response({...main,id:url.split('/').at(-1),text,media,
+            quote:{...quote,text}}),undefined,true,black);
+        const pieces=result.components.flatMap(c=>[c,...(c.components??[])]);
+        const body=pieces.map(c=>c.content??'').join('');
+        assert.ok(result.files.length && pieces.length<=40 && body.length<=4000);
+        assert.ok(body.split('](https://example.org/').length>=5);
+        for(const [,href] of body.matchAll(/\]\(([^)]*)\)/g)) assert.ok(href===long || /^https:\/\/example\.org\/\d$/.test(href));
+    }
+});
+
 const xArticle={
     title:'The Hidden Trail to the Top of the Falls',
     preview_text:'A small wooden sign marks the turn beside the river. From there, a narrow path climbs through old pine trees to a clearing just above the waterfall.',
@@ -1424,7 +1514,9 @@ test('the long quote layout leaves uploaded photos, players, articles and short 
         assert.ok(playerFrame(result).some(c=>c.items?.[0].media.url.startsWith(item.url)));
     }
     const site=await preview({quote:{...quote,card:linkCard}},undefined,black);
-    assert.equal(playerFrame(site).at(-1).items[0].media.url,linkCard.image.url);
+    const [banner,link]=playerFrame(site).slice(-2);
+    assert.equal(banner.items[0].media.url,linkCard.image.url);
+    assert.equal(link.content,'[example.org/trails/news/la…]('+linkCard.url+')');
     const article=await preview({quote:{...story,article:xArticle}},undefined,black);
     assert.ok(playerFrame(article).some(c=>c.content?.includes(xArticle.title)));
 });

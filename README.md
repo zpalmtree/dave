@@ -141,6 +141,11 @@ busy or the album exceeds the attachment budget, Discord shows the
 originals in its regular gallery. Reply threads, spoilers and mixed-media
 albums keep their usual layouts. Old private gallery buttons still work.
 
+Links to other sites stay clickable below the image or under their author's
+selectable text. For a post with a [YouTube video](http://localhost:4199/?set=text#youtube),
+the bot looks up the title and still on YouTube and draws them in a card like X's.
+If the lookup fails, the link still appears. Long lists of links are cut to five.
+
 When one author shares an external link and the other shares photos, the
 link stays clickable under its author's text. The bot omits the website's
 preview banner so the photo gallery and image replies use the actual photos.

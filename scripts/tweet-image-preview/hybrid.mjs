@@ -47,6 +47,12 @@ function fixture(sample) {
     main.quote.created_timestamp=now-13*3600;
     main.quotes=12;
   }
+  if (sample.key.startsWith('youtube')) {
+    const source=main.quote ?? main;
+    source.text+='\nhttps://www.youtube.com/watch?v=aqz-KE-bpKQ';
+    source.media.external={type:'video',url:'https://www.youtube.com/embed/aqz-KE-bpKQ'};
+  }
+  if (sample.key==='web-links') main.text+=' https://www.example.org/trails/map https://example.org/winter-opening-times';
   if (['link-photo','photo-link','quoted-note'].includes(sample.key)) {
     const source=sample.key==='link-photo' ? main : main.quote;
     source.card={url:'https://www.example.org/trails/news/lake-trail-update',title:'Lake trail update',
@@ -125,6 +131,10 @@ export async function hybridCard({sample, status, theme, assets}) {
       }
     }
     options.avatar = async url => avatars.get(url);
+    options.player = async () => sample.key==='youtube-offline' ? null : {
+      title:'A Winter Walk Around the Lake: Otters, Ice and One Very Old Bridge | Trail Diaries Ep. 1',
+      thumbnail:sample.post.still,
+    };
     options.photo = async url => sample.key.endsWith('-fallback') ? null : photos.get(url.split('?')[0]);
   }
   // Samples exercise translation with fixed answers. Pasted links stay in their original language.

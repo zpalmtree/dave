@@ -128,6 +128,16 @@ export async function samples(assets) {
         ...author(scout,'See you all on Saturday.',[]),
         quote:author({...reserve,handle:''},'Meet the trail crew by the old mill at nine.',[]),
       }},
+      {timelineOnly:true,key:'youtube',title:'YouTube video with a clickable link',post:{...author(ridge,
+        'Our first trail diary is up. 🎬\n\nWe walked the whole lake before the snow came in.',[]),still:photos[3]}},
+      {timelineOnly:true,key:'youtube-quote',title:'YouTube video in a quote',post:{
+        ...author(scout,'Worth it for the otters alone.',[]),still:photos[3],
+        quote:author(ridge,'Our first trail diary is up.',[]),
+      }},
+      {timelineOnly:true,key:'youtube-still',title:'Video still unavailable',post:author(ridge,'Our first trail diary is up.',[])},
+      {timelineOnly:true,key:'youtube-offline',title:'Link only if the video lookup fails',post:author(ridge,'Our first trail diary is up.',[])},
+      {timelineOnly:true,key:'web-links',title:'Two website links below the image',post:author(notes,
+        'The new trail map is out, along with the winter opening times.',[])},
       {timelineOnly:true,...example('quoted-note','A full post above a long quote',
         'The bridge is finally open again. We were the first hikers across this morning, just as the mist was lifting off the river. The new path is a little longer, but it takes you past a waterfall you couldn’t see from the old one. Bring a camera.',[],
         [
