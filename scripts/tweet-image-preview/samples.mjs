@@ -231,6 +231,10 @@ export async function samples(assets) {
         ...scout,text:'We had the whole ridge to ourselves until the first light hit the trail.',
         ids:['summit'],photos:[summit],captions:[landscapes[2][1]],
       }},
+      {timelineOnly:true,key:'two-sentences',title:'Two sentences with a nearly square photo',post:{
+        ...scout,text:'Our trail map suggests hikers are reaching the summit far too efficiently. The switchbacks will be extended so the climb remains appropriately inconvenient.',
+        ids:['summit'],photos:[summit],captions:[landscapes[2][1]],
+      }},
       {timelineOnly:true,key:'short-portrait',title:'Larger text with a portrait photo',post:shortPortrait},
       {timelineOnly:true,key:'tall-portrait',title:'Selectable text with a tall photo',
         post:{...notes,text:'The trail after the rain.',...phonePhoto}},

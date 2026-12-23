@@ -149,9 +149,10 @@ Use the X link in the original message to read the rest.
 
 For photo posts and quotes, the bot measures the wrapped text and photos
 against a 350-pixel-high preview. If a [short caption with one photo](http://localhost:4199/?set=photos#short-square)
-would fall below 14 pixels, the bot tries a narrower layout and larger type.
-It rechecks the author line and keeps the whole photo and up to four lines
-of caption in one expandable PNG. Longer captions that already fit stay unchanged.
+would fall below 14 pixels, the bot tries narrower layouts and larger type,
+then uses the readable one with the largest photo. It rechecks the author
+line and keeps the whole photo and up to five lines of caption in one
+expandable PNG. Longer captions that already fit stay unchanged.
 
 When the text still won't fit, each author gets selectable Discord text
 under their X byline, followed by their original photos. Both posts
