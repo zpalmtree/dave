@@ -271,6 +271,8 @@ export function repairVideoTiming(plan: any, maximum: number, minimum: number): 
                     visual = withVisualStaging(visual, visualStaging(shot.visual));
                 }
                 const piece = { ...shot, visual, duration_seconds: Math.min(maximum, seconds), dialogue: cleanedBatch };
+                // Only the first piece still starts where the authored shot does.
+                if (batchIndex > 0) delete piece.starting_pose;
                 if (shotIndex > 0 && batchIndex === 0
                     && (shot.camera_transition !== 'continuous'
                         || shotLocation(shot) !== shotLocation(original.shots[shotIndex - 1]))) authoredCuts.add(piece);

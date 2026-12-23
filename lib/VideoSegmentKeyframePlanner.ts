@@ -189,6 +189,25 @@ export function videoSegmentUsesFrameZeroIdentity(
         .test(targetText);
 }
 
+/**
+ * An opening still drawn from a whole shot description shows the action already landing: 00673802
+ * opened with the foot on the man's back, so the clip had no kick left to perform, only a slow push.
+ */
+export function openingInstantDirection(segment: Record<string, any>): string {
+    const direction = "Create only this scene's opening instant; later actions and camera reveals need not already be visible.";
+    if (String(segment?.shots?.[0]?.starting_pose || '').trim()) return direction;
+    return direction + ' Any strike, throw, fall, jump, or impact described above is still to come: feet on the ground, '
+        + 'hands and feet clear of whatever they will hit, with a visible gap, and anyone about to be hit still settled and unaware. '
+        + 'Leave open space for the action to travel through.';
+}
+
+/** The segment as its opening still should show it, for the image model's reviewer. */
+export function openingKeyframeSegment(segment: Record<string, any>): Record<string, any> {
+    const [first, ...rest] = Array.isArray(segment?.shots) ? segment.shots : [];
+    const pose = String(first?.starting_pose || '').trim();
+    return pose ? { ...segment, shots: [{ ...first, visual: pose }, ...rest] } : segment;
+}
+
 export function derivedSegmentKeyframePlan(plan: Record<string, any>, segmentIndex: number): Record<string, any> | null {
     const segment = Array.isArray(plan?.segments) ? plan.segments[segmentIndex - 1] : null;
     const firstShot = Array.isArray(segment?.shots) ? segment.shots[0] : null;
@@ -198,6 +217,7 @@ export function derivedSegmentKeyframePlan(plan: Record<string, any>, segmentInd
     const independentlyLabeled = Boolean(overlayLabel && overlayLabel !== 'N/A');
     const usesFrameZeroIdentity = videoSegmentUsesFrameZeroIdentity(plan, segmentIndex);
     const visual = String(firstShot.visual || '').trim();
+    const startingPose = String(firstShot.starting_pose || '').trim();
     const camera = String(firstShot.camera || '').trim();
     if (!visual || !camera) return null;
     const explicit = (Array.isArray(plan?.segment_keyframes) ? plan.segment_keyframes : [])
@@ -223,7 +243,7 @@ export function derivedSegmentKeyframePlan(plan: Record<string, any>, segmentInd
                     : `Establish the newly introduced cast for ${title}.`,
             prompt: [
                 hasExplicitContract ? explicitPrompt : [
-                    `Opening still for segment ${segmentIndex}, ${title}: ${visual}`,
+                    `Opening still for segment ${segmentIndex}, ${title}: ${startingPose || visual}`,
                     `Camera and framing: ${camera}.`,
                     independentlyLabeled
                         ? `Depict ${overlayLabel} as the only selected identity; reserve a blank opaque nameplate with no readable text for postproduction.`
