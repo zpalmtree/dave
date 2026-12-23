@@ -1192,6 +1192,9 @@ test('short captions stay readable inside a single square or portrait photo card
     for(const [width,height,text,rows] of [
         [1290,1309,'We had the whole ridge to ourselves until the first light hit the trail.',2],
         [623,869,'The last patch of sun before the clouds rolled over the ridge.',3],
+        // Fits only when wider cards are tried with the larger type.
+        [800,738,'Our trail map suggests hikers are reaching the summit far too efficiently. '+
+            'The switchbacks will be extended so the climb remains appropriately inconvenient.',5],
     ]) {
         const canvas=createCanvas(width,height);
         const paint=canvas.getContext('2d');
@@ -1237,14 +1240,14 @@ test('short captions stay readable inside a single square or portrait photo card
             assert.equal(body.length,rows);
             for(const band of body) assert.ok(band.end-band.start>=10);
             assert.ok(top>body.at(-1).end && body[0].start>byline.end);
-            assert.ok(bottom-top>215);
+            assert.ok(bottom-top>(rows===5?200:215));
             assert.ok(Math.abs((right-left)/(bottom-top)-width/height)<.02);
         }
     }
 });
 
 test('a short caption over an extreme portrait and a long caption over a square stay selectable',async()=>{
-    for(const [width,height,text] of [[900,1600,'Only a few words.'],[900,900,'At dawn.\n'.repeat(4)+'At noon.']]) {
+    for(const [width,height,text] of [[900,1600,'Only a few words.'],[900,900,'At dawn.\n'.repeat(5)+'At noon.']]) {
         let calls=0;
         const result=await preview({text,media:{all:[{...photo,width,height}]}},undefined,
             {...black,photo:async()=>{calls++;return null;}});

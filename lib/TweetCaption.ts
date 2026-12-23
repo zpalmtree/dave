@@ -170,14 +170,11 @@ const timelineWidth = 598, compactWidth = 482, column = 64, rightPad = 16;
 const captionPixels = 1024;
 const postType = { size: 24, lead: 31 };
 const videoType = { size: 27, lead: 34 };
-// Reflow at a narrower width before increasing the body type alone. This
-// enlarges the byline and actions too. Leave room for all six action icons.
-const photoStyles = [
-    { width: 512, ...postType },
-    { width: 448, ...postType },
-    { width: 448, ...videoType },
-    { width: 448, size: 30, lead: 39 },
-];
+// Narrower cards enlarge the byline and actions too. Leave room for all six
+// action icons at the narrowest width.
+const photoStyles = [postType, videoType, { size: 30, lead: 39 }].flatMap(type =>
+    Array.from({ length: 16 }, (_, i) => ({ width: timelineWidth - i * 10, ...type })));
+const maxPhotoRows = 5;
 // A long quoted post uses smaller type for both authors. A standalone
 // post can use the same stacked header with the usual phone-readable type.
 const detailPost = { size: 17, lead: 24, top: 12, header: 54 };
@@ -450,15 +447,21 @@ function fitPhotoCaption<Photo extends Dimensions>(ctx: SKRSContext2D, original:
     const footer = part.engagement ? 32 : 0;
     if (original.height + footer <= readableHeight(original.size)) return original;
     if (part.photos?.length !== 1 || !part.text || part.quoted || part.title || part.article ||
-        part.note || part.innerQuote || original.body.length > 4) return null;
-    // Recheck the actual line breaks and author height at each size.
-    // Keep longer captions selectable instead of taking space from the photo.
+        part.note || part.innerQuote || original.body.length > maxPhotoRows) return null;
+    // Recheck the actual line breaks and author height at each size, then use
+    // the readable layout with the largest photo. Longer captions stay selectable.
+    let best: typeof original | null = null;
+    let share = 0;
     for (const photoStyle of photoStyles) {
         const block = layout(ctx, part, {theme:'dark', photoStyle}, false, false, false);
-        if (block.body.length > 4) break;
-        if (block.height + footer <= readableHeight(block.size)) return block;
+        const height = block.height + footer;
+        if (block.body.length > maxPhotoRows || height > readableHeight(block.size)) continue;
+        if (block.grid.height / height > share) {
+            best = block;
+            share = block.grid.height / height;
+        }
     }
-    return null;
+    return best;
 }
 
 // Missing CDN dimensions can be checked again after decoding the image.
