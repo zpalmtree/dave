@@ -158,6 +158,8 @@ export async function hybridCard({sample, status, theme, assets}) {
           continue;
         }
         item.caption = true;
+        // A combined photo card carries its original photo keys in the filename.
+        if (/^attachment:\/\/x-post-\d+-\d+\.\w+-/.test(url)) item.photoPost = true;
         item.description ??= [status,status.quote].filter(Boolean).map(p=>p.author?.name+'\n'+p.text).join('\n\n');
         item.owner = /x-caption-\d+-1-/.test(url) ? 1 : 0;
       } else if (sample) {

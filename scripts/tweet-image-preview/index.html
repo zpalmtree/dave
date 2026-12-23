@@ -414,7 +414,7 @@ if(group==='text' && !comparison) {
 if(group==='photos' && !flat && theme==='dark') {
   find('main').className='text photos';
   find('h1').textContent='Photos in X posts';
-  find('#intro').textContent='Tall posts and their quotes share a frame. The “Quoted post” divider marks where the quote starts. Select a caption or open a photo at full size.';
+  find('#intro').textContent='Short captions can grow to keep the text and photo in one image. Taller posts use selectable text and a separate photo. Select an image to enlarge it.';
 }
 if(group==='galleries' && !flat && theme==='dark') {
   find('main').className='text';
@@ -484,6 +484,8 @@ if(group==='players') {
       }
       if(!flat) {
         state.textContent='Post ready.';
+        const item=data.components.length===1 && data.components[0].items?.[0];
+        find('main').classList.toggle('photos',!!item?.photoPost);
         hybrid('Post preview',data.components,false);
         return;
       }

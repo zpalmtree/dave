@@ -1108,18 +1108,23 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         // A long post or portrait can make the whole card unreadably small.
         // Use FxTwitter's dimensions to skip the download when possible.
         const photoPost = photoName && simplePhotoPost && postItems.every(m => m.url?.startsWith('https://pbs.twimg.com/media/'));
+        const fitPhoto = !!photoPost && !quote && postItems.length === 1 && !!parent.caption.text && ordinaryPhoto(postItems[0]);
         const useNative = !!album || !!external || (photoPost ? needsNativePhotoText(sections) : false);
         const photos = photoName && !useNative
             ? await photoDetails(parts, sections.map(s => s.media), options) : undefined;
-        const nativeLayout = useNative ?? !!(photos && needsNativePhotoText(sections, photos));
+        // A single photo is measured against the decoded image during rendering.
+        const nativeLayout = useNative ?? !!(!fitPhoto && photos && needsNativePhotoText(sections, photos));
         // Match the parent's frame even if the reply fits in one PNG.
         const imageOptions = { ...options, videoFrame: hasParentGallery || options.videoFrame, allowExcerpt: true };
-        const detail = photos && !nativeLayout ? await renderTweetCaption({
+        const fileBudget = Math.floor(tweetUploadBytes / results.length);
+        let detail = photos && !nativeLayout ? await renderTweetCaption({
             ...parent.caption, photos: photos[0],
-        }, imageOptions, quote && { ...quote.caption, photos: photos[1] }, before).catch(() => null) : null;
-        // Failed or oversized article images keep their place between the
-        // introduction and headline in the selectable version of the card.
-        const nativePhoto = nativeLayout || (!detail && sections.some(s => s.caption.article));
+        }, { ...imageOptions, fitPhoto }, quote && { ...quote.caption, photos: photos[1] }, before).catch(() => null) : null;
+        // Several large PNGs can exceed the same shared upload limit as an album.
+        if (fitPhoto && detail && detail.buffer.length > fileBudget) detail = null;
+        // If neither lookup supplied dimensions, preserve the original gallery URL.
+        const measuredPhoto = fitPhoto && (useNative !== null || !!photos);
+        const nativePhoto = nativeLayout || (!detail && (measuredPhoto || sections.some(s => s.caption.article)));
         // Any media outside the rendered image needs the same container
         // and matching caption background as a native video player.
         const framed = hasParentGallery || (!detail && postItems.length > 0);
@@ -1161,8 +1166,7 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         // Never lose an author's byline or native media to make room for a grid.
         const captions = [...images, innerImage, contextImage].filter(Boolean);
         let slots = 10 - files.length - captions.length - 2 * (results.length - index - 1);
-        let bytes = Math.floor(tweetUploadBytes / results.length)
-            - captions.reduce((total, image) => total + (image?.buffer.length ?? 0), 0);
+        let bytes = fileBudget - captions.reduce((total, image) => total + (image?.buffer.length ?? 0), 0);
         const grid = async (media: Media[], decoded?: Caption['photos']) => {
             if (slots <= 0) return null;
             const image = await combineAlbum(media, options, bytes, decoded).catch(() => null);

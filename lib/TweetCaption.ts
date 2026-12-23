@@ -85,6 +85,7 @@ export interface CaptionOptions {
     theme?: keyof typeof colors;
     videoFrame?: boolean;
     postDetail?: boolean;
+    fitPhoto?: boolean;
     allowExcerpt?: boolean;
     descriptions?: boolean;
     avatar?: (url: string) => Promise<Image | null>;
@@ -139,6 +140,14 @@ const timelineWidth = 598, compactWidth = 482, column = 64, rightPad = 16;
 const captionPixels = 1024;
 const postType = { size: 24, lead: 31 };
 const videoType = { size: 27, lead: 34 };
+// Reflow at a narrower width before increasing the body type alone. This
+// enlarges the byline and actions too. Leave room for all six action icons.
+const photoStyles = [
+    { width: 512, ...postType },
+    { width: 448, ...postType },
+    { width: 448, ...videoType },
+    { width: 448, size: 30, lead: 39 },
+];
 // A long quoted post uses smaller type for both authors. A standalone
 // post can use the same stacked header with the usual phone-readable type.
 const detailPost = { size: 17, lead: 24, top: 12, header: 54 };
@@ -320,13 +329,16 @@ function articleLayout(ctx: SKRSContext2D, article: NonNullable<Caption['article
     return { title, summary, rows, height: 8 + title.length * 30 + (summary.length ? 4 + summary.length * 27 : 0) };
 }
 
-type LayoutOptions = CaptionOptions & { articleCard?: boolean; videoByline?: boolean; standalone?: boolean };
+type LayoutOptions = CaptionOptions & {
+    articleCard?: boolean; videoByline?: boolean; standalone?: boolean;
+    photoStyle?: typeof photoStyles[number];
+};
 
 function layout<Photo extends Dimensions>(ctx: SKRSContext2D, part: Caption<Photo>, options: LayoutOptions,
     thumbnail: boolean, beforeQuote: boolean, fullWidth: boolean, maxRows?: number) {
     const timeline = options.theme === 'dark';
     const { quoted } = part;
-    const width = timeline ? timelineWidth : compactWidth;
+    const width = options.photoStyle?.width ?? (timeline ? timelineWidth : compactWidth);
     const detail = timeline && options.postDetail ? (quoted ? detailQuote : detailPost) : undefined;
     const left = detail ? 16 : column;
     const inset = timeline ? (quoted ? left + 13 : left) : (quoted ? 12 : 5);
@@ -336,7 +348,7 @@ function layout<Photo extends Dimensions>(ctx: SKRSContext2D, part: Caption<Phot
     const photos = part.photos ?? [];
     const grid = photoGrid(photos.map(p => p.image), edge - inset, thumbnail);
     const textRight = edge - (thumbnail ? grid.width + 12 : 0);
-    const type = detail ?? (options.articleCard ? articleType : options.videoFrame ? videoType : postType);
+    const type = detail ?? options.photoStyle ?? (options.articleCard ? articleType : options.videoFrame ? videoType : postType);
     const size = timeline ? type.size : (quoted ? 14 : 15);
     const lead = timeline ? type.lead : size + 4;
     const avatarSize = timeline ? (quoted ? 24 : 40) : (quoted ? 21 : 26);
@@ -391,8 +403,25 @@ function useQuoteThumbnail(part: Caption<Dimensions>, nested?: Caption<Dimension
     return !nested?.article && (part.photos?.length ?? 0) > 1 && nested?.photos?.length === 1 && !!nested.text;
 }
 
-// Discord fits the entire attachment into a roughly 350px-high preview.
-// At that height, keep at least 14px of the author's body type.
+// At Discord's estimated 350px preview height, keep at least 14px of body type.
+const readableHeight = (size: number) => 350 * size / 14;
+
+function fitPhotoCaption<Photo extends Dimensions>(ctx: SKRSContext2D, original: ReturnType<typeof layout<Photo>>) {
+    const { part } = original;
+    const footer = part.engagement ? 32 : 0;
+    if (original.height + footer <= readableHeight(original.size)) return original;
+    if (part.photos?.length !== 1 || !part.text || part.quoted || part.title || part.article ||
+        part.note || part.innerQuote || original.body.length > 4) return null;
+    // Recheck the actual line breaks and author height at each size.
+    // Keep longer captions selectable instead of taking space from the photo.
+    for (const photoStyle of photoStyles) {
+        const block = layout(ctx, part, {theme:'dark', photoStyle}, false, false, false);
+        if (block.body.length > 4) break;
+        if (block.height + footer <= readableHeight(block.size)) return block;
+    }
+    return null;
+}
+
 // Missing CDN dimensions can be checked again after decoding the image.
 export function needsNativePhotoText(sections: {caption: Caption; media: Partial<Dimensions>[]}[],
     decoded?: {image: Dimensions}[][]) {
@@ -412,11 +441,11 @@ export function needsNativePhotoText(sections: {caption: Caption; media: Partial
     const ctx = createCanvas(1, 1).getContext('2d');
     const thumbnail = useQuoteThumbnail(parts[0], parts[1]);
     const articleCard = parts.some(p => p.article);
-    let height = (parts[0].engagement ? 32 : 0) + (parts[1] ? 12 : 0);
-    for (const part of parts) {
-        height += layout(ctx, part, {theme:'dark', articleCard}, part.quoted && thumbnail, !!parts[1] && !part.quoted, false).height;
-    }
-    return height > 350 * (articleCard ? articleType : postType).size / 14;
+    const blocks = parts.map(part => layout(ctx, part, {theme:'dark', articleCard},
+        part.quoted && thumbnail, !!parts[1] && !part.quoted, false));
+    if (blocks.length === 1) return !fitPhotoCaption(ctx, blocks[0]);
+    const extra = (parts[0].engagement ? 32 : 0) + 12;
+    return blocks.reduce((height, b) => height + b.height, extra) > readableHeight(blocks[0].size);
 }
 
 // Reserve the text first. Let short galleries use their natural height
@@ -768,7 +797,6 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     const allowExcerpt = timeline && options.allowExcerpt;
     const overflow = parts.reduce((n, p) => n + p.text.length + (p.note?.length ?? 0), 0) > (timeline ? 4096 : descriptionLimit);
     if (overflow && !allowExcerpt) return null;
-    const width = timeline ? timelineWidth : compactWidth;
     const measure = createCanvas(1, 1).getContext('2d');
     // A full second photograph below a gallery makes Discord shrink the text.
     const quoteThumbnail = useQuoteThumbnail(part, nested);
@@ -788,6 +816,13 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
         const measured = p.text.length > 4096 ? { ...p, text: p.text.slice(0, 4096) + '…' } : p;
         return layout(measure, measured, layoutOptions(i), p.quoted && quoteThumbnail, !!nested && p === part, fullWidth);
     });
+    if (options.fitPhoto && timeline && blocks.length === 1) {
+        // The decoded photo can have different dimensions from the CDN metadata.
+        const fitted = fitPhotoCaption(measure, blocks[0]);
+        if (!fitted) return null;
+        blocks[0] = fitted;
+    }
+    const width = blocks[0].width;
     const rows = blocks.reduce((sum, b) => sum + b.body.length, 0);
     const measuredHeight = blocks.reduce((sum, b) => sum + b.height, 0);
     const tallPhoto = rows > 20 && blocks.some(b => b.grid.height) && measuredHeight > 800;
@@ -851,7 +886,9 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     // Keep extra detail for zooming into small tiles, within the same canvas
     // pixel budget as a full-height 2x card.
     const detailed = blocks.some(b => b.grid.tiles.length > 1 && b.grid.tiles.some(t => t.image.width > t.w * 2));
-    const photoScale = detailed && height * 9 <= maxHeight * 4 ? 3 : 2;
+    // Reflow changes the layout width, never the resolution of the expanded PNG.
+    const photoScale = timeline && width !== timelineWidth ? 2 * timelineWidth / width
+        : detailed && height * 9 <= maxHeight * 4 ? 3 : 2;
     // Match the observed Discord thumbnail width to avoid resampling the
     // lettering twice. Preserve full detail if a parent includes photos.
     const captionOnly = framed && blocks.every(b => !b.grid.tiles.length);

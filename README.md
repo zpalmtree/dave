@@ -112,10 +112,14 @@ a single post or share 12 across authors, giving the longer author any
 unused lines. A single photo can appear beside the excerpt as a thumbnail.
 Use the X link in the original message to read the rest.
 
-For photo posts and quotes, the bot measures the wrapped text and photo grids
-for both authors together. If fitting the card into a 350-pixel-high preview
-would shrink the text below 14 pixels, each author gets selectable Discord
-text under their X byline, followed by their original photos. Both posts
+For photo posts and quotes, the bot measures the wrapped text and photos
+against a 350-pixel-high preview. If a [short caption with one photo](http://localhost:4199/?set=photos#short-square)
+would fall below 14 pixels, the bot tries a narrower layout and larger type.
+It rechecks the author line and keeps the whole photo and up to four lines
+of caption in one expandable PNG. Longer captions that already fit stay unchanged.
+
+When the text still won't fit, each author gets selectable Discord text
+under their X byline, followed by their original photos. Both posts
 share one Discord frame. A thin divider labeled “Quoted post” separates
 the two authors, with both avatars aligned on the left. These previews
 omit the engagement row and share Discord's text budget between authors.

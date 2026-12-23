@@ -4,7 +4,7 @@ import {ComponentType, ContainerComponent, MediaGalleryComponent, MessageFlags, 
 import {Response} from 'node-fetch';
 import {createCanvas, loadImage} from 'canvas';
 import {font, lines, needsNativePhotoText, renderTweetAlbum, renderTweetCaption} from '../dist/TweetCaption.js';
-import {attachTweetMedia} from '../dist/TweetMedia.js';
+import {attachTweetMedia,tweetUploadBytes} from '../dist/TweetMedia.js';
 import {timelineDate} from '../dist/TweetTimeline.js';
 import {discordTweetPreview, tweetLinks, tweetReaderSections} from '../dist/TweetTranslation.js';
 import {twitterPostFromMessage} from '../dist/TwitterVideo.js';
@@ -267,9 +267,14 @@ test('nested quotes, video icons and photo sizing reserve space for the extra au
     const quote=author=>({...author,quoted:true,translatedFrom:'French'});
     const thread=author=>height(short,black,{...quote(author),innerQuote:quote(author)});
     assert.equal(await thread(wide),await thread(short)+2*2*24);
-    const gallery=caption=>needsNativePhotoText([{caption,media:[{width:518,height:460}]}]);
-    assert.equal(gallery({...wide,engagement:{}}),false);
-    assert.equal(gallery({...wide,engagement:{},verification:{verified:true}}),true);
+    // The former cutoff now fits even with a stacked author. At the narrowest
+    // readable width a badge can still push the handle onto another line.
+    const gallery=(caption,width,height)=>needsNativePhotoText([{caption:{...caption,engagement:{}},media:[{width,height}]}]);
+    const verified={verification:{verified:true}};
+    assert.equal(gallery({...wide,...verified},518,460),false);
+    const borderline={...short,name:'W'.repeat(8)};
+    assert.equal(gallery(borderline,368,600),false);
+    assert.equal(gallery({...borderline,...verified},368,600),true);
 });
 
 test('body text on image cards stays legible after fitting the PNG into a phone message column',async()=>{
@@ -1180,6 +1185,113 @@ test('a portrait photo keeps the full caption selectable and the original photo 
         return response({media:{photos:[photo]}});
     });
     assert.equal(source.image.url,photo.url);
+});
+
+test('short captions stay readable inside a single square or portrait photo card',async()=>{
+    for(const [width,height,text,rows] of [
+        [1290,1309,'We had the whole ridge to ourselves until the first light hit the trail.',2],
+        [623,869,'The last patch of sun before the clouds rolled over the ridge.',3],
+    ]) {
+        const canvas=createCanvas(width,height);
+        const paint=canvas.getContext('2d');
+        paint.fillStyle='red';
+        paint.fillRect(0,0,width,height);
+        const image=await loadImage(canvas.toBuffer('image/png'));
+        let previous;
+        for (const item of [{...photo,width,height},photo]) {
+            const calls=[];
+            const result=await preview({text,media:{all:[item]},likes:123},undefined,
+                {...black,photo:async(url,size)=>{calls.push([url,size]);return image;}});
+            const {png}=await cardPixels(result);
+            assert.deepEqual(calls,[[photo.url+'?name=orig','large']]);
+            assert.equal(png.width,1196);
+            assert.ok(result.files[0].description.includes(text));
+            assert.match(result.files[0].description,/Likes 123/);
+            assert.deepEqual(getImageURLsFromMessage(timelineMessage(result)),[photo.url+'?name=orig']);
+            if(previous) assert.deepEqual(result.files[0].attachment,previous);
+            previous=result.files[0].attachment;
+            // Inspect the actual lettering and photo after Discord fits the attachment.
+            const w=Math.round(png.width*350/png.height);
+            const ctx=createCanvas(w,350).getContext('2d');
+            ctx.imageSmoothingQuality='high';
+            ctx.drawImage(png,0,0,w,350);
+            const bands=[];
+            let top=350,bottom=0,left=w,right=0;
+            for(let y=0;y<350;y++) {
+                const line=ctx.getImageData(0,y,w,1).data;
+                let ink=false;
+                for(let x=0;x<w;x++) {
+                    const r=line[4*x],g=line[4*x+1];
+                    if(r>200 && g<20) {
+                        top=Math.min(y,top);bottom=Math.max(y,bottom);
+                        left=Math.min(x,left);right=Math.max(x,right);
+                    }
+                    if(y<top && g>140) ink=true;
+                }
+                if(!ink) continue;
+                if(bands.at(-1)?.end!==y) bands.push({start:y});
+                bands.at(-1).end=y+1;
+            }
+            const [byline,...body]=bands;
+            assert.equal(body.length,rows);
+            for(const band of body) assert.ok(band.end-band.start>=10);
+            assert.ok(top>body.at(-1).end && body[0].start>byline.end);
+            assert.ok(bottom-top>215);
+            assert.ok(Math.abs((right-left)/(bottom-top)-width/height)<.02);
+        }
+    }
+});
+
+test('a short caption over an extreme portrait and a long caption over a square stay selectable',async()=>{
+    for(const [width,height,text] of [[900,1600,'Only a few words.'],[900,900,'At dawn.\n'.repeat(4)+'At noon.']]) {
+        let calls=0;
+        const result=await preview({text,media:{all:[{...photo,width,height}]}},undefined,
+            {...black,photo:async()=>{calls++;return null;}});
+        assert.equal(calls,0);
+        const [header,body,gallery]=playerFrame(result);
+        assert.equal(header.items[0].description,'Ridge @ridge');
+        assert.equal(body.content,text);
+        assert.equal(gallery.items[0].media.url,photo.url+'?name=orig');
+    }
+});
+
+test('a missing or unexpectedly tall photo falls back without losing the caption or retrying',async()=>{
+    for(const image of [null,await swatch('red',64)]) {
+        const item={...photo,width:623,height:869};
+        const loads=[];
+        const result=await preview({media:{all:[item]}},undefined,
+            {...black,photo:async url=>{loads.push(url);return image;}});
+        const original=photo.url+'?name=orig';
+        assert.deepEqual(loads,[original]);
+        const [header,body,photoGallery]=playerFrame(result);
+        assert.equal(header.items[0].description,'Ridge @ridge');
+        assert.equal(body.content,main.text);
+        assert.equal(photoGallery.items[0].media.url,original);
+        assert.deepEqual(getImageURLsFromMessage(timelineMessage(result)),[original]);
+    }
+});
+
+test('an oversized portrait in a batch keeps its original without splitting the other posts',async()=>{
+    const canvas=createCanvas(800,1120);
+    const ctx=canvas.getContext('2d');
+    const noise=ctx.createImageData(800,1120);
+    // A repeatable, hard-to-compress photo with an ordinary portrait aspect ratio.
+    let seed=1;
+    for(let i=0;i<noise.data.length;i++) {
+        seed=Math.imul(seed,1664525)+1013904223;
+        noise.data[i]=i%4===3?255:seed>>>24;
+    }
+    ctx.putImageData(noise,0,0);
+    const small=await swatch('red',45);
+    const batch=tweetLinks([101,102,103,104].map(id=>'https://x.com/ridge/status/'+id).join(' '));
+    const result=await discordTweetPreview(batch,async url=>response({...main,id:url.split('/').at(-1),
+        media:{all:[url.endsWith('101')?photo:second]}}),undefined,true,
+        {...black,photo:async url=>url.startsWith(photo.url)?canvas:small});
+    const cards=result.components.filter(c=>c.type!==ComponentType.Separator);
+    assert.deepEqual(cards.map(c=>c.type),[ComponentType.Container,...Array(3).fill(ComponentType.MediaGallery)]);
+    assert.equal(cards[0].components[1].content,main.text);
+    assert.equal(cards[0].components[2].items[0].media.url,photo.url+'?name=orig');
+    assert.ok(result.files.reduce((n,f)=>n+f.attachment.length,0)<=tweetUploadBytes);
 });
 
 test('the caption and photo together determine readability, including when dimensions are missing',async()=>{
