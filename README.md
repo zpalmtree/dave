@@ -126,35 +126,42 @@ or unavailable quotes stop the preview early. An article, poll or link card
 cannot be the third post. When the first two posts qualify, the bot uses
 the supplied quote or looks up the middle post once. It never follows a
 fourth post. These checks use the information available through FxTwitter.
-In an image card, the middle post gets up to five lines when a third appears.
 
 The original message keeps its X link. With Manage Messages permission, the bot
 asks Discord to hide the original embed as soon as it starts the lookup. If
 delivery fails, it asks Discord to restore any embed it hid. The bot leaves
 previously suppressed embeds alone.
 
-When a text post directly quotes a [long-form X post](http://localhost:4199/?set=text#quoted-note),
-the bot uses X’s full-width post layout. The quote shows up to five lines
-from its opening 280 weighted characters. A website banner from later in the
-quote stays out of the image. The linked post keeps its own caption, with
-the New York posting time, views and engagement below the quote. Open the
-image to zoom in or follow the original X link to read the complete quote.
+Image cards follow X's timeline, measured from about 250 public posts in December 2026:
 
-Other text-only cards show up to 30 wrapped lines before switching to an excerpt.
-Cards with photos can switch earlier when they exceed
-20 lines and 800 layout pixels in height. Excerpts show up to 14 lines for
-a single post or share 12 across authors, giving the longer author any
-unused lines. A single photo can appear beside the excerpt as a thumbnail.
+- One photo keeps its shape, up to 510 of X's pixels tall, aligned with the text.
+  In a quote it fills the width. Portraits there are centered and cropped to 3:4.
+- Quoted text stops after X's five lines. The cut is measured at X's own type
+  size, so both show the same words even though the card's lettering is larger.
+  A quoted reply names the account it answers and gets four lines.
+- When both posts have photos, the quoted one becomes a square beside its text.
+- [Long posts](http://localhost:4199/?set=text#show-more) stop after 280 weighted
+  characters with “Show more”. A quoted one gets the same five lines as any quote.
+- A [link card](http://localhost:4199/?set=text#link-card) appears only when the
+  post has no photos or quote, and never inside a quote.
+- [Polls](http://localhost:4199/?set=text#poll) and Community Notes are drawn on the card.
+- Mentions that X hides at the start of a reply are left out.
+
+Some differences are deliberate. The lettering is larger than X's so it stays
+readable on a phone. Three or more photos appear together where X scrolls them
+sideways. Videos keep Discord's player with selectable text. Square company avatars
+and affiliate badges are missing because FxTwitter doesn't supply them.
+
+Very long cards show up to 30 wrapped lines before switching to an excerpt of
+14 lines for a single post, or 12 shared across authors.
 Use the X link in the original message to read the rest.
 
-For photo posts and quotes, the bot measures the wrapped text and photos
-against a 350-pixel-high preview. If a [short caption with one photo](http://localhost:4199/?set=photos#short-square)
-would fall below 14 pixels, the bot tries narrower layouts and larger type,
-then uses the readable one with the largest photo. It rechecks the author
-line and keeps the whole photo and up to five lines of caption in one
-expandable PNG. Longer captions that already fit stay unchanged.
+Discord fits an image into a preview about 350 pixels high. For a tall card the
+bot tries several widths and keeps the one with the
+[largest lettering](http://localhost:4199/?set=photos#two-sentences), then
+rechecks the author line.
 
-When the text still won't fit, each author gets selectable Discord text
+When the text would still be too small, each author gets selectable Discord text
 under their X byline, followed by their original photos. Both posts
 share one Discord frame. A thin divider labeled “Quoted post” separates
 the two authors, with both avatars aligned on the left. These previews
@@ -183,11 +190,10 @@ the bot looks up the title and still on YouTube and draws them in a card like X'
 If the lookup fails, the link still appears. Long lists of links are cut to five.
 
 When one author shares an external link and the other shares photos, the
-link stays clickable under its author's text. The bot omits the website's
-preview banner so the photo gallery and image replies use the actual photos.
+link stays clickable. Image replies use the actual photos.
 
 An X Article with a photo cover appears under its author's introduction,
-inside the quote when quoted. Compact cards show the cover with an X Article
+inside the quote when quoted. The card frames the cover with an X Article
 badge, the headline and up to three lines of preview text. If the card
 would make the post text too small or the cover can't be downloaded, the
 bot keeps the same order with selectable text around the original image.

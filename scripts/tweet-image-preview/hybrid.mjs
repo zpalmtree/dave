@@ -47,12 +47,35 @@ function fixture(sample) {
     main.quote.created_timestamp=now-13*3600;
     main.quotes=12;
   }
+  if (sample.key==='show-more') main.is_note_tweet=true;
+  if (sample.key==='quoted-reply') {
+    main.quote.replying_to={status:'100',screen_name:'fieldnotes'};
+    main.quote.raw_text={text:main.quote.text,display_text_range:[12,main.quote.text.length]};
+  }
+  if (sample.key==='poll' || sample.key==='quoted-poll') {
+    const done=sample.key==='quoted-poll';
+    (main.quote ?? main).poll={total_votes:12345,time_left_en:done?'Final results':'2 hours left',
+      ends_at:new Date(Date.now()+(done?-1:2)*3600000).toISOString(),
+      choices:[['Lake loop',46.2],['North ridge',31],['Falls',18.8],['Stay home',4]].map(([label,percentage])=>({label,percentage}))};
+  }
+  if (sample.key.startsWith('link-') && sample.key!=='link-photo') {
+    const small=sample.key==='link-small';
+    main.card={url:'https://www.example.org/trails/map',domain:'example.org',title:'Winter trail map and opening times',
+      description:'Every open path around the lake, with parking, water stops and the last bus home.',
+      image:{url:'https://pbs.twimg.com/card_img/123/map?format=png&name='+(small?'400x400':'800x419'),width:small?400:800,height:small?400:419}};
+    main.text+='\n\n'+main.card.url;
+  }
   if (sample.key.startsWith('youtube')) {
     const source=main.quote ?? main;
     source.text+='\nhttps://www.youtube.com/watch?v=aqz-KE-bpKQ';
     source.media.external={type:'video',url:'https://www.youtube.com/embed/aqz-KE-bpKQ'};
   }
-  if (sample.key==='web-links') main.text+=' https://www.example.org/trails/map https://example.org/winter-opening-times';
+  if (sample.key==='web-links') {
+    main.text+=' https://www.example.org/trails/map https://example.org/winter-opening-times';
+    main.raw_text={text:main.text,facets:[
+      {type:'url',replacement:'https://www.example.org/trails/map',display:'example.org/trails/map'},
+      {type:'url',replacement:'https://example.org/winter-opening-times',display:'example.org/winter-opening…'}]};
+  }
   if (['link-photo','photo-link','quoted-note'].includes(sample.key)) {
     const source=sample.key==='link-photo' ? main : main.quote;
     source.card={url:'https://www.example.org/trails/news/lake-trail-update',title:'Lake trail update',
@@ -135,7 +158,8 @@ export async function hybridCard({sample, status, theme, assets}) {
       title:'A Winter Walk Around the Lake: Otters, Ice and One Very Old Bridge | Trail Diaries Ep. 1',
       thumbnail:sample.post.still,
     };
-    options.photo = async url => sample.key.endsWith('-fallback') ? null : photos.get(url.split('?')[0]);
+    options.photo = async url => sample.key.endsWith('-fallback') ? null
+      : url.includes('/card_img/') ? sample.post.still ?? null : photos.get(url.split('?')[0]);
   }
   // Samples exercise translation with fixed answers. Pasted links stay in their original language.
   const translate = async text => [sample?.post,sample?.post.quote,sample?.post.quote?.quote].find(p=>p?.original?.text===text)?.text ?? '';

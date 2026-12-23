@@ -136,9 +136,22 @@ export async function samples(assets) {
       }},
       {timelineOnly:true,key:'youtube-still',title:'Video still unavailable',post:author(ridge,'Our first trail diary is up.',[])},
       {timelineOnly:true,key:'youtube-offline',title:'Link only if the video lookup fails',post:author(ridge,'Our first trail diary is up.',[])},
-      {timelineOnly:true,key:'web-links',title:'Two website links below the image',post:author(notes,
+      {timelineOnly:true,key:'web-links',title:'Two website links in the text',post:author(notes,
         'The new trail map is out, along with the winter opening times.',[])},
-      {timelineOnly:true,...example('quoted-note','A full post above a long quote',
+      {timelineOnly:true,key:'link-card',title:'Link card with a large image',post:{...author(notes,
+        'The winter map is ready.',[]),still:photos[2]}},
+      {timelineOnly:true,key:'link-small',title:'Link card with a square image',post:{...author(notes,
+        'Opening times for the holidays.',[]),still:summit}},
+      {timelineOnly:true,key:'poll',title:'Poll in progress',post:author(ridge,'Which trail this weekend?',[])},
+      {timelineOnly:true,key:'quoted-poll',title:'Finished poll in a quote',post:{
+        ...author(scout,'The lake wins again.',[]),quote:author(ridge,'Which trail this weekend?',[]),
+      }},
+      {timelineOnly:true,key:'show-more',title:'Long post with “Show more”',post:author(ridge,trailReport,[])},
+      {timelineOnly:true,key:'quoted-reply',title:'Quoted reply names who it answers',post:{
+        ...author(ridge,'Best answer we got all week.',[]),
+        quote:author(scout,'@fieldnotes Turn left at the beech trees. If you reach the mill, you’ve gone too far.',[]),
+      }},
+      {timelineOnly:true,...example('quoted-note','Five lines from a long quoted post',
         'The bridge is finally open again. We were the first hikers across this morning, just as the mist was lifting off the river. The new path is a little longer, but it takes you past a waterfall you couldn’t see from the old one. Bring a camera.',[],
         [
           'After six months of work, the crew has finished rebuilding the footbridge over Mill Creek. Both banks are open to hikers again.\nThe new bridge is a short walk upstream from the old crossing.\nFollow the blue markers until you reach the wooden steps on the right side of the trail. The path below them is closed while the crew removes the old bridge.',
@@ -174,7 +187,7 @@ export async function samples(assets) {
       {timelineOnly:true,...example('reply-spoiler','Reply to two hidden photos',
         'I was hoping you’d found it!',[],
         'The view from the end of the mystery trail.',[2,5])},
-      {timelineOnly:true,...example('excerpt','Long quote with a photo thumbnail',
+      {timelineOnly:true,...example('excerpt','Long quote with a photo',
         'This is the report I was looking for. If you take the lake trail this weekend, read the part about the return trip before you head out.',[],
         [
           'The old lakeside trail is open again. We walked the loop on Sunday with a notebook and marked the turns that gave us trouble last spring.',
@@ -236,7 +249,7 @@ export async function samples(assets) {
         ids:['summit'],photos:[summit],captions:[landscapes[2][1]],
       }},
       {timelineOnly:true,key:'short-portrait',title:'Larger text with a portrait photo',post:shortPortrait},
-      {timelineOnly:true,key:'tall-portrait',title:'Selectable text with a tall photo',
+      {timelineOnly:true,key:'tall-portrait',title:'Tall photo at X’s height limit',
         post:{...notes,text:'The trail after the rain.',...phonePhoto}},
       {timelineOnly:true,key:'portrait-fallback',title:'Original photo if the preview fails',post:shortPortrait},
       {timelineOnly:true,key:'article',title:'X Article inside a quote',post:{

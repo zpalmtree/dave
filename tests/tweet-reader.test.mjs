@@ -27,25 +27,22 @@ async function imageQuote(text,quotedText) {
         {name:'Notes',handle:'notes',quoted:true,text:quotedText,photos:[{image}]});
 }
 
-test('the image renderer leaves eight quote lines and a thumbnail after a four-line post',async()=>{
+test('the image renderer cuts quoted text at X’s five lines and keeps the photo below it',async()=>{
     const file=await imageQuote(main.text,quote.text);
     assert.ok(file.alt.includes(main.text));
-    assert.equal(file.alt.split('Quoting Notes @notes\n')[1].split('\nPhoto')[0].split('\n').length,8);
+    assert.equal(file.alt.split('Quoting Notes @notes\n')[1].split('\nPhoto')[0].split('\n').length,5);
     assert.match(file.alt,/…\nPhoto$/);
-    // Even with the larger lettering and thumbnail the excerpt is wider than it is tall.
+    // The lettering stays above 8px once Discord fits the image.
     const png=await loadImage(file.buffer);
-    assert.ok(png.height<=png.width);
+    assert.ok(Math.max(png.height,png.width)*8/350<=2*24*598/448);
 });
 
-test('a long quoted photo gets its own native excerpt below the complete comment',async()=>{
+test('a long quoted photo shares one image with the complete comment',async()=>{
     const result=await preview({...main,quote});
-    assert.deepEqual(result.components.map(c=>c.type),[ComponentType.Container]);
-    const [frame]=result.components;
-    assert.equal(frame.components[1].content,main.text);
-    assert.match(result.files[0].name,/^x-post-0-125\./);
-    const body=frame.components.slice(3,-1).map(c=>c.content).join('\n\n');
-    assert.match(body,/^Report 1 .*…$/s);
-    assert.equal(frame.components.at(-1).items[0].media.url,photo.url);
+    assert.deepEqual(result.components.map(c=>c.type),[ComponentType.MediaGallery]);
+    assert.match(result.files[0].name,/^x-post-0-125\.jpg-Example/);
+    assert.ok(result.files[0].description.startsWith('Ridge @ridge\n'+main.text));
+    assert.match(result.files[0].description,/Notes @notes\nReport 1 .*…\nPhoto$/s);
 });
 
 test('previously posted buttons still open the complete text with its original photo',async()=>{
@@ -73,8 +70,8 @@ test('text-only and quoted photo cards keep their wrapped line thresholds',async
         assert.deepEqual(result.components.map(c=>c.type),[ComponentType.MediaGallery]);
         assert.equal(result.files[0].description.includes('…'),short);
     }
-    for(const [n,short] of [[20,false],[21,true]]) {
-        const file=await imageQuote(rows(1),rows(n-1));
+    for(const [n,short] of [[5,false],[6,true]]) {
+        const file=await imageQuote(rows(1),rows(n));
         assert.equal(file.alt.includes('…'),short);
     }
 });
@@ -83,6 +80,11 @@ test('standalone photos allow 26 lines of native text before showing an excerpt'
     for(const n of [21,26,27]) {
         const text=Array(n).fill('Trail open.').join('\n');
         const result=await preview({...main,text,media:quote.media});
+        // About twenty short lines still fit above the photo in one image.
+        if(n===21) {
+            assert.deepEqual(result.components.map(c=>c.type),[ComponentType.MediaGallery]);
+            continue;
+        }
         assert.deepEqual(result.components.map(c=>c.type),[ComponentType.Container]);
         const [,caption,photoGallery]=result.components[0].components;
         assert.equal(caption.content,n>26?'Trail open.\n'.repeat(13)+'…':text);
