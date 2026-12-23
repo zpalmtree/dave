@@ -42,11 +42,12 @@ export function lines(ctx: SKRSContext2D, text: string, width: number, indents?:
         const first = out.length;
         let line = '';
         for (const word of paragraph.match(/\S+\s*/gu) || []) {
-            if (line && ctx.measureText(line + word.trimEnd()).width > width) {
+            // Text without spaces fills the current row before it wraps, as on X.
+            if (line && !/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3]{2}/u.test(word) && ctx.measureText(line + word.trimEnd()).width > width) {
                 out.push(line.trimEnd());
                 line = '';
             }
-            if (ctx.measureText(word.trimEnd()).width <= width) { line += word; continue; }
+            if (ctx.measureText(line + word.trimEnd()).width <= width) { line += word; continue; }
             for (const {segment} of graphemes.segment(word)) {
                 if (line && ctx.measureText(line + segment).width > width) {
                     out.push(line.trimEnd());
@@ -80,12 +81,10 @@ export function cut(ctx: SKRSContext2D, text: string, width: number, suffix = '�
     return part + suffix;
 }
 
-export type PhotoSize = 'small' | 'medium' | 'large';
+export type PhotoSize = 'small' | 'medium' | 'large' | 'card';
 export interface CaptionOptions {
     theme?: keyof typeof colors;
     videoFrame?: boolean;
-    postDetail?: boolean;
-    fitPhoto?: boolean;
     allowExcerpt?: boolean;
     descriptions?: boolean;
     avatar?: (url: string) => Promise<Image | null>;
@@ -97,6 +96,19 @@ export interface CaptionOptions {
 export interface LinkPlayer {
     title: string;
     thumbnail?: Image | null;
+}
+
+// A website's link card. X puts the title over a wide image, or beside a square one.
+export interface SiteCard {
+    title: string;
+    domain: string;
+    description?: string;
+    image?: Image | null;
+}
+
+export interface PollCard {
+    choices: { label: string; percentage: number }[];
+    status: string;
 }
 
 export interface Caption<Photo = Image> {
@@ -115,6 +127,13 @@ export interface Caption<Photo = Image> {
     article?: { title: string; summary: string };
     hasVideo?: boolean;
     player?: LinkPlayer;
+    site?: SiteCard;
+    poll?: PollCard;
+    // Link text as X shortens it, drawn in the link color.
+    links?: string[];
+    showMore?: boolean;
+    // X names the account a quoted reply answers above its text.
+    replyingTo?: string;
     innerQuote?: InnerQuote;
 }
 
@@ -135,7 +154,8 @@ function getAvatar(options: CaptionOptions, avatar?: string) {
 // Use a bounded rendition for the preview, leaving the original URL for the link.
 export async function loadPostPhoto(url: string, size: PhotoSize = 'large'): Promise<Image | null> {
     const src = new URL(url);
-    src.searchParams.set('name', size);
+    // Website images only exist at the size named in their address.
+    if (size !== 'card') src.searchParams.set('name', size);
     const response = await fetch(src.href, { redirect: 'error', size: 5 * 1024 * 1024, signal: AbortSignal.timeout(4000) });
     if (!response.ok || !/^image\/(png|jpeg|webp)\b/i.test(response.headers.get('content-type') || '')) return null;
     return loadImage(await response.buffer());
@@ -170,23 +190,29 @@ const timelineWidth = 598, compactWidth = 482, column = 64, rightPad = 16;
 const captionPixels = 1024;
 const postType = { size: 24, lead: 31 };
 const videoType = { size: 27, lead: 34 };
-// Narrower cards enlarge the byline and actions too. Leave room for all six
-// action icons at the narrowest width.
-const photoStyles = [postType, videoType, { size: 30, lead: 39 }].flatMap(type =>
-    Array.from({ length: 16 }, (_, i) => ({ width: timelineWidth - i * 10, ...type })));
-const maxPhotoRows = 5;
-// A long quoted post uses smaller type for both authors. A standalone
-// post can use the same stacked header with the usual phone-readable type.
-const detailPost = { size: 17, lead: 24, top: 12, header: 54 };
-const detailQuote = { size: 15, lead: 20, top: 13, header: 28 };
+// Discord fits the whole image into its preview, so a card's longer side sets
+// the size of its lettering. Try narrower and wider cards at the same type.
+const cardWidths = Array.from({ length: 26 }, (_, i) => 448 + i * 16);
+// At Discord's estimated 350px preview height, this keeps 7.5px of body type.
+const maxCardSide = 350 * postType.size / 7.5;
+// X's own desktop timeline: 15px type, with quoted text cut at five lines.
+const xType = 15;
+const xQuote = { width: 493, rows: 5 };
+// Beside another post's photos, X shrinks a quoted photo to a square.
+const xThumbWidth = 380, thumbSize = 124;
+// The tallest photo in X's timeline is 510px beside a 518px column. Inside
+// a quote, X also crops photos that are narrower than 3:4.
+const photoCap = 510 / 518, quotePhotoRatio = .75;
+// A standalone post with a crowded byline uses the stacked header of X's post page.
+const postHeader = 54;
 // Leave the author's paragraphs readable alongside a full-width article cover.
 const articleType = { size: 28, lead: 32 };
 const noteSize = 21, noteLead = 27, translationLead = 26;
-const tileGap = 2;
+const tileRadius = 16;
 
 type Dimensions = {width: number; height: number};
 
-function photoGrid<Photo extends Dimensions>(images: Photo[], available: number, thumbnail: boolean) {
+function photoGrid<Photo extends Dimensions>(images: Photo[], available: number, thumbnail: boolean, tileGap = 5) {
     const first = images[0];
     const width = thumbnail ? Math.max(1, Math.round(Math.min(148, 112 * first.width / first.height))) : available;
     const tiles: { image: Photo; x: number; y: number; w: number; h: number }[] = [];
@@ -232,6 +258,47 @@ function photoGrid<Photo extends Dimensions>(images: Photo[], available: number,
     return { tiles, width, height, scale: 1 };
 }
 
+// One photo keeps X's height limit. Quotes center a narrow photo.
+function singlePhoto<Photo extends Dimensions>(image: Photo, available: number, cap: number, quoted: boolean) {
+    const ratio = Math.max(image.width / image.height, quoted ? quotePhotoRatio : 0);
+    const w = Math.max(1, Math.min(available, cap * ratio)), h = Math.max(1, Math.round(w / ratio));
+    return { tiles: [{ image, x: quoted ? (available - w) / 2 : 0, y: 0, w, h }], width: available, height: h, scale: 1 };
+}
+
+// Cut quoted text where X does, then wrap what remains at the card's own size.
+function xQuoteText(ctx: SKRSContext2D, text: string, { width, rows: limit } = xQuote) {
+    ctx.save();
+    ctx.font = font(xType);
+    ctx.letterSpacing = '0.11px';
+    const kept: string[] = [];
+    let used = 0;
+    const paragraphs = text.split('\n');
+    for (const [i, paragraph] of paragraphs.entries()) {
+        const rows = paragraph ? lines(ctx, paragraph, width, undefined, false) : [''];
+        const room = limit - used;
+        if (rows.length < room || (rows.length === room && i === paragraphs.length - 1)) {
+            kept.push(paragraph);
+            used += rows.length;
+            continue;
+        }
+        let end = 0;
+        for (const row of rows.slice(0, room)) end = paragraph.indexOf(row, end) + row.length;
+        kept.push(paragraph.slice(0, end) + '…');
+        break;
+    }
+    ctx.restore();
+    return kept.join('\n');
+}
+
+// The part of a quoted post's text that its card will show.
+export function quotedText(text: string, reply = false, thumbnail = false) {
+    return xQuoteText(createCanvas(1, 1).getContext('2d'), text, quoteLimit(reply, thumbnail));
+}
+
+function quoteLimit(reply: boolean, thumbnail: boolean) {
+    return { width: thumbnail ? xThumbWidth : xQuote.width, rows: xQuote.rows - (reply ? 1 : 0) };
+}
+
 function excerpt(ctx: SKRSContext2D, text: string, width: number, limit: number, indents?: number[], balance = true) {
     const rows = lines(ctx, text, width, indents, balance);
     if (rows.length <= limit) return rows;
@@ -250,7 +317,7 @@ function excerpt(ctx: SKRSContext2D, text: string, width: number, limit: number,
 }
 
 function noteHeight(note: string[]) {
-    return note.length ? 52 + note.length * noteLead : 0;
+    return note.length ? 70 + note.length * noteLead : 0;
 }
 
 const playRadius = 11, playGap = 10, menuWidth = 28;
@@ -274,25 +341,25 @@ function splitName(ctx: SKRSContext2D, label: string, width: number) {
 // Measure the actual fonts and controls before laying out the body. A name
 // with flags or wide glyphs can need much more room than its length suggests.
 function bylineLayout(ctx: SKRSContext2D, part: Caption<unknown>, x: number, right: number,
-    {detail = false, standalone = false, video = false, menu = !part.quoted} = {}) {
+    {standalone = false, video = false, menu = !part.quoted} = {}) {
     const { name, handle, verification } = part;
     const label = name || (handle ? '@' + handle : 'X post');
     const user = name && handle ? '@' + handle : '';
     const date = timelineDate(part.created);
     const suffix = date ? ' · ' + date : '';
-    const badgeWidth = verification?.verified === true ? (detail ? 21 : 25) : 0;
+    const badgeWidth = verification?.verified === true ? 25 : 0;
     const width = right - x - (menu ? menuWidth : 0) - (video ? playGap + 2 * playRadius : 0);
-    const gap = user ? (detail ? 4 : 6) : 0;
-    const metaSize = detail ? 15 : 21;
+    const gap = user ? 6 : 0;
+    const metaSize = 21;
     ctx.font = font(metaSize);
     const metaWidth = ctx.measureText(user + suffix).width;
-    const size = detail ? 15.5 : 23;
+    const size = 23;
     ctx.font = font(size, true);
     const nameWidth = ctx.measureText(label).width;
     const crowded = metaWidth > 0 && nameWidth + badgeWidth + gap + metaWidth > width;
     // The post view moves the date below the body and adds a second menu
     // icon. Replies, quotes and media keep the date beside the handle.
-    const post = !part.quoted && (detail || (standalone && crowded));
+    const post = !part.quoted && standalone && crowded;
     const stacked = post || crowded;
     const available = width - badgeWidth - (post ? menuWidth : 0) - (stacked ? 0 : gap + metaWidth);
     const maxSize = post ? Math.min(20, size) : size;
@@ -309,7 +376,7 @@ function bylineLayout(ctx: SKRSContext2D, part: Caption<unknown>, x: number, rig
     const nameFont = font(nameSize, true);
     ctx.font = nameFont;
     const end = x + ctx.measureText(names[names.length - 1]).width;
-    const badgeX = badgeWidth ? end + (detail ? 2 : 4) : undefined;
+    const badgeX = badgeWidth ? end + 4 : undefined;
 
     const metaX = stacked ? x : end + badgeWidth + gap;
     const stamp = post ? '' : stacked && !user ? date : suffix;
@@ -335,25 +402,27 @@ function innerLayout(ctx: SKRSContext2D, part: InnerQuote, left: number, right: 
     const textX = inset + (part.thumbnail ? 74 : 0);
     const fallback = part.mediaType === 'video' ? 'Video' : part.mediaType === 'gif' ? 'GIF' : 'Photo';
     ctx.font = font(postType.size);
-    const text = part.text.slice(0, 4096).replace(/\n{2,}/g, '\n') || fallback;
-    const body = excerpt(ctx, text, right - textX, 2);
+    const text = xQuoteText(ctx, part.text.slice(0, 4096).replace(/\n+/g, ' '), { width: part.thumbnail ? 406 : 478, rows: 2 }) || fallback;
+    const body = lines(ctx, text, right - textX, undefined, false);
     const height = start + Math.max(part.thumbnail ? 64 : 0, body.length * postType.lead) + 4;
     const alt = ['Quoting ' + [part.name, part.handle && '@' + part.handle].filter(Boolean).join(' '),
         translation, ...body].filter(Boolean).join('\n');
-    return {part, left, inset, right, avatarSize, top: 0, fullWidth: false, detail: false, byline, translation, start, body, textX, height, alt};
+    return {part, left, inset, right, avatarSize, top: 0, fullWidth: false, byline, translation, start, body, textX, height, alt};
 }
 
+const articlePad = 14;
 function articleLayout(ctx: SKRSContext2D, article: NonNullable<Caption['article']>, width: number) {
     const heading = font(27, true), body = font(23);
+    const room = width - 2 * articlePad;
     ctx.font = heading;
-    const title = excerpt(ctx, article.title.slice(0, 512), width, 2);
+    const title = excerpt(ctx, article.title.slice(0, 512), room, 3, undefined, false);
     ctx.font = body;
-    const summary = excerpt(ctx, article.summary, width, 4 - title.length);
+    const summary = excerpt(ctx, article.summary, room, 3, undefined, false);
     const rows = [
-        ...title.map((text, i) => ({ text, font: heading, y: 8 + 25 + i * 30 })),
-        ...summary.map((text, i) => ({ text, font: body, y: 8 + title.length * 30 + 4 + 21 + i * 27 })),
+        ...title.map((text, i) => ({ text, font: heading, y: 10 + 25 + i * 32 })),
+        ...summary.map((text, i) => ({ text, font: body, y: 10 + title.length * 32 + 6 + 21 + i * 28 })),
     ];
-    return { title, summary, rows, height: 8 + title.length * 30 + (summary.length ? 4 + summary.length * 27 : 0) };
+    return { title, summary, rows, height: 10 + title.length * 32 + (summary.length ? 6 + summary.length * 28 : 0) + 12 };
 }
 
 const playerHeight = 120;
@@ -363,105 +432,126 @@ function playerLayout(ctx: SKRSContext2D, player: LinkPlayer, width: number) {
     return { ...player, width, textX, rows: excerpt(ctx, player.title.slice(0, 512), width - textX - 14, 3) };
 }
 
+const siteHeight = 140;
+function siteLayout(ctx: SKRSContext2D, site: SiteCard, width: number) {
+    const { image } = site;
+    const large = !!image?.width && !!image.height && image.width >= image.height * 1.5;
+    if (large) {
+        ctx.font = font(20);
+        const imageHeight = Math.round(width * image.height / image.width);
+        return { ...site, large, width, imageHeight, height: imageHeight + 30, title: cut(ctx, site.title, width - 44), rows: [] };
+    }
+    const room = width - siteHeight - 28;
+    ctx.font = font(22);
+    const title = cut(ctx, site.title, room);
+    ctx.font = font(20);
+    return { ...site, large, width, imageHeight: 0, height: siteHeight, title,
+        rows: site.description ? excerpt(ctx, site.description.replace(/\s+/g, ' '), room, 2, undefined, false) : [] };
+}
+
+const pollRow = 46;
 type LayoutOptions = CaptionOptions & {
-    articleCard?: boolean; videoByline?: boolean; standalone?: boolean;
-    photoStyle?: typeof photoStyles[number];
+    articleCard?: boolean; videoByline?: boolean; standalone?: boolean; width?: number;
 };
 
 function layout<Photo extends Dimensions>(ctx: SKRSContext2D, part: Caption<Photo>, options: LayoutOptions,
     thumbnail: boolean, beforeQuote: boolean, fullWidth: boolean, maxRows?: number) {
     const timeline = options.theme === 'dark';
     const { quoted } = part;
-    const width = options.photoStyle?.width ?? (timeline ? timelineWidth : compactWidth);
-    const detail = timeline && options.postDetail ? (quoted ? detailQuote : detailPost) : undefined;
-    const left = detail ? 16 : column;
+    const width = options.width ?? (timeline ? timelineWidth : compactWidth);
+    const left = column;
     const inset = timeline ? (quoted ? left + 13 : left) : (quoted ? 12 : 5);
     const edge = width - (timeline ? rightPad + (quoted ? 13 : 0) : inset);
     const byline = timeline ? bylineLayout(ctx, part, quoted ? inset + 28 : column, edge,
-        {detail: !!detail, standalone: options.standalone, video: options.videoByline}) : undefined;
+        {standalone: options.standalone, video: options.videoByline}) : undefined;
     const photos = part.photos ?? [];
-    const grid = photoGrid(photos.map(p => p.image), edge - inset, thumbnail);
-    const textRight = edge - (thumbnail ? grid.width + 12 : 0);
-    const type = detail ?? options.photoStyle ?? (options.articleCard ? articleType : options.videoFrame ? videoType : postType);
+    // A quoted photo reaches the edges of its card. A lone photo follows X's
+    // size limits, while a set keeps every photo visible.
+    const single = timeline && photos.length === 1 && !thumbnail && !part.article;
+    const flush = single && quoted;
+    const leftThumb = timeline && quoted && thumbnail;
+    const grid = leftThumb
+        ? { tiles: [{ image: photos[0].image, x: 0, y: 0, w: thumbSize, h: thumbSize }], width: thumbSize, height: thumbSize, scale: 1 }
+        : single ? singlePhoto(photos[0].image, flush ? width - left - rightPad - 2 : edge - inset, (width - column - rightPad) * photoCap, quoted)
+        : photoGrid(photos.map(p => p.image), edge - inset, thumbnail);
+    const textRight = edge - (thumbnail && !leftThumb ? grid.width + 12 : 0);
+    const type = options.articleCard ? articleType : options.videoFrame ? videoType : postType;
     const size = timeline ? type.size : (quoted ? 14 : 15);
     const lead = timeline ? type.lead : size + 4;
     const avatarSize = timeline ? (quoted ? 24 : 40) : (quoted ? 21 : 26);
-    const top = detail?.top ?? (timeline ? (options.articleCard ? 10 : 13) : (quoted ? 10 : 4));
-    const textX = fullWidth || byline?.post ? 16 : inset;
+    const top = timeline ? (options.articleCard ? 10 : 13) : (quoted ? 10 : 4);
+    const textX = fullWidth || byline?.post ? 16 : inset + (leftThumb ? thumbSize + 14 : 0);
     ctx.font = font(size, true);
     const headline = lines(ctx, part.title ?? '', textRight - textX);
     ctx.font = font(size);
     // Match Chirp's average text advance with the server's sans-serif font.
     ctx.letterSpacing = timeline ? '0.18px' : '0px';
-    const indents = timeline ? [] as number[] : undefined;
-    if (part.innerQuote || (detail && quoted)) maxRows = Math.min(maxRows ?? 5, 5);
-    const text = maxRows && !detail ? part.text.replace(/\n{2,}/g, ' ') : part.text;
-    const body = maxRows ? excerpt(ctx, text, textRight - textX, maxRows, indents, !detail)
-        : lines(ctx, text, textRight - textX, indents, !detail);
+    const source = timeline && quoted ? xQuoteText(ctx, part.text, quoteLimit(!!part.replyingTo, thumbnail)) : part.text;
+    const text = maxRows ? source.replace(/\n{2,}/g, ' ') : source;
+    const body = maxRows ? excerpt(ctx, text, textRight - textX, maxRows, undefined, !timeline)
+        : lines(ctx, text, textRight - textX, undefined, !timeline);
     ctx.letterSpacing = '0px';
-    const rowHeight = (line: string) => line || detail ? lead : options.articleCard ? 8 : Math.ceil(lead / 2);
+    const rowHeight = (line: string) => line || timeline ? lead : Math.ceil(lead / 2);
     const rows = [...headline, ...body];
     const gap = headline.length && body.length ? 4 : 0;
     const translation = part.translatedFrom ? 'Translated from ' + part.translatedFrom : '';
-    const linesHeight = (quoted ? detail?.header ?? 33 : 29) + (byline?.extraHeight ?? 0);
-    const header = Math.max(linesHeight, byline?.post ? detailPost.header : fullWidth ? avatarSize + 8 : 0);
-    const start = timeline ? top + header + (translation ? translationLead : 0)
+    const linesHeight = (quoted ? 33 : 29) + (byline?.extraHeight ?? 0);
+    const header = Math.max(linesHeight, byline?.post ? postHeader : fullWidth ? avatarSize + 8 : 0);
+    const reply = timeline && quoted && part.replyingTo ? 'Replying to @' + part.replyingTo : '';
+    const start = timeline ? top + header + (translation ? translationLead : 0) + (reply ? lead : 0)
         : top + avatarSize + (rows.length ? 6 : 0);
-    const bottom = start + rows.reduce((sum, line) => sum + rowHeight(line), 0) + gap;
+    const bottom = start + rows.reduce((sum, line) => sum + rowHeight(line), 0) + gap
+        + (part.showMore && !maxRows ? lead : 0);
     const textEnd = Math.max(top + avatarSize, bottom);
     const timeBelow = byline?.post && part.engagement && !beforeQuote && !part.note && (part.created || part.engagement.views != null);
-    const padding = timeBelow ? 0 : beforeQuote && grid.height ? 4 : top;
+    const padding = timeBelow ? 0 : flush && !part.innerQuote && !part.note ? 1 : top;
     const contentHeight = thumbnail ? Math.max(textEnd, start + grid.height) + top
         : textEnd + (grid.height ? 12 + grid.height : 0) + padding;
     ctx.font = font(noteSize);
-    const note = lines(ctx, part.note ?? '', edge - textX);
+    const note = lines(ctx, part.note ?? '', edge - textX - (timeline ? 28 : 0), undefined, false);
     const inner = part.innerQuote && innerLayout(ctx, part.innerQuote, inset, edge);
     const article = part.article && articleLayout(ctx, part.article, edge - inset);
     const player = part.player && playerLayout(ctx, part.player, edge - inset);
+    const site = part.site && siteLayout(ctx, part.site, edge - inset);
+    const attached = player ? playerHeight : site ? site.height : part.poll ? part.poll.choices.length * pollRow + 30 : 0;
     const height = contentHeight + (article?.height ?? 0) + noteHeight(note) + (inner ? inner.height + 8 : 0)
-        + (player ? 12 + playerHeight : 0);
-    const photoY = thumbnail ? Math.round((start + contentHeight - top - grid.height) / 2) : textEnd + 12;
-    const photoX = thumbnail ? edge - grid.width : inset;
+        + (attached ? 12 + attached : 0);
+    const photoY = leftThumb ? start : thumbnail ? Math.round((start + contentHeight - top - grid.height) / 2) : textEnd + 12;
+    const photoX = leftThumb ? inset : thumbnail ? edge - grid.width : flush ? left + 1 : inset;
     const author = [part.name, part.handle && '@' + part.handle].filter(Boolean).join(' ') || 'X post';
     const labels = photos.map((p, i) => p.alt || (photos.length === 1 ? 'Photo' : 'Photo ' + (i + 1)));
     const attribution = (quoted ? 'Quoting ' : '') + author;
-    const alt = [attribution, part.hasVideo && 'Video', translation, part.title, maxRows ? body.join('\n') : part.text,
+    const alt = [attribution, part.hasVideo && 'Video', translation, reply, part.title, maxRows ? body.join('\n') : source, part.showMore && 'Show more',
         ...(article ? ['X Article', photos[0]?.alt, article.title.join(' '), article.summary.join(' ')] : labels),
-        player && 'youtube.com\n' + player.title, inner?.alt].filter(Boolean).join('\n');
-    return { part, alt, note, inner, article, player, playerY: textEnd + 12, translation, inset, size, avatarSize, top, headline, body, rowHeight, gap, start, height, width,
-        left, right: edge, timeline, detail: !!detail, byline, grid, photoX, photoY, thumbnail, textX, fullWidth, indents };
+        player && 'youtube.com\n' + player.title, part.site && part.site.domain + '\n' + part.site.title,
+        part.poll?.choices.map(o => o.label + ' ' + o.percentage + '%').join('\n'), inner?.alt].filter(Boolean).join('\n');
+    return { part, alt, note, inner, article, player, site, flush, lead, reply, playerY: textEnd + 12, translation, inset, size, avatarSize, top, headline, body, rowHeight, gap, start, height, width,
+        left, right: edge, timeline, byline, grid, photoX, photoY, thumbnail, textX, fullWidth };
 }
 
 const descriptionLimit = 1024;
 type RenderBlock = ReturnType<typeof layout<Image>>;
 
 function useQuoteThumbnail(part: Caption<Dimensions>, nested?: Caption<Dimensions>) {
-    return !nested?.article && (part.photos?.length ?? 0) > 1 && nested?.photos?.length === 1 && !!nested.text;
+    return !nested?.article && !!part.photos?.length && !!nested?.photos?.length && !!nested.text;
 }
 
-// At Discord's estimated 350px preview height, keep at least 14px of body type.
-const readableHeight = (size: number) => 350 * size / 14;
-
-function fitPhotoCaption<Photo extends Dimensions>(ctx: SKRSContext2D, original: ReturnType<typeof layout<Photo>>) {
-    const { part } = original;
-    const footer = part.engagement ? 32 : 0;
-    if (original.height + footer <= readableHeight(original.size)) return original;
-    if (part.photos?.length !== 1 || !part.text || part.quoted || part.title || part.article ||
-        part.note || part.innerQuote || original.body.length > maxPhotoRows) return null;
-    // Recheck the actual line breaks and author height at each size, then use
-    // the readable layout with the largest photo. Longer captions stay selectable.
-    let best: typeof original | null = null;
-    let share = 0;
-    for (const photoStyle of photoStyles) {
-        const block = layout(ctx, part, {theme:'dark', photoStyle}, false, false, false);
-        const height = block.height + footer;
-        if (block.body.length > maxPhotoRows || height > readableHeight(block.size)) continue;
-        if (block.grid.height / height > share) {
-            best = block;
-            share = block.grid.height / height;
+// A square card gets the most out of Discord's preview. Keep the usual width
+// unless the card is taller than that, then use the width with the largest type.
+function fitCard<Photo extends Dimensions>(render: (width: number) => ReturnType<typeof layout<Photo>>[], extra: number) {
+    const side = (blocks: ReturnType<typeof render>) => Math.max(blocks[0].width, blocks.reduce((sum, b) => sum + b.height, extra));
+    let best = render(timelineWidth), size = side(best);
+    const bylines = best.map(b => b.byline?.extraHeight ?? 0);
+    if (size > timelineWidth) for (const width of cardWidths) {
+        const blocks = render(width), next = side(blocks);
+        // Don't push a handle onto its own row to make the card narrower.
+        const stacked = blocks.some((b, i) => (b.byline?.extraHeight ?? 0) > bylines[i]);
+        if (next < size && !stacked) {
+            best = blocks;
+            size = next;
         }
     }
-    return best;
+    return { blocks: best, readable: size <= maxCardSide };
 }
 
 // Missing CDN dimensions can be checked again after decoding the image.
@@ -483,11 +573,9 @@ export function needsNativePhotoText(sections: {caption: Caption; media: Partial
     const ctx = createCanvas(1, 1).getContext('2d');
     const thumbnail = useQuoteThumbnail(parts[0], parts[1]);
     const articleCard = parts.some(p => p.article);
-    const blocks = parts.map(part => layout(ctx, part, {theme:'dark', articleCard},
-        part.quoted && thumbnail, !!parts[1] && !part.quoted, false));
-    if (blocks.length === 1) return !fitPhotoCaption(ctx, blocks[0]);
-    const extra = (parts[0].engagement ? 32 : 0) + 12;
-    return blocks.reduce((height, b) => height + b.height, extra) > readableHeight(blocks[0].size);
+    return !fitCard(width => parts.map(part => layout(ctx, part, {theme:'dark', articleCard, width},
+        part.quoted && thumbnail, !!parts[1] && !part.quoted, false)),
+        (parts[0].engagement ? 32 : 0) + (parts[1] ? 12 : 0)).readable;
 }
 
 // Reserve the text first. Let short galleries use their natural height
@@ -509,23 +597,26 @@ function fitPhotos(blocks: RenderBlock[], height: number, limit: number) {
     return height;
 }
 
-function drawPhotos(ctx: SKRSContext2D, block: Pick<RenderBlock, 'grid' | 'photoX' | 'photoY'>, border: string) {
+function drawPhotos(ctx: SKRSContext2D, block: Pick<RenderBlock, 'grid' | 'photoX' | 'photoY'> & { flush?: boolean; article?: unknown }, border: string) {
     const { tiles, width, height, scale } = block.grid;
     ctx.save();
     ctx.translate(block.photoX + width * (1 - scale) / 2, block.photoY);
     ctx.scale(scale, scale);
     ctx.imageSmoothingQuality = 'high';
-    // Keep the X frame for one photo. In a grid even the corners can contain text.
-    if (tiles.length === 1) {
+    for (const { image, x, y, w, h } of tiles) {
+        ctx.save();
         ctx.beginPath();
-        ctx.roundRect(0, 0, width, height, 16);
+        // The rounded edge of a quote already frames its photo.
+        ctx.roundRect(x, y, w, h, block.flush ? 0 : block.article ? [tileRadius, tileRadius, 0, 0] : tileRadius);
         ctx.clip();
-    }
-    for (const { image, x, y, w, h } of tiles) ctx.drawImage(image, x, y, w, h);
-    if (tiles.length === 1) {
-        ctx.strokeStyle = border;
-        ctx.lineWidth = 2;
-        ctx.stroke();
+        const cover = Math.max(w / image.width, h / image.height);
+        ctx.drawImage(image, (image.width - w / cover) / 2, (image.height - h / cover) / 2, w / cover, h / cover, x, y, w, h);
+        if (!block.flush) {
+            ctx.strokeStyle = border;
+            ctx.lineWidth = 2;
+            ctx.stroke();
+        }
+        ctx.restore();
     }
     ctx.restore();
 }
@@ -553,8 +644,14 @@ function drawArticle(ctx: SKRSContext2D, block: RenderBlock, c: typeof colors.da
     ctx.fillStyle = c.ink;
     for (const row of article.rows) {
         ctx.font = row.font;
-        ctx.fillText(row.text, x, bottom + row.y);
+        ctx.fillText(row.text, x + articlePad, bottom + row.y);
     }
+    // One frame around the cover, headline and summary.
+    ctx.beginPath();
+    ctx.roundRect(x + .5, photoY + .5, grid.width - 1, bottom - photoY + article.height - 1, 16);
+    ctx.strokeStyle = c.edge;
+    ctx.lineWidth = 1;
+    ctx.stroke();
     ctx.restore();
 }
 
@@ -606,10 +703,90 @@ function drawPlayer(ctx: SKRSContext2D, block: RenderBlock, c: typeof colors.dar
     ctx.restore();
 }
 
+function drawSite(ctx: SKRSContext2D, block: RenderBlock, c: typeof colors.dark) {
+    const { site, inset, playerY } = block;
+    if (!site) return;
+    const { image, large, width, title, rows, domain } = site;
+    const height = large ? site.imageHeight : siteHeight;
+    ctx.save();
+    ctx.translate(inset, playerY);
+    ctx.letterSpacing = '0px';
+    ctx.imageSmoothingQuality = 'high';
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(0, 0, width, height, 16);
+    ctx.clip();
+    if (large && image) {
+        ctx.drawImage(image, 0, 0, width, height);
+        if (title) {
+            ctx.font = font(20);
+            ctx.fillStyle = 'rgba(0,0,0,.77)';
+            ctx.beginPath();
+            ctx.roundRect(12, height - 42, ctx.measureText(title).width + 16, 30, 4);
+            ctx.fill();
+            ctx.fillStyle = '#fff';
+            ctx.fillText(title, 20, height - 20);
+        }
+    } else {
+        ctx.fillStyle = c.edge;
+        ctx.fillRect(0, 0, siteHeight, siteHeight);
+        if (image?.width && image.height) {
+            const crop = Math.min(image.width, image.height);
+            ctx.drawImage(image, (image.width - crop) / 2, (image.height - crop) / 2, crop, crop, 0, 0, siteHeight, siteHeight);
+        }
+        ctx.fillRect(siteHeight, 0, 1, siteHeight);
+    }
+    ctx.restore();
+    ctx.beginPath();
+    ctx.roundRect(.5, .5, width - 1, height - 1, 16);
+    ctx.strokeStyle = c.edge;
+    ctx.stroke();
+    ctx.fillStyle = c.quiet;
+    ctx.font = font(20);
+    if (large) ctx.fillText('From ' + domain, 0, height + 24);
+    else {
+        const x = siteHeight + 14;
+        let y = (siteHeight - 28 * (2 + rows.length)) / 2 + 21;
+        ctx.fillText(domain, x, y);
+        rows.forEach((row, i) => ctx.fillText(row, x, y + 28 * (i + 2)));
+        ctx.fillStyle = c.ink;
+        ctx.font = font(22);
+        ctx.fillText(title, x, y += 28);
+    }
+    ctx.restore();
+}
+
+function drawPoll(ctx: SKRSContext2D, block: RenderBlock, c: typeof colors.dark) {
+    const { inset, right, playerY } = block, { poll } = block.part;
+    if (!poll) return;
+    const width = right - inset;
+    const top = Math.max(...poll.choices.map(o => o.percentage));
+    ctx.save();
+    ctx.translate(inset, playerY);
+    ctx.letterSpacing = '0px';
+    for (const [i, { label, percentage }] of poll.choices.entries()) {
+        const y = i * pollRow, leads = percentage === top && top > 0;
+        ctx.fillStyle = leads ? c.accent : c.edge;
+        ctx.beginPath();
+        ctx.roundRect(0, y, Math.max(8, width * percentage / 100), pollRow - 6, 6);
+        ctx.fill();
+        ctx.fillStyle = leads ? '#fff' : c.body;
+        ctx.font = font(postType.size - 2, leads);
+        const share = percentage + '%', shareWidth = ctx.measureText(share).width;
+        ctx.fillText(cut(ctx, label, width - shareWidth - 40), 12, y + 28);
+        ctx.fillStyle = c.body;
+        ctx.fillText(share, width - shareWidth - 4, y + 28);
+    }
+    ctx.fillStyle = c.quiet;
+    ctx.font = font(20);
+    ctx.fillText(poll.status, 0, poll.choices.length * pollRow + 22);
+    ctx.restore();
+}
+
 // Keep the gallery separate from the selectable caption. Reuse the card's
 // uncropped rows, but spend the entire image resolution on the photos.
 export async function renderTweetAlbum(photos: NonNullable<Caption['photos']>, maxBytes: number) {
-    const grid = photoGrid(photos.map(p => p.image), 1024, false);
+    const grid = photoGrid(photos.map(p => p.image), 1024, false, 2);
     const scale = Math.min(4096 / Math.max(grid.width, grid.height),
         Math.max(1, ...grid.tiles.map(tile => tile.image.width / tile.w)));
     const canvas = createCanvas(Math.ceil(grid.width * scale), Math.ceil(grid.height * scale));
@@ -617,7 +794,8 @@ export async function renderTweetAlbum(photos: NonNullable<Caption['photos']>, m
     ctx.fillStyle = videoColors.paper;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.scale(scale, scale);
-    drawPhotos(ctx, {grid, photoX: 0, photoY: 0}, videoColors.edge);
+    // Screenshots can have text in their corners, so leave them square here.
+    drawPhotos(ctx, {grid, photoX: 0, photoY: 0, flush: true}, videoColors.edge);
     const buffer = await canvas.encode('jpeg', 93);
     if (buffer.length > maxBytes) return null;
     const alt = photos.map((p, i) => p.alt || 'Photo ' + (i + 1)).join('\n');
@@ -629,12 +807,12 @@ const playIcon = new Path2D('M-3.5 -6 L6 0 L-3.5 6 Z');
 
 function timelineByline(ctx: SKRSContext2D, block: RenderBlock | ReturnType<typeof innerLayout>,
     c: typeof colors.dark) {
-    const { part, byline, right, top, fullWidth, detail } = block;
+    const { part, byline, right, top, fullWidth } = block;
     if (!byline) return;
     const { x, names, nameFont, badgeX, metadata, metadataFont, metaX, lineHeight, extraHeight, post, menu, playX } = byline;
-    const center = top + (extraHeight ? lineHeight / 2 : fullWidth || detail ? block.avatarSize / 2 : 13);
+    const center = top + (extraHeight ? lineHeight / 2 : fullWidth ? block.avatarSize / 2 : 13);
     const lastCenter = center + (names.length - 1) * lineHeight;
-    const baseline = center + (detail ? 5.5 : 7);
+    const baseline = center + 7;
     ctx.font = nameFont;
     ctx.fillStyle = c.ink;
     names.forEach((name, i) => ctx.fillText(name, x, baseline + i * lineHeight));
@@ -661,7 +839,7 @@ function timelineByline(ctx: SKRSContext2D, block: RenderBlock | ReturnType<type
         ctx.lineWidth = 1.35;
         ctx.lineCap = ctx.lineJoin = 'round';
         ctx.stroke(translationIcon);
-        ctx.font = font(detail ? 15 : 20);
+        ctx.font = font(20);
         ctx.fillText(cut(ctx, block.translation, right - left - 21), 21, 14);
         ctx.restore();
     }
@@ -703,14 +881,28 @@ function drawAvatar(ctx: SKRSContext2D, part: Caption, avatar: Image | null, c: 
 function drawNote(ctx: SKRSContext2D, note: string[], inset: number, right: number, y: number, c: typeof colors.discord) {
     if (!note.length) return;
     ctx.letterSpacing = '0px';
+    const height = 58 + note.length * noteLead;
+    ctx.beginPath();
+    ctx.roundRect(inset + .5, y + .5, right - inset - 1, height - 1, 16);
+    ctx.strokeStyle = c.edge;
+    ctx.lineWidth = 1;
+    ctx.stroke();
     ctx.fillStyle = c.edge;
-    ctx.fillRect(inset, y, right - inset, 1);
-    ctx.fillStyle = c.accent;
-    ctx.font = font(noteSize, true);
-    ctx.fillText('Community Note', inset, y + 29);
+    ctx.fillRect(inset, y + 42, right - inset, 1);
     ctx.fillStyle = c.body;
+    // The three people beside X's heading.
+    for (const [x, size] of [[20, .8], [40, .8], [30, 1]] as const) {
+        ctx.beginPath();
+        ctx.arc(inset + x, y + 17, 4 * size, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.roundRect(inset + x - 6 * size, y + 23, 12 * size, 8 * size, [5, 5, 1, 1]);
+        ctx.fill();
+    }
+    ctx.font = font(noteSize, true);
+    ctx.fillText('Readers added context', inset + 54, y + 29);
     ctx.font = font(noteSize);
-    note.forEach((line, i) => ctx.fillText(line, inset, y + 56 + noteLead * i));
+    note.forEach((line, i) => ctx.fillText(line, inset + 14, y + 68 + noteLead * i));
 }
 
 function drawInnerQuote(ctx: SKRSContext2D, inner: ReturnType<typeof innerLayout>, avatar: Image | null, c: typeof colors.dark) {
@@ -792,16 +984,27 @@ function draw(ctx: SKRSContext2D, block: RenderBlock, [avatar, innerAvatar]: (Im
         }
     }
     let y = start + size;
+    if (block.reply) {
+        const label = 'Replying to ';
+        ctx.letterSpacing = '0px';
+        ctx.font = font(size - 2);
+        ctx.fillStyle = c.quiet;
+        ctx.fillText(label, inset, y - block.lead);
+        ctx.fillStyle = c.accent;
+        const x = inset + ctx.measureText(label).width;
+        ctx.fillText(cut(ctx, block.reply.slice(label.length), block.right - x), x, y - block.lead);
+    }
     ctx.fillStyle = quoted ? c.body : c.ink;
     for (const rows of [headline, body]) {
         ctx.font = font(size, rows === headline);
         ctx.letterSpacing = timeline && rows === body ? '0.18px' : '0px';
-        for (const [i, line] of rows.entries()) {
-            const left = block.textX + (rows === body ? block.indents?.[i] ?? 0 : 0);
-            if (timeline && /[@#]/.test(line)) {
+        for (const line of rows) {
+            const left = block.textX;
+            if (timeline && (/[@#$]/.test(line) || part.links?.some(link => line.includes(link)))) {
                 let x = left;
-                for (const token of line.split(/((?<![\w@#])(?:@\w{1,30}\b|#[\p{L}\p{N}_]+))/u)) {
-                    ctx.fillStyle = /^[@#]/.test(token) ? c.accent : c.body;
+                for (const token of line.split(/((?<![\w@#$])(?:@\w{1,30}\b|#[\p{L}\p{N}_]+|\$[A-Za-z]{1,6}\b)|(?<!\S)[^\s.]+\.\S+)/u)) {
+                    const link = /^(?:[@#]|\$[A-Za-z])/.test(token) || part.links?.includes(token);
+                    ctx.fillStyle = link ? c.accent : c.body;
                     ctx.fillText(token, x, y);
                     x += ctx.measureText(token).width;
                 }
@@ -813,9 +1016,25 @@ function draw(ctx: SKRSContext2D, block: RenderBlock, [avatar, innerAvatar]: (Im
         }
         y += gap;
     }
-    if (block.grid.height) drawPhotos(ctx, block, c.edge);
+    if (part.showMore) {
+        ctx.fillStyle = c.accent;
+        ctx.font = font(size);
+        ctx.fillText('Show more', block.textX, y - gap);
+    }
+    if (block.grid.height) {
+        ctx.save();
+        if (block.flush) {
+            ctx.beginPath();
+            ctx.roundRect(block.left + 1, 1, width - block.left - rightPad - 2, height - 2, 15);
+            ctx.clip();
+        }
+        drawPhotos(ctx, block, c.edge);
+        ctx.restore();
+    }
     if (block.article) drawArticle(ctx, block, c);
     if (block.player) drawPlayer(ctx, block, c);
+    if (block.site) drawSite(ctx, block, c);
+    if (part.poll) drawPoll(ctx, block, c);
     if (block.inner) {
         ctx.save();
         ctx.translate(0, height - noteHeight(block.note) - block.inner.height - 12);
@@ -892,32 +1111,29 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     // A full second photograph below a gallery makes Discord shrink the text.
     const quoteThumbnail = useQuoteThumbnail(part, nested);
     const standalone = parts.length === 1 && !part.quoted && !options.videoFrame && !part.hasVideo &&
-        !part.photos?.length && !part.article && !part.innerQuote && !!part.engagement;
+        !part.photos?.length && !part.article && !part.innerQuote && !part.site && !part.poll && !!part.engagement;
     // A standalone clip can use the entire player width below its byline.
     // Leave the avatar column clear for thread connectors and nested cards.
     const fullWidth = !!(timeline && options.videoFrame && parts.length === 1 && !part.quoted && !part.photos?.length);
     // Preserve the full conversation budget regardless of which author has the clip.
     const videoByline = parts.length > 1 ? parts.findIndex(p => p.hasVideo) : -1;
     const compactVideo = part.hasVideo && parts.length === 1;
-    const maxHeight = !timeline ? 640 : compactVideo ? 960 : 1500;
+    const maxHeight = !timeline ? 640 : compactVideo ? 960 : 1700;
     const articleCard = parts.some(p => p.article);
     const layoutOptions = (i: number) => ({ ...options, articleCard, standalone, videoByline: i === videoByline });
     // Bound the measurement work for very long posts.
-    const blocks = parts.map((p, i) => {
+    const render = (width?: number) => parts.map((p, i) => {
         const measured = p.text.length > 4096 ? { ...p, text: p.text.slice(0, 4096) + '…' } : p;
-        return layout(measure, measured, layoutOptions(i), p.quoted && quoteThumbnail, !!nested && p === part, fullWidth);
+        return layout(measure, measured, { ...layoutOptions(i), width }, p.quoted && quoteThumbnail, !!nested && p === part, fullWidth);
     });
-    if (options.fitPhoto && timeline && blocks.length === 1) {
-        // The decoded photo can have different dimensions from the CDN metadata.
-        const fitted = fitPhotoCaption(measure, blocks[0]);
-        if (!fitted) return null;
-        blocks[0] = fitted;
-    }
+    let blocks: RenderBlock[];
+    if (timeline && !options.videoFrame && !overflow) {
+        blocks = fitCard(render, (part.engagement ? 32 : 0) + (nested || part.quoted ? 12 : 0) + (part.quoted ? 12 : 0)).blocks;
+    } else blocks = render();
     const width = blocks[0].width;
     const rows = blocks.reduce((sum, b) => sum + b.body.length, 0);
     const measuredHeight = blocks.reduce((sum, b) => sum + b.height, 0);
-    const tallPhoto = rows > 20 && blocks.some(b => b.grid.height) && measuredHeight > 800;
-    if (allowExcerpt && (overflow || rows > 30 || tallPhoto || (compactVideo && measuredHeight > maxHeight))) {
+    if (allowExcerpt && (overflow || rows > 30 || (compactVideo && measuredHeight > maxHeight))) {
         // Share twelve lines between authors. A short post leaves the rest
         // for its quote. A standalone post has room for fourteen lines.
         let remaining = blocks.length === 1 ? 14 : 12;
@@ -927,7 +1143,7 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
             const p = blocks[i].part;
             const thumb = !p.article && p.photos?.length === 1 && !!p.text;
             const limit = count > budget || thumb ? budget : undefined;
-            blocks[i] = layout(measure, p, layoutOptions(i), thumb, !!nested && parts[i] === part, fullWidth, limit);
+            blocks[i] = layout(measure, p, { ...layoutOptions(i), width: timeline ? width : undefined }, thumb, !!nested && parts[i] === part, fullWidth, limit);
             remaining -= blocks[i].body.length;
         }
     }
@@ -951,7 +1167,7 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     for (const [i, block] of blocks.entries()) {
         if (parts[i] === part) postIndex = descriptions.length;
         descriptions.push(block.alt);
-        if (block.note.length) descriptions.push('Community Note\n' + block.part.note);
+        if (block.note.length) descriptions.push('Readers added context\n' + block.part.note);
     }
     const stats = engagement?.description;
     if (stats && descriptions.join('\n\n').length + 1 + stats.length <= descriptionLimit) {
@@ -964,7 +1180,7 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
         Promise.all([getAvatar(options, part.avatar), getAvatar(options, part.innerQuote?.avatar)])));
     const framed = timeline && options.videoFrame;
     if (framed && parts.length === 1 && !part.title && !part.text &&
-        !part.note && !part.photos?.length && !part.player && !part.innerQuote && !engagement) {
+        !part.note && !part.photos?.length && !part.player && !part.site && !part.poll && !part.innerQuote && !engagement) {
         const canvas = mediaByline(measure, blocks[0], avatars[0][0]);
         return {buffer: await canvas.encode('png'), alt};
     }

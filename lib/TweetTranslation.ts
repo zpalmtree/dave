@@ -12,7 +12,7 @@ import { isTwitterGifVideoUrl } from './GifVideo.js';
 import { recordTokenSpend } from './TokenSpend.js';
 import { fitTweetVideo, tweetUploadBytes } from './TweetMedia.js';
 import { isTwitterImageUrl, isTwitterVideoUrl, MAX_CARD_PHOTOS, tweetPairFilename, tweetPostFilename } from './TwitterVideo.js';
-import type { Caption, CaptionOptions, PhotoSize } from './TweetCaption.js';
+import type { Caption, CaptionOptions, PhotoSize, PollCard, SiteCard } from './TweetCaption.js';
 import type { Verification } from './TweetTimeline.js';
 
 export interface TweetLink {
@@ -100,12 +100,21 @@ interface Article {
 interface LinkCard {
     url?: string;
     title?: string;
+    description?: string;
+    domain?: string;
     image?: { url?: string; alt?: string };
+}
+interface Poll {
+    choices?: { label?: string; percentage?: number }[];
+    total_votes?: number;
+    ends_at?: string;
+    time_left_en?: string | null;
 }
 interface Post {
     type: string;
     id: string;
     text?: string;
+    raw_text?: { text?: string; display_text_range?: number[]; facets?: { type?: string; replacement?: string; display?: string }[] };
     lang?: string | null;
     author?: { id?: string; name?: string; screen_name?: string; avatar_url?: string; verification?: Verification; blocking?: boolean };
     replies?: number;
@@ -117,7 +126,7 @@ interface Post {
     created_timestamp?: number;
     is_note_tweet?: boolean;
     quote?: Post;
-    replying_to?: { status?: string } | null;
+    replying_to?: { status?: string; screen_name?: string } | null;
     reposted_by?: unknown;
     community_note?: { text?: string } | null;
     possibly_sensitive?: boolean;
@@ -125,7 +134,7 @@ interface Post {
     media?: { all?: Media[]; photos?: Media[]; videos?: Media[]; external?: unknown; broadcast?: unknown };
     article?: Article;
     card?: LinkCard;
-    poll?: unknown;
+    poll?: Poll;
 }
 interface Media {
     type: string;
@@ -153,6 +162,65 @@ function cleanText(text: string): string {
         .replace(/[ \t]+$/gm, '')
         .replace(/\n{3,}/g, '\n\n')
         .trim();
+}
+
+// X keeps its shortened links in the text. It drops the last one when the
+// website's card appears below, and shows no card for a quote or beside one.
+function timelineText(post: Post, card: boolean) {
+    let text = withoutReplyMentions(post);
+    const links: string[] = [];
+    const facets = post.raw_text?.facets;
+    for (const { type, replacement, display } of Array.isArray(facets) ? facets : []) {
+        if (type !== 'url' || typeof replacement !== 'string' || typeof display !== 'string' ||
+            !replacement || !display || /\s|^https?:/i.test(display)) continue;
+        const at = text.indexOf(replacement);
+        if (at < 0) continue;
+        const after = text.slice(at + replacement.length);
+        if (card && !after.trim()) {
+            text = text.slice(0, at);
+            continue;
+        }
+        text = text.slice(0, at) + display + after;
+        links.push(display);
+    }
+    return { text: cleanText(text), links };
+}
+
+function drawsCard(post: Post) {
+    return !!post.card && !post.quote && !post.article && !postMedia(post).length;
+}
+
+// X opens a long post with the words that fit in 280 weighted characters.
+// A link always counts as 23, whatever its length.
+function noteOpening(text: string, links: string[] = []) {
+    let width = 0;
+    let end = 0;
+    for (const token of text.match(/\s+|\S+/gu) ?? []) {
+        const start = end;
+        if (links.includes(token)) {
+            width += 23;
+            end += token.length;
+        } else for (const { segment } of graphemes.segment(token)) {
+            width += columnWidth(segment);
+            if (width > 280) break;
+            end += segment.length;
+        }
+        if (width > 280) {
+            // Keep whole words, except in scripts that don't put spaces between them.
+            const split = [...graphemes.segment(token)].some(({ segment }) => /^\p{L}/u.test(segment) && WIDE_GRAPHEME.test(segment));
+            return text.slice(0, split || !start ? end : start).trimEnd();
+        }
+    }
+    return undefined;
+}
+
+// A reply starts with the accounts it answers. X leaves them out of the text.
+function withoutReplyMentions(post: Post) {
+    const text = typeof post.text === 'string' ? post.text : '';
+    const { text: raw, display_text_range: range } = post.raw_text ?? {};
+    if (!post.replying_to || typeof raw !== 'string' || !Array.isArray(range) || !(range[0] > 0)) return text;
+    const mentions = Array.from(raw).slice(0, range[0]).join('');
+    return /^(?:@\w{1,30}\s+)+$/.test(mentions) && text.startsWith(mentions) ? text.slice(mentions.length) : text;
 }
 
 function plainText(text: string): string {
@@ -494,6 +562,8 @@ interface PostPart {
     title?: string;
     text: string;
     imageText: string;
+    links?: string[];
+    shortened?: boolean;
     introParagraphs?: number;
     language?: string;
     quoted: boolean;
@@ -556,16 +626,22 @@ async function previewFor(id: string, request: typeof fetch, translator: typeof 
         // Keep the original under its own byline if translation fails.
         // Other captions and media on this timeline card can still render.
         const original = articleText(item, !translator ? 'full' : timeline ? 'timeline' : 'excerpt');
+        const shown = timeline && !item.article ? timelineText(item, !quoted && drawsCard(item)) : undefined;
+        if (shown && (shown.links.length || post.replying_to || item.replying_to) && shown.text) original.text = shown.text;
         const [translated] = await Promise.all([
             translator && caption(item, translator, original),
             ...postMedia(item).map(media => fitTweetVideo(media, request)),
         ]);
         const body = translated ?? (timeline ? { ...original, language: undefined } : null);
         if (!body) return null;
+        // Selectable text gets its links on a separate, clickable line.
+        const links = shown?.links ?? [];
+        const text = links.reduce((all, link) => all.replace(link, ''), body.text);
+        const opening = timeline && (item.is_note_tweet ?? item.card) && !item.article ? noteOpening(body.text, links) : undefined;
         return {
             post: item,
-            title: body.title, text: plainText(body.text), imageText: body.text,
-            language: body.language, quoted, introParagraphs: original.introParagraphs,
+            title: body.title, text: plainText(text), imageText: opening ?? body.text,
+            links, shortened: opening !== undefined, language: body.language, quoted, introParagraphs: original.introParagraphs,
         };
     }
     async function parentPart() {
@@ -920,7 +996,7 @@ export async function tweetAlbumItems(id: string, request = fetch) {
 // An omitted download can still be used for a separate gallery. Return
 // null on failure so we don't retry the same photos during this render.
 async function photoDetails(parts: PostPart[], media: Media[][], options: CaptionOptions) {
-    if (options.theme !== 'dark' || (parts.length === 1 && parts[0].post.quote)) return;
+    if (options.theme !== 'dark') return;
     const count = media.reduce((n, group) => n + group.length, 0);
     if (!count || count > MAX_CARD_PHOTOS) return;
     for (const [i, group] of media.entries()) {
@@ -976,45 +1052,27 @@ async function quoteThumbnail(item: Media | undefined, options: CaptionOptions) 
     return (await (options.photo ?? loadPostPhoto)(url, 'small')) ?? undefined;
 }
 
-// A link card's banner is a fallback, not an uploaded photo. When the
-// other author shared photos, keep the destination in the caption instead.
-function photoQuoteLink(parts: PostPart[], sections: {media: Media[]; fallback: Media | null}[]) {
-    if (sections.length !== 2) return;
-    const index = sections.findIndex(({media, fallback}, i) =>
-        parts[i].post.card && !parts[i].post.article && (fallback || !media.length));
-    if (index < 0) return;
-    const other = sections[1 - index];
-    if (other.fallback || !other.media.length || !other.media.every(item => item.type === 'photo' &&
-        item.url?.startsWith('https://pbs.twimg.com/media/') && isTwitterImageUrl(item.url))) return;
-    const link = cardLink(parts[index].post.card, true);
-    if (link) return {index};
+// X draws a website card only for a post without a quote or media of its own.
+function siteCard(post: Post): SiteCard | undefined {
+    const { card } = post;
+    if (!drawsCard(post) || youtubeId(post) || !cardLink(card)) return;
+    const title = typeof card?.title === 'string' ? cleanText(card.title).replace(/\s+/g, ' ') : '';
+    if (!title && !cardMedia(card)) return;
+    return {
+        title, domain: (/^[a-z0-9.-]+$/i.test(card?.domain ?? '') ? card!.domain! : new URL(card!.url!).hostname).replace(/^www\./, ''),
+        description: typeof card?.description === 'string' ? cleanText(card.description) : undefined,
+    };
 }
 
-// FxTwitter expands a quoted long post, including the site banner for a
-// link at the end. X shows only the opening text inside the quote. Bound it
-// before measuring the pair so it can't crowd out the linked author's text.
-function quotedNotePreview([main, quote]: PostPart[]) {
-    if (!quote || quote.innerQuote || main.post.replying_to || main.post.article || hasMedia(main.post)) return;
-    const { post, imageText } = quote;
-    if (!imageText || post.article || postMedia(post).length || post.media?.external || post.media?.broadcast) return;
-    // Some responses lack the flag. Only infer a long post in that case
-    // when a link card accompanies more than a normal post's worth of text.
-    if (!(post.is_note_tweet ?? post.card)) return;
-    let width = 0;
-    let end = 0;
-    for (const { segment } of graphemes.segment(imageText)) {
-        width += columnWidth(segment);
-        if (width > 280) {
-            const prefix = imageText.slice(0, end);
-            // Back up within a word, but keep complete emoji, punctuation
-            // and text in scripts that do not use spaces between words.
-            const inWord = /^[\p{L}\p{N}]/u.test(segment) && !WIDE_GRAPHEME.test(segment);
-            return (inWord ? prefix.replace(/\s+[\p{L}\p{N}\p{M}’'-]{1,30}$/u, '') : prefix).trimEnd();
-        }
-        end += segment.length;
-    }
-    // A translation can be shorter than the original long post.
-    return post.is_note_tweet ? imageText : undefined;
+function pollCard({ poll }: Post): PollCard | undefined {
+    const choices = (Array.isArray(poll?.choices) ? poll!.choices : []).slice(0, 4).flatMap(({ label, percentage }) =>
+        typeof label === 'string' && typeof percentage === 'number' && percentage >= 0 && percentage <= 100
+            ? [{ label: cleanText(label), percentage: Math.round(percentage * 10) / 10 }] : []);
+    if (choices.length < 2) return;
+    const votes = Number.isSafeInteger(poll!.total_votes) ? poll!.total_votes!.toLocaleString('en-US') + ' votes' : '';
+    const ended = !!poll!.ends_at && Date.parse(poll!.ends_at) <= Date.now();
+    const left = ended ? 'Final results' : typeof poll!.time_left_en === 'string' ? poll!.time_left_en : '';
+    return { choices, status: [votes, left].filter(Boolean).join(' · ') };
 }
 
 // Translation preserves the paragraphs of the author's post followed by the
@@ -1066,7 +1124,7 @@ function mediaTextBlocks(part: PostPart, note: string | undefined, budget: numbe
 }
 
 async function captionCards(results: (PostPart[] | null)[], options: CaptionOptions) {
-    const { needsNativePhotoText, renderMediaQuote, renderTweetCaption } = await import('./TweetCaption.js');
+    const { needsNativePhotoText, quotedText, renderMediaQuote, renderTweetCaption } = await import('./TweetCaption.js');
     const files: AttachmentBuilder[] = [];
     const components = [];
     let length = 0;
@@ -1082,12 +1140,19 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         };
         const post = parts[0].post;
         const section = (part: PostPart) => {
-            const { user, name, postUrl, avatar, media, fallback } = postDetails(part.post);
+            const details = postDetails(part.post);
+            const { user, name, postUrl, avatar } = details;
+            // Only an article's cover stands in for a photo. Website images belong to their card.
+            const banner = black && !!details.fallback && !part.post.article?.cover_media;
+            const media = banner ? [] : details.media, fallback = banner ? null : details.fallback;
             const { replies, reposts, quotes, likes, bookmarks, views } = part.post;
             const story = black && !post.replying_to?.status && splitArticle(part, media);
             const caption: Caption = {
                 name, handle: user === 'i' ? '' : user, avatar, quoted: part.quoted,
                 ...(story || {title: part.title, text: part.imageText}),
+                ...(black && { links: part.links, showMore: part.shortened && !part.quoted, poll: pollCard(part.post),
+                    replyingTo: part.quoted && /^\w{1,30}$/.test(part.post.replying_to?.screen_name ?? '') ? part.post.replying_to!.screen_name : undefined,
+                    site: part.quoted ? undefined : siteCard(part.post) }),
                 translatedFrom: black ? part.language : undefined,
                 note: black && typeof part.post.community_note?.text === 'string'
                     ? part.post.community_note.text.trim() : undefined,
@@ -1098,11 +1163,6 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
             return { caption, media, postUrl, fallback };
         };
         const sections = parts.map(section);
-        const notePreview = black && quotedNotePreview(parts);
-        if (notePreview) {
-            sections[1].caption.text = notePreview;
-            sections[1].media = [];
-        }
         const inner = parts[1]?.innerQuote;
         if (inner) {
             const { caption, media } = section(inner);
@@ -1113,9 +1173,6 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         }
         const simplePhotoPost = black && !post.replying_to?.status && (!post.quote || !!sections[1]) &&
             parts.every(p => !p.post.possibly_sensitive);
-        // Choose the media owner for replies after excluding the site banner.
-        const external = simplePhotoPost ? photoQuoteLink(parts, sections) : undefined;
-        if (external) sections[external.index].media = [];
         if (black) {
             const { loadYouTube } = await import('./TweetCaption.js');
             await Promise.all(sections.map(async ({ caption }, i) => {
@@ -1129,7 +1186,14 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         const parent = sections[0], quote = sections[1];
         const previous = parts[0].parent;
         const context = previous && section(previous);
-        const contextPhotos = previous && context && !context.fallback
+        if (black) {
+            const { loadPostPhoto } = await import('./TweetCaption.js');
+            await Promise.all([[parent.caption, post] as const, ...(context ? [[context.caption, previous!.post] as const] : [])].map(async ([{ site }, source]) => {
+                const image = site && cardMedia(source.card)?.url;
+                if (image) site.image = await (options.photo ?? loadPostPhoto)(image, 'card').catch(() => null);
+            }));
+        }
+        const contextPhotos = previous && context && !context.fallback && !previous.post.quote
             ? await photoDetails([previous], [context.media], options) : undefined;
         // Keep the linked post as the command source even when its parent
         // needs a native gallery directly below its own byline.
@@ -1148,22 +1212,21 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         // A long post or portrait can make the whole card unreadably small.
         // Use FxTwitter's dimensions to skip the download when possible.
         const photoPost = photoName && simplePhotoPost && postItems.every(m => m.url?.startsWith('https://pbs.twimg.com/media/'));
-        const fitPhoto = !!photoPost && !quote && postItems.length === 1 && !!parent.caption.text && ordinaryPhoto(postItems[0]);
-        const useNative = !!album || !!external || (photoPost ? needsNativePhotoText(sections) : false);
+        const useNative = !!album || (photoPost ? needsNativePhotoText(sections) : false);
         const photos = photoName && !useNative
             ? await photoDetails(parts, sections.map(s => s.media), options) : undefined;
-        // A single photo is measured against the decoded image during rendering.
-        const nativeLayout = useNative ?? !!(!fitPhoto && photos && needsNativePhotoText(sections, photos));
+        // A decoded photo can have different dimensions from its metadata.
+        const nativeLayout = !!useNative || !!(photoPost && photos && needsNativePhotoText(sections, photos));
         // Match the parent's frame even if the reply fits in one PNG.
         const imageOptions = { ...options, videoFrame: hasParentGallery || options.videoFrame, allowExcerpt: true };
         const fileBudget = Math.floor(tweetUploadBytes / results.length);
         let detail = photos && !nativeLayout ? await renderTweetCaption({
             ...parent.caption, photos: photos[0],
-        }, { ...imageOptions, fitPhoto }, quote && { ...quote.caption, photos: photos[1] }, before).catch(() => null) : null;
+        }, imageOptions, quote && { ...quote.caption, photos: photos[1] }, before).catch(() => null) : null;
         // Several large PNGs can exceed the same shared upload limit as an album.
-        if (fitPhoto && detail && detail.buffer.length > fileBudget) detail = null;
+        if (photoPost && detail && detail.buffer.length > fileBudget) detail = null;
         // If neither lookup supplied dimensions, preserve the original gallery URL.
-        const measuredPhoto = fitPhoto && (useNative !== null || !!photos);
+        const measuredPhoto = !!photoPost && sections.some(s => s.caption.text) && (useNative !== null || !!photos);
         const nativePhoto = nativeLayout || (!detail && (measuredPhoto || sections.some(s => s.caption.article)));
         // Any media outside the rendered image needs the same container
         // and matching caption background as a native video player.
@@ -1187,14 +1250,14 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         const selectable = sections.map(({caption}) => nativeText && (!caption.innerQuote || !!splitInner));
         const display: Caption[] = sections.map(({caption}, i) => ({
             ...caption,
-            ...(selectable[i] ? { text: '', title: undefined, article: undefined, note: undefined, player: undefined, innerQuote: undefined } : {}),
+            ...(selectable[i] ? { text: '', title: undefined, article: undefined, note: undefined, player: undefined, site: undefined, showMore: undefined, replyingTo: undefined, innerQuote: undefined } : {}),
             engagement: singleClip || videoCaptions || nativePhoto ? undefined : caption.engagement,
             hasVideo: players[i],
         }));
         let whole = detail;
         if (!whole && !nativeText && quote && (singleClip || (!parent.media.length && (black || !quote.media.length)))) {
             // Keep the two authors together, even for a video-only post.
-            whole = await renderTweetCaption(display[0], { ...captionOptions, postDetail: !!notePreview }, display[1], before);
+            whole = await renderTweetCaption(display[0], captionOptions, display[1], before);
         }
         const [images, innerImage, contextImage] = await Promise.all([
             whole ? [whole] : Promise.all(display.map((caption, i) =>
@@ -1256,7 +1319,13 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         // Keep the whole URL clickable even when the body needs an excerpt.
         // Links in a rendered caption can't be clicked, so give them a row below it.
         const linkLimit = Math.floor(4000 / results.length) - 200;
-        const outside = black ? parts.map((p, i) => i === 1 && notePreview ? [] : destinations(p.post, true)) : [];
+        const outside = black ? parts.map((p, i) => {
+            const shown = p.quoted ? quotedText(p.imageText, !!p.post.replying_to?.screen_name, !!parent.media.length && !!quote?.media.length) : p.imageText;
+            if (selectable[i] || (shown === p.imageText && !p.shortened)) return destinations(p.post, true);
+            // X also hides the links past the point where it cuts the text.
+            const text = (p.post.raw_text?.facets ?? []).filter(f => f.display && shown.includes(f.display)).map(f => f.replacement).join(' ');
+            return destinations({ ...p.post, text, card: p.quoted ? undefined : p.post.card }, true);
+        }) : [];
         const captionLinks = outside.map((links, i) => selectable[i] ? linkLines(links, Math.floor(linkLimit / authors)) : '');
         const below = linkLines([...(black && previous ? destinations(previous.post, true) : []),
             ...outside.filter((_, i) => !selectable[i]).flat()], linkLimit - captionLinks.join('').length);
