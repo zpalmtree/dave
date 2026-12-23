@@ -66,8 +66,9 @@ summarized or the material supplied to the bot.
 
 AI features send the necessary prompt, conversation context, or media to the
 provider used by that feature. Integrations include OpenAI, Anthropic, Google,
-xAI and Groq; not every command uses every provider. Video processing may also
-use operator-managed workers. Link-preview and other external-service features
+xAI and Groq. Each command uses the providers needed for that feature.
+Video processing and AI requests made by the operator may also run on
+operator-managed workers. Link-preview and other external-service features
 send the relevant URL or request to the corresponding service. Hosting and
 storage providers process data as part of operating the application.
 

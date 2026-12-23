@@ -2,6 +2,7 @@ import { pinVideoPlanToAudio, VideoSourceAudioLyrics } from './VideoSourceAudio.
 import { configuredVideoPlannerVariant, createFrontierVideoPlan, FrontierPlannerRejectedError, VideoPlannerTimeoutError, VideoPlanSourceImage } from './VideoFrontierPlanner.js';
 import { VideoFrontierCallOptions, VideoPlannerRequestLimitError, VideoUsagePersistenceError, withVideoPlannerRequestLimit } from './VideoUsage.js';
 import { videoTextModelCapabilities } from './VideoModelCapabilities.js';
+import { PlanError } from './PersonalPlan.js';
 import { VIDEO_MUSE_PLANNER_MODEL, VIDEO_MODELS, VideoModelId } from './VideoProtocol.js';
 import { approvedRecoveryContract, recoveryHash, repairVideoTiming, requireRecoveryPlanningPolicy, splitLongVideoSegments } from './VideoRecovery.js';
 import { classificationReviewHash, reviewVideoMinorClassification, VideoClassificationReview } from './VideoClassificationReview.js';
@@ -111,7 +112,7 @@ export async function prepareRecoveryPlan(input: {
             if (input.requireOriginalFirstFrame) contract.original_first_frame = true;
             return { plan, contract, contract_hash: recoveryHash(contract), prompt, notice };
         } catch (error) {
-            if (error instanceof VideoUsagePersistenceError) throw error;
+            if (error instanceof VideoUsagePersistenceError || error instanceof PlanError) throw error;
             if (error instanceof VideoPlannerTimeoutError) {
                 throw new RecoveryLocalPlanRequired('planner_timeout', null, error.message);
             }
@@ -129,6 +130,10 @@ export async function prepareRecoveryPlan(input: {
 }
 
 function useMuseFallback(options: VideoFrontierCallOptions): boolean {
+    if (options.personalPlan) {
+        const primary = videoTextModelCapabilities(options.plannerModel || configuredVideoPlannerVariant().plannerModel).provider;
+        if ((primary === 'openai' || primary === 'anthropic') && options.personalPlan[primary]) return false;
+    }
     return process.env.VIDEO_MUSE_FALLBACK !== '0'
         && (options.plannerModel || configuredVideoPlannerVariant().plannerModel) !== VIDEO_MUSE_PLANNER_MODEL;
 }

@@ -7,6 +7,8 @@ import { extractGrokCostUsd, isGrokImageModerationRejection } from './GrokRespon
 import { VideoSourceCompositeProvider } from './VideoProtocol.js';
 import { VideoKeyframeReference } from './VideoKeyframeReferences.js';
 import { requestPlannerResponse } from './VideoFrontierPlanner.js';
+import { drawVideoPlanImage } from './VideoPlanProvider.js';
+import { PlanError } from './PersonalPlan.js';
 import { videoTextModelCapabilities } from './VideoModelCapabilities.js';
 import {
     VideoFrontierCallOptions,
@@ -529,6 +531,17 @@ async function generateOpenAIKeyframe(
     options: VideoKeyframeOptions,
     editTarget?: VideoKeyframeResult,
 ): Promise<VideoKeyframeResult> {
+    const outputSizes: Record<VideoKeyframeAspectRatio, string> = {
+        '1:1': '1024x1024', '2:3': '1024x1536', '3:2': '1536x1024', '3:4': '1152x1536',
+        '4:3': '1536x1152', '9:16': '864x1536', '16:9': '1536x864', '21:9': '1536x640',
+    };
+    const outputSize = outputSizes[options.aspectRatio || '16:9'];
+    const fullPrompt = imageEditPrompt(prompt, references, options, editTarget);
+    const inputImages = editTarget ? [...references, editTarget] : references;
+    if (options.personalPlan?.openai) {
+        return drawVideoPlanImage(options.personalPlan.openai, fullPrompt, inputImages,
+            'keyframe_candidate_openai', attempt, options, 180_000, outputSize);
+    }
     const started = Date.now();
     let outcome: 'success' | 'error' = 'error';
     let detail: string | undefined;
@@ -538,20 +551,6 @@ async function generateOpenAIKeyframe(
     if (options.abortSignal?.aborted) controller.abort();
     const timeout = setTimeout(() => controller.abort(), 3 * 60 * 1000);
     try {
-        const aspectRatio = options.aspectRatio || '16:9';
-        const outputSizes: Record<VideoKeyframeAspectRatio, string> = {
-            '1:1': '1024x1024',
-            '2:3': '1024x1536',
-            '3:2': '1536x1024',
-            '3:4': '1152x1536',
-            '4:3': '1536x1152',
-            '9:16': '864x1536',
-            '16:9': '1536x864',
-            '21:9': '1536x640',
-        };
-        const outputSize = outputSizes[aspectRatio];
-        const fullPrompt = imageEditPrompt(prompt, references, options, editTarget);
-        const inputImages = editTarget ? [...references, editTarget] : references;
         await options.beforeRequest?.({ stage: 'keyframe_candidate_openai', attempt, provider: 'openai',
             model: VIDEO_KEYFRAME_FALLBACK_MODEL, maxInputTokens: videoRequestInputTokenBound({ fullPrompt, references: inputImages.map(() => ({ type: 'input_image' })) }),
             maxOutputTokens: 32768, maxImages: 1 });
@@ -932,7 +931,7 @@ export async function createVideoEditStill(
         }
     }
     options.abortSignal?.throwIfAborted();
-    if (!config.geminiApiKey || Date.now() >= deadline) throw failure;
+    if (options.personalPlan?.openai || !config.geminiApiKey || Date.now() >= deadline) throw failure;
     // Use a native edit request, not the new-scene/keyframe prompt that can pull the camera back.
     const source = await loadImage(frame.bytes);
     const aspectRatio = VIDEO_EDIT_STILL_GEMINI_ASPECT_RATIOS.reduce((best, ratio) => {
@@ -1011,6 +1010,10 @@ async function requestVideoEditStill(
     extras: VideoEditStillImage[] = [],
 ): Promise<VideoKeyframeResult> {
     const images = [frame, replacement, ...extras];
+    if (options.personalPlan?.openai) {
+        return drawVideoPlanImage(options.personalPlan.openai, prompt, images, stage, attempt, options,
+            options.requestTimeoutMs ?? 240_000);
+    }
     const model = VIDEO_KEYFRAME_FALLBACK_MODEL;
     const started = Date.now();
     let outcome: 'success' | 'error' = 'error';
@@ -1233,7 +1236,7 @@ export async function reviewVideoKeyframe(
         );
         return review as VideoKeyframeReview;
     } catch (error) {
-        const reportedError = timedOut
+        const reportedError = timedOut && !(error instanceof PlanError)
             ? new Error('First-frame visual review timed out.')
             : error;
         detail = reportedError instanceof Error ? reportedError.message : String(reportedError);
@@ -1263,7 +1266,7 @@ async function optionalReview(
             if (!review.acceptable) options.rejectedCandidates?.push({ image, review });
             return review;
         } catch (error) {
-            if (error instanceof VideoUsagePersistenceError) throw error;
+            if (error instanceof VideoUsagePersistenceError || error instanceof PlanError) throw error;
             lastError = error;
             if (options.abortSignal?.aborted) break;
         }
@@ -1412,6 +1415,7 @@ function isTransientFailure(error: unknown): boolean {
 }
 
 export function isRetryableVideoKeyframeGenerationFailure(error: unknown): boolean {
+    if (error instanceof PlanError) return false;
     if (error instanceof VideoKeyframeError && error.code === 'moderation') return false;
     return !isModerationFailure(error) && isTransientFailure(error);
 }
@@ -1615,6 +1619,7 @@ async function createConditionalKeyframe(
         generateWithRetry('openai', retryPrompt, references, 1, options),
     ]);
     const gemini = geminiResult.status === 'fulfilled' ? geminiResult.value : null;
+    if (openAIResult.status === 'rejected' && openAIResult.reason instanceof PlanError) throw openAIResult.reason;
     const openai = openAIResult.status === 'fulfilled' ? openAIResult.value : null;
     if (!gemini && !openai) {
         throw new Error('Both corrected first-frame providers failed.');
@@ -1628,7 +1633,7 @@ async function createConditionalKeyframe(
                 comparison = await compareVideoKeyframes(plan, gemini, openai, references, options, nextReview());
                 break;
             } catch (error) {
-                if (error instanceof VideoUsagePersistenceError) throw error;
+                if (error instanceof VideoUsagePersistenceError || error instanceof PlanError) throw error;
                 compareError = error;
             }
         }
@@ -1751,7 +1756,7 @@ async function createFastGatedKeyframe(
                     baselineCandidate || startBaseline(),
                 );
             } catch (error) {
-                if (error instanceof VideoUsagePersistenceError) throw error;
+                if (error instanceof VideoUsagePersistenceError || error instanceof PlanError) throw error;
                 console.warn(
                     '[Video keyframe fast gate] Corrected Flash Lite candidate failed; running the unchanged baseline pipeline.',
                     error,
@@ -1761,7 +1766,7 @@ async function createFastGatedKeyframe(
             console.log('[Video keyframe fast gate] Reviewer unavailable; running the unchanged baseline pipeline.');
         }
     } catch (error) {
-        if (error instanceof VideoUsagePersistenceError) throw error;
+        if (error instanceof VideoUsagePersistenceError || error instanceof PlanError) throw error;
         console.warn('[Video keyframe fast gate] Flash Lite candidate failed; running the unchanged baseline pipeline.', error);
     }
     return createSerialKeyframe(plan, references, options, reviewAttempt);

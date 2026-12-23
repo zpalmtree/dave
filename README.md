@@ -31,6 +31,41 @@ that intent so mention-based privacy controls remain available. Ordinary prefix
 commands and automatic features are limited until access is restored. Restart
 the bot after restoring the intent to enable full functionality again.
 
+## Operator subscription routing
+
+The Discord owner (`config.god`) can run personal OpenAI chat, image generation,
+image edits and transcript cleanup through Codex with ChatGPT. Personal Claude
+chat runs through Claude Code. The broker uses the same routing for OpenAI and
+Anthropic planning, review, keyframes and still edits. Each CLI must be signed in
+on the operator's computer. A missing login, a full usage window or a dropped
+connection stops the selected request. No paid retry is made. The spend ledger
+records these calls as `codex/…` or `claude-code/…` with zero API cost. They
+consume plan usage and are subject to each provider's limits and billing settings.
+
+Other users and Uproar continue to use the bot's existing providers. Speech
+recognition (including timed lyrics), custom fine-tunes, Google, xAI, Meta
+and other independent services can still incur API costs. Keep the bot's
+API configuration for those features. Never upload a CLI login to the server.
+
+1. In the workstation checkout, build with `yarn build`. Check that
+   `codex login status` uses ChatGPT and choose a personal Claude profile.
+   Run `CLAUDE_CONFIG_DIR="$HOME/.claude-profiles/personal" node scripts/plan-worker.mjs --check openai anthropic`.
+2. Review `scripts/systemd/dave-plan.service` for your checkout, CLI paths,
+   resource slice and Claude profile. The SSH alias defaults to `dave` and can
+   be set with `DAVE_PLAN_SSH_HOST`. Install the unit in `~/.config/systemd/user/`,
+   run `systemctl --user daemon-reload` and `systemctl --user enable --now dave-plan.service`.
+   This forwards a private Unix socket through SSH. No public listener is needed.
+3. On the server, verify `test -S ~/.config/dave-plan/worker.sock`. In that
+   private folder, create `providers.json` containing `["openai","anthropic"]`
+   or just the selected provider. Restart both bots and the broker after
+   draining active jobs. The setting is read once at startup.
+
+Use `systemctl --user status dave-plan.service` on the workstation to check
+the link. Restart that unit after updating the workstation code. Stopping the
+unit keeps the server's plan selection in force. To deliberately restore API
+billing, remove the corresponding provider (or the file for both), drain
+active jobs, and restart the bots and broker.
+
 ## Using multiple reference images
 
 Attach the images to your command, reply to an illustrated message, or do both.
