@@ -2137,6 +2137,13 @@ test('planner voices plain typos corrected but keeps intentional spelling and gr
     assert.equal(line.spoken_text, "don't tell my aunt, she'll get jealous o algo");
 });
 
+test('screenplay contract asks for full-speed action and a separate starting pose', () => {
+    const shot = VIDEO_PLAN_SCHEMA.properties.segments.items.properties.shots.items;
+    assert.ok(shot.required.includes('starting_pose'));
+    assert.match(VIDEO_PLANNER_INSTRUCTIONS, /Stage physical action at real speed/);
+    assert.match(VIDEO_PLANNER_INSTRUCTIONS, /Fill shot\.starting_pose for the first shot of every segment/);
+});
+
 test('screenplay schema and compiler keep a silent dialogue beat only before a later line in its shot', () => {
     const dialogueSchema = VIDEO_PLAN_SCHEMA.properties.segments.items.properties.shots.items.properties.dialogue.items;
     assert.ok(dialogueSchema.required.includes('beat_before'));

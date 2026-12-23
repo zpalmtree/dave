@@ -8,6 +8,7 @@ import { VIDEO_CHARACTERS, videoCharacterPhotorealKeyframe } from '../dist/Video
 import { approvedLocalRecoveryContract, approvedRecoveryContract, continueUnbrokenLocalSegments, recoveryHash,
     repairVideoTiming, recoveryLimitReached, splitLongVideoSegments, videoDialogueFloorSeconds, VIDEO_RECOVERY_VERSION } from '../dist/VideoRecovery.js';
 import { requestPlannerResponse, stageFrontierDialogueVisually, VIDEO_PLAN_SCHEMA } from '../dist/VideoFrontierPlanner.js';
+import { derivedSegmentKeyframePlan, openingInstantDirection, openingKeyframeSegment } from '../dist/VideoSegmentKeyframePlanner.js';
 import { createVideoPlanWithMuseFallback, prepareRecoveryPlan, prepareRecoveryPlanWithMuseFallback, RecoveryLocalPlanRequired, RecoveryStoppedError } from '../dist/VideoRecoveryService.js';
 import { VideoUsagePersistenceError } from '../dist/VideoUsage.js';
 import { FrontierPlannerRejectedError } from '../dist/VideoFrontierPlanner.js';
@@ -24,6 +25,37 @@ function plan(text = 'We made it home.') {
             shots: [{ duration_seconds: 5, visual: 'Both explorers arrive home and wave.', camera: 'Wide',
                 audio: 'Wind', dialogue: [{ speaker_id: 'explorer', language: 'English', delivery: 'natural', text }] }] }] };
 }
+
+test('an opening still is drawn from the starting pose, not from the action it leads into (00673802)', () => {
+    const value = plan();
+    value.segments.push(structuredClone(value.segments[0]));
+    const kick = value.segments[1];
+    kick.transition = 'cut';
+    Object.assign(kick.shots[0], { visual: 'He charges down the steps and kicks the scholar into the river.',
+        starting_pose: 'He stands three steps above the seated scholar, both shoes on the stone.' });
+    const still = derivedSegmentKeyframePlan(value, 2).keyframe.prompt;
+    assert.match(still, /three steps above the seated scholar/);
+    assert.doesNotMatch(still, /kicks the scholar/);
+    assert.equal(openingKeyframeSegment(kick).shots[0].visual, kick.shots[0].starting_pose);
+    assert.match(kick.shots[0].visual, /kicks/, 'The renderer still receives the action.');
+    assert.doesNotMatch(openingInstantDirection(kick), /still to come/);
+
+    // Older and locally written plans have no starting pose.
+    delete kick.shots[0].starting_pose;
+    assert.match(derivedSegmentKeyframePlan(value, 2).keyframe.prompt, /kicks the scholar/);
+    assert.equal(openingKeyframeSegment(kick), kick);
+    assert.match(openingInstantDirection(kick), /impact described above is still to come/);
+});
+
+test('only the first piece of a split shot keeps its starting pose', () => {
+    const value = plan(Array.from({ length: 50 }, (_, i) => `word${i}`).join(' '));
+    Object.assign(value.segments[0], { target_seconds: 20 });
+    Object.assign(value.segments[0].shots[0], { duration_seconds: 20, starting_pose: 'He sits at the desk.' });
+    repairVideoTiming(value, 15, 5);
+    const poses = value.segments.flatMap(segment => segment.shots.map(shot => shot.starting_pose));
+    assert.ok(poses.length > 1);
+    assert.deepEqual(poses, ['He sits at the desk.', ...poses.slice(1).map(() => undefined)]);
+});
 
 for (const fixture of JSON.parse(readFileSync(new URL('./fixtures/video-dialogue-timing.json', import.meta.url)))) {
     test(`dialogue timing matches the desktop renderer: ${fixture.name}`, () => {

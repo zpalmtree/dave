@@ -153,6 +153,8 @@ import {
     VIDEO_SEGMENT_KEYFRAME_PLANNER_MODEL,
     createVideoSegmentKeyframeContracts,
     derivedSegmentKeyframePlan,
+    openingKeyframeSegment,
+    openingInstantDirection,
     videoSegmentKeyframeTargetIndexes,
     videoSegmentUsesFrameZeroIdentity,
 } from './VideoSegmentKeyframePlanner.js';
@@ -5519,8 +5521,9 @@ export class VideoBroker {
                             ? { ...value, transition: 'cut' } : value),
                     }, index + 1);
                     const continuity = state.continuity?.[index];
+                    const keyframeSegment = openingKeyframeSegment(segment);
                     const keyframe = { ...scenePlan.keyframe, recommended: true,
-                        prompt: `${scenePlan.keyframe?.prompt || segment.shots[0].visual} Create only this scene's opening instant; later actions and camera reveals need not already be visible. ${Array.isArray(body.correction) ? body.correction.slice(0, 5).map(String).join('; ').slice(0, 1000) : ''}` };
+                        prompt: `${scenePlan.keyframe?.prompt || segment.shots[0].visual} ${openingInstantDirection(segment)} ${Array.isArray(body.correction) ? body.correction.slice(0, 5).map(String).join('; ').slice(0, 1000) : ''}` };
                     if (character) keyframe.prompt += ` ${videoCharacterPhotorealKeyframe(character)}`;
                     if (continuity?.action === 'reanchor') {
                         keyframe.prompt += ` Restore the recurring cast from the permanent original references: ${continuity.identity_description}.`
@@ -5565,7 +5568,7 @@ export class VideoBroker {
                             : sources[sources.length - 1]?.data);
                     try {
                         frame = await (this.options.keyframeGenerator || createFrontierVideoKeyframe)(
-                            { ...scenePlan, keyframe, segments: [segment], recovery_request: prepared.contract.prompt }, frameReferences,
+                            { ...scenePlan, keyframe, segments: [keyframeSegment], recovery_request: prepared.contract.prompt }, frameReferences,
                             { ...options, aspectRatio, requireIdentityPreservation: frameReferences.length > 0, reviewPurpose: 'recovery-scene',
                                 sourceCompositeProvider: index === 0 ? references?.provider : undefined });
                     } catch (error) {
