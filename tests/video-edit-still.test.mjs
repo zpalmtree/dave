@@ -357,14 +357,14 @@ test('a preset portrait reference brings its character sheet and an upload bring
 });
 
 test('a Gemini JPEG signed with a C2PA manifest that names an SVG type still decodes', async () => {
-    // node-canvas sniffs "<svg" ahead of the JPEG signature and parsed such a repaint as SVG.
+    // Canvas before 1.0 sniffed "<svg" ahead of the JPEG signature and parsed such a repaint as SVG.
     const plain = sourceCanvas.toBuffer('image/jpeg');
     const app0End = 4 + plain.readUInt16BE(4);
     const manifest = Buffer.from(`JP\0\x01jumb c2pa.thumbnail.claim image/svg+xml <svg xmlns="http://www.w3.org/2000/svg"/>`, 'latin1');
     const header = Buffer.from([0xff, 0xeb, 0, 0]);
     header.writeUInt16BE(manifest.length + 2, 2);
     const signed = Buffer.concat([plain.subarray(0, app0End), header, manifest, plain.subarray(app0End)]);
-    await assert.rejects(loadImage(signed), /SVG/, 'The fixture reproduces the misdetection.');
+    assert.equal((await loadImage(signed)).width, sourceCanvas.width);
     assert.ok(withoutJpegApp11(signed).equals(plain));
     assert.equal(withoutJpegApp11(plain), plain);
     assert.equal(withoutJpegApp11(frame.bytes), frame.bytes, 'PNGs pass through untouched.');

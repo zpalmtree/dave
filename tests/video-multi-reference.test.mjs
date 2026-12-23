@@ -310,11 +310,12 @@ test('local planning sees a preview of every original in reading order', async t
     assert.match(result.body.planner_guidance, /Picture 4 is user image 3/);
     assert.equal(result.body.sources.length, 1);
     const preview = await loadImage(Buffer.from(result.body.sources[0].split(',')[1], 'base64'));
-    const ctx = createCanvas(2, 2).getContext('2d');
-    ctx.drawImage(preview, 0, 0, 2, 2);
-    const pixels = ctx.getImageData(0, 0, 2, 2).data;
+    const ctx = createCanvas(preview.width, preview.height).getContext('2d');
+    ctx.drawImage(preview, 0, 0);
     for (const [index, color] of colors.entries()) {
         const expected = Buffer.from(color.slice(1), 'hex');
-        assert.ok(expected.every((channel, c) => Math.abs(pixels[index * 4 + c] - channel) < 5), color);
+        const pixel = ctx.getImageData(Math.floor(preview.width * (index % 2 + .5) / 2),
+            Math.floor(preview.height * ((index >> 1) + .5) / 2), 1, 1).data;
+        assert.ok(expected.every((channel, c) => Math.abs(pixel[c] - channel) < 5), color);
     }
 });
