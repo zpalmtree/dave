@@ -10,7 +10,7 @@ import { AI_MODELS } from './AIModels.js';
 import { config } from './Config.js';
 import { isTwitterGifVideoUrl } from './GifVideo.js';
 import { recordTokenSpend } from './TokenSpend.js';
-import { tweetUploadBytes } from './TweetMedia.js';
+import { fitTweetVideo, tweetUploadBytes } from './TweetMedia.js';
 import { isTwitterImageUrl, isTwitterVideoUrl, MAX_CARD_PHOTOS, tweetPairFilename, tweetPostFilename } from './TwitterVideo.js';
 import type { Caption, CaptionOptions, PhotoSize } from './TweetCaption.js';
 import type { Verification } from './TweetTimeline.js';
@@ -135,6 +135,7 @@ interface Media {
     thumbnail_url?: string;
     sensitive_media_warning?: unknown;
     alt_text?: string;
+    duration?: number;
     formats?: { url?: string; bitrate?: number }[];
 }
 
@@ -555,7 +556,10 @@ async function previewFor(id: string, request: typeof fetch, translator: typeof 
         // Keep the original under its own byline if translation fails.
         // Other captions and media on this timeline card can still render.
         const original = articleText(item, !translator ? 'full' : timeline ? 'timeline' : 'excerpt');
-        const translated = translator && await caption(item, translator, original);
+        const [translated] = await Promise.all([
+            translator && caption(item, translator, original),
+            ...postMedia(item).map(media => fitTweetVideo(media, request)),
+        ]);
         const body = translated ?? (timeline ? { ...original, language: undefined } : null);
         if (!body) return null;
         return {

@@ -2,12 +2,48 @@ import { AttachmentBuilder, ComponentType } from 'discord.js';
 import fetch from 'node-fetch';
 import { discardMediaResponse } from './PublicMedia.js';
 import type { TweetCard } from './TweetTranslation.js';
-import { tweetMediaFilename } from './TwitterVideo.js';
+import { isTwitterVideoUrl, tweetMediaFilename } from './TwitterVideo.js';
 
 // Keep the upload small even for a batch. Files share one deadline and
 // download in parallel so unavailable media can't hold up the whole card.
 export const tweetUploadBytes = 8 * 1024 * 1024;
 const downloadMs = 900;
+
+// Discord shows a broken tile when an external video is too big for its media
+// proxy. In real posts every clip up to 115 MiB loaded and a 1.4 GiB one did not.
+export const discordVideoBytes = 120 * 1024 * 1024;
+const sizeLookupMs = 1500;
+
+interface TweetVideo {
+    type: string;
+    url?: string;
+    duration?: number;
+    formats?: { url?: string; bitrate?: number }[];
+}
+
+async function videoBytes(url: string, signal: AbortSignal, request: typeof fetch) {
+    const res = await request(url, { method: 'HEAD', redirect: 'error', signal });
+    discardMediaResponse(res);
+    return res.status === 200 ? Number(res.headers.get('content-length')) || null : null;
+}
+
+// Point a long video at its best MP4 that Discord can load. X's bitrates are
+// ceilings, often double the real size, so only look up sizes when they allow
+// an oversized file, and trust them only if a lookup fails.
+export async function fitTweetVideo(video: TweetVideo, request = fetch): Promise<void> {
+    const seconds = Number(video.duration);
+    if (video.type !== 'video' || !(seconds > 0) || !Array.isArray(video.formats)) return;
+    const formats = video.formats.flatMap(f => typeof f?.url === 'string' && isTwitterVideoUrl(f.url) && Number(f.bitrate) > 0
+        ? [{ url: f.url, estimate: Number(f.bitrate) * seconds / 8 }] : [])
+        .sort((a, b) => b.estimate - a.estimate);
+    if (!formats.length || formats[0].estimate <= discordVideoBytes) return;
+    const signal = AbortSignal.timeout(sizeLookupMs);
+    const sizes = await Promise.all(formats.map(async f => f.estimate <= discordVideoBytes ? f.estimate
+        : await videoBytes(f.url, signal, request).catch(() => null) ?? f.estimate));
+    const best = sizes.findIndex(size => size <= discordVideoBytes);
+    // When even the smallest file is over, it still has the best chance.
+    video.url = formats[best < 0 ? formats.length - 1 : best].url;
+}
 
 async function download(url: string, name: string, size: number, signal: AbortSignal, request: typeof fetch) {
     const res = await request(url, { redirect: 'error', size, signal });

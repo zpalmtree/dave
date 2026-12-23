@@ -4,7 +4,7 @@ import {ComponentType, ContainerComponent, MediaGalleryComponent, MessageFlags, 
 import {Response} from 'node-fetch';
 import {createCanvas, loadImage} from 'canvas';
 import {font, lines, needsNativePhotoText, renderTweetAlbum, renderTweetCaption} from '../dist/TweetCaption.js';
-import {attachTweetMedia,tweetUploadBytes} from '../dist/TweetMedia.js';
+import {attachTweetMedia,discordVideoBytes,tweetUploadBytes} from '../dist/TweetMedia.js';
 import {timelineDate} from '../dist/TweetTimeline.js';
 import {discordTweetPreview, tweetLinks, tweetReaderSections} from '../dist/TweetTranslation.js';
 import {twitterPostFromMessage} from '../dist/TwitterVideo.js';
@@ -2389,5 +2389,43 @@ test('media replies skip caption PNGs, preserve other uploads and prefer the act
         assert.equal(source.image.url,original.url);
         const user={...message,author:{id:'other'}};
         assert.deepEqual(getImageURLsFromMessage(user),attachments.map(a=>a.url));
+    }
+});
+
+test('long videos use the best file Discord can load and short ones skip the size lookup',async()=>{
+    const base='https://video.twimg.com/amplify_video/2135222036712521728/vid/avc1/';
+    const mib=n=>n*1024*1024;
+    // Sizes of a real 17-minute post whose 2880x2160 file left a broken tile.
+    const files=[['360x270',256000,mib(15)],['480x360',832000,mib(45)],['960x720',2176000,mib(129)],
+        ['1440x1080',10368000,mib(427)],['2880x2160',25128000,mib(1466)]];
+    const at=name=>base+name+'/clip.mp4?tag=29';
+    const show=async({duration=1050.331,sizes={},fail=false,where=v=>({media:{all:[v]}})}={})=>{
+        const heads=[];
+        const long={type:'video',url:at('2880x2160'),duration,formats:[
+            {url:base+'list.m3u8'},{url:'https://video.twimg.com.evil.test/a.mp4',bitrate:1},
+            ...files.map(([name,bitrate])=>({url:at(name),bitrate}))]};
+        const result=await discordTweetPreview(links,async(endpoint,options)=>{
+            if(options?.method!=='HEAD') return response({...main,...where(long)});
+            heads.push(endpoint);
+            if(fail) throw new Error('offline');
+            const name=endpoint.slice(base.length).split('/')[0];
+            return new Response('',{headers:{'content-length':String(sizes[name]??files.find(f=>f[0]===name)[2])}});
+        },undefined,true,{theme:'dark',photo:async()=>null});
+        const urls=JSON.stringify(result.components).match(/https:\/\/video\.twimg\.com[^"]+/g);
+        return {urls,heads};
+    };
+    let shown=await show();
+    assert.deepEqual(shown.urls,[at('480x360')]);
+    assert.deepEqual(shown.heads,['2880x2160','1440x1080','960x720'].map(at));
+    // The actual size wins over X's high bitrate ceiling, up to the exact limit.
+    assert.deepEqual((await show({sizes:{'960x720':discordVideoBytes}})).urls,[at('960x720')]);
+    assert.deepEqual((await show({sizes:{'2880x2160':mib(100)}})).urls,[at('2880x2160')]);
+    assert.deepEqual((await show({fail:true})).urls,[at('480x360')]);
+    assert.deepEqual((await show({duration:36000,sizes:{'360x270':mib(500),'480x360':mib(900)}})).urls,[at('360x270')]);
+    assert.deepEqual((await show({where:v=>({quote:{...quote,media:{all:[v]}}})})).urls,[at('480x360')]);
+    for(const duration of [20,undefined,null]) {
+        shown=await show({where:v=>({media:{videos:[{...v,duration}]}})});
+        assert.deepEqual(shown.urls,[at('2880x2160')]);
+        assert.deepEqual(shown.heads,[]);
     }
 });
