@@ -29,6 +29,8 @@ import {
 } from './CImageGeneration.js';
 import { classifyPromptTease } from './PromptTease.js';
 import { extractOpenAIResponseText } from './OpenAIResponse.js';
+import { PlanCall, PlanError, planForOwner } from './PersonalPlan.js';
+import { planContent, planImage } from './PlanContent.js';
 
 // Polyfill File for environments running on Node < 20 so OpenAI uploads work.
 void (async () => {
@@ -376,7 +378,34 @@ function looksLikeTranscriptCleanup(rawTranscript: string, formattedTranscript: 
     return formattedWords <= rawWords + addedWordLimit;
 }
 
-async function formatTranscriptionText(rawTranscript: string, userId: string): Promise<string> {
+function personalCodex(msg: Message) {
+    return planForOwner(config.god, msg.author.id, (msg as any).platform)?.openai;
+}
+
+async function askCodex(
+    call: PlanCall,
+    request: ResponsesCreateParams,
+    task: 'text' | 'chat' | 'image',
+    convo: UniversalMessage[] = [],
+    imageTool?: CImageGenerationTool,
+): Promise<OpenAIResponse> {
+    const result = await call({
+        task, model: AI_MODELS.openAIChat, effort: task === 'chat' ? 'high' : 'low',
+        instructions: request.instructions || '', content: await planContent(request.input),
+        transparent: imageTool?.background === 'transparent',
+    });
+    recordTokenSpend({ ...result.usage, costOverride: 0, images: result.png ? 1 : 0,
+        model: 'codex/' + AI_MODELS.openAIChat });
+    const jpeg = imageTool?.output_format === 'jpeg';
+    const images = result.png ? [{
+        data: await planImage(result.png, undefined, jpeg), mimeType: jpeg ? 'image/jpeg' : 'image/png',
+        filename: jpeg ? 'image.jpg' : 'image.png',
+    }] : undefined;
+    if (task === 'chat') convo.push({ role: 'assistant', content: result.text || '[Generated image attached]' });
+    return { result: result.text || undefined, messages: convo, images };
+}
+
+async function formatTranscriptionText(rawTranscript: string, msg: Message): Promise<string> {
     const transcript = rawTranscript.trim();
     if (transcript.length === 0) return '';
 
@@ -394,29 +423,26 @@ async function formatTranscriptionText(rawTranscript: string, userId: string): P
         ],
     };
 
-    const rawResult = await openai.responses.create({
+    const request: ResponsesCreateParams = {
         model: DEFAULT_SETTINGS.model,
         instructions: TRANSCRIPTION_FORMATTER_PROMPT,
         input: [toResponsesMessage(userMessage)],
         max_output_tokens: 4096,
-        user: userId,
+        user: msg.author.id,
         stream: false,
-    });
-    const result = toNonStreamingResponse(rawResult);
-
-    recordResponsesUsage(result);
-
-    const formatted = stripSurroundingCodeFence(extractOpenAIResponseText(result));
-
-    if (formatted.length === 0) {
-        const errorMessage = extractErrorMessage(result);
-        if (errorMessage) {
-            throw new Error(errorMessage);
-        }
-        return transcript;
+    };
+    const plan = personalCodex(msg);
+    let text: string;
+    if (plan) {
+        text = (await askCodex(plan, request, 'text')).result || '';
+    } else {
+        const result = toNonStreamingResponse(await openai.responses.create(request));
+        recordResponsesUsage(result);
+        text = extractOpenAIResponseText(result);
+        if (!text && extractErrorMessage(result)) throw new Error(extractErrorMessage(result));
     }
-
-    return looksLikeTranscriptCleanup(transcript, formatted)
+    const formatted = stripSurroundingCodeFence(text);
+    return formatted && looksLikeTranscriptCleanup(transcript, formatted)
         ? formatted
         : transcript;
 }
@@ -529,7 +555,8 @@ async function masterOpenAIHandler(
             requestParams.previous_response_id = previousResponseId;
           }
 
-          // Execute the request with the proper parameters
+          const plan = !overrideConfig && personalCodex(msg);
+          if (plan) return await askCodex(plan, requestParams, 'chat', convo);
           const rawResult = await aiClient.responses.create(requestParams);
           const result = toNonStreamingResponse(rawResult);
 
@@ -584,6 +611,7 @@ async function masterOpenAIHandler(
         convo.push({ role: 'assistant', content: generation });
         return { result: generation, messages: convo };
       } catch (err: any) {
+        if (err instanceof PlanError) return { error: err.message };
         if (imageURLs.length && /unsupported image|invalid image/i.test(err.message || '')) {
           return { error: 'OpenAI could not read one of the images. Please reattach the references as PNG or JPEG files.' };
         }
@@ -875,7 +903,7 @@ async function handleTranscribeInternal(msg: Message, urls: string[]) {
 
             let formattedTranscript = rawTranscript;
             try {
-                formattedTranscript = await formatTranscriptionText(rawTranscript, msg.author.id);
+                formattedTranscript = await formatTranscriptionText(rawTranscript, msg);
             } catch (err) {
                 console.warn(`Failed to format transcript from ${url}; using raw transcript.`, err);
             }
@@ -1114,6 +1142,13 @@ export async function handleRemoveBg(msg: Message, args: string): Promise<void> 
             };
 
             const startedAt = Date.now();
+            const plan = personalCodex(msg);
+            if (plan) {
+                await updateProgress({ status: 'starting', createIfMissing: true });
+                const payload = await askCodex(plan, requestPayload, 'image', [], buildCImageGenerationTool('png', true, true));
+                await showFinalResult(payload, ((Date.now() - startedAt) / 1000).toFixed(1));
+                return;
+            }
             const rawResult = await openai.responses.create(requestPayload);
 
             if (!isStreamResponse(rawResult)) {
@@ -1249,10 +1284,10 @@ export async function handleRemoveBg(msg: Message, args: string): Promise<void> 
 
             await showFinalResult(payload, elapsed);
         } catch (error: any) {
-            console.error('Failed to remove image background with OpenAI Responses API:', error);
+            if (!(error instanceof PlanError)) console.error('Failed to remove image background with OpenAI Responses API:', error);
             await updateProgress({
                 status: 'error',
-                errorText: formatProviderApiError({ provider: 'OpenAI', error }),
+                errorText: error instanceof PlanError ? error.message : formatProviderApiError({ provider: 'OpenAI', error }),
                 createIfMissing: true,
             });
         }
@@ -1305,7 +1340,8 @@ export async function handleCImage(msg: Message, args: string): Promise<void> {
         return;
     }
 
-    const promptTease = classifyPromptTease(prompt);
+    const plan = personalCodex(msg);
+    const promptTease = classifyPromptTease(prompt, { plan });
     await withTyping(msg.channel, async () => {
         const username = await getUsername(msg.author.id, msg.guild);
 
@@ -1341,6 +1377,7 @@ export async function handleCImage(msg: Message, args: string): Promise<void> {
 
             let rawResult: ResponsesCreateReturn;
             try {
+                if (plan) return { completed: true, payload: await askCodex(plan, requestPayload, 'image', [], imageGenerationTool) };
                 rawResult = await generateCImageWithFallback(
                     imageGenerationTool,
                     tool => openai.responses.create({
@@ -1349,6 +1386,7 @@ export async function handleCImage(msg: Message, args: string): Promise<void> {
                     }),
                 );
             } catch (error: any) {
+                if (error instanceof PlanError) return { completed: false, errorText: error.message };
                 console.error('Failed to generate image with OpenAI Responses API:', error);
                 return {
                     completed: false,

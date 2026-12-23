@@ -71,6 +71,8 @@ export interface VideoProviderAttempt {
 }
 
 export interface VideoProviderHooks {
+    /** Attached by the authenticated broker using the stored Discord requester. */
+    personalPlan?: import('./PersonalPlan.js').PersonalPlan;
     beforeRequest?: (request: VideoProviderRequest) => void | Promise<void>;
     onUsage?: (usage: VideoProviderUsage) => void | Promise<void>;
     onAttempt?: (attempt: VideoProviderAttempt) => void | Promise<void>;

@@ -5,6 +5,9 @@ import { normalizeVideoAudioContinuity, VIDEO_AUDIO_CONTINUITY_INSTRUCTIONS, VID
 import { createHash } from 'crypto';
 import { GoogleGenAI } from '@google/genai';
 import { anthropicPlannerImage } from './VideoPlannerImage.js';
+import { planContent } from './PlanContent.js';
+import { PlanError } from './PersonalPlan.js';
+import { runVideoPlanCall } from './VideoPlanProvider.js';
 import { videoReferenceGuidance } from './VideoReferences.js';
 
 import { AI_MODELS } from './AIModels.js';
@@ -2682,6 +2685,21 @@ export async function requestPlannerResponse(
     options: VideoFrontierCallOptions,
 ): Promise<any> {
     const provider = videoTextModelCapabilities(String(payload.model || VIDEO_PLANNER_MODEL)).provider;
+    if (provider === 'openai' || provider === 'anthropic') {
+        const plan = options.personalPlan?.[provider];
+        if (plan) {
+            const schema = payload.text?.format?.schema;
+            const model = String(payload.model || VIDEO_PLANNER_MODEL);
+            const result = await runVideoPlanCall(plan, provider, {
+                task: 'text', model, instructions: String(payload.instructions || ''),
+                effort: payload.reasoning?.effort, content: await planContent(payload.input, provider === 'anthropic'),
+                schema: schema && provider === 'anthropic' ? anthropicCompatibleResponseSchema(schema) : schema,
+            }, signal, stage, 1, options, Number(payload.max_output_tokens || 16000));
+            return { status: 'completed', model, output_text: result.text, service_tier: 'subscription',
+                usage: { input_tokens: result.usage.inputTokens + result.usage.cacheReadTokens + result.usage.cacheWriteTokens,
+                    output_tokens: result.usage.outputTokens } };
+        }
+    }
     if (provider === 'google') return requestGeminiPlannerResponse(payload, signal, stage, options);
     if (provider === 'anthropic') return requestAnthropicPlannerResponse(payload, signal, stage, options);
     return requestSolResponse(payload, signal, stage, options);
@@ -2938,7 +2956,7 @@ export async function createFrontierVideoPlan(
             analysis_effort: analysisReasoningEffort, screenplay_effort: screenplayReasoningEffort,
             service_tier: options.serviceTier || 'default',
             prompt_variant: promptVariant,
-            streaming_first_frame: videoTextModelCapabilities(plannerModel).streamingFirstFrame
+            streaming_first_frame: !options.personalPlan?.openai && videoTextModelCapabilities(plannerModel).streamingFirstFrame
                 && Boolean(options.onProvisionalKeyframe),
         };
         return plan;
@@ -3152,6 +3170,7 @@ export async function createFrontierVideoPlan(
                 }
                 return attributed(plan);
             } catch (error) {
+                if (error instanceof PlanError) throw error;
                 if (rejectedCandidateReason) {
                     if (error instanceof VideoUsagePersistenceError) throw error;
                     const detail = error instanceof Error ? error.message : String(error);

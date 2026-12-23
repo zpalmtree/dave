@@ -1,0 +1,23 @@
+[Unit]
+Description=Dave private subscription worker and SSH connection
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Code/js/dave
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=CLAUDE_CONFIG_DIR=%h/.claude-profiles/personal
+ExecStart=/bin/bash scripts/plan-link.sh
+RuntimeDirectory=dave-plan
+RuntimeDirectoryMode=0700
+UMask=0077
+Slice=agents-tool.slice
+KillMode=control-group
+TimeoutStopSec=10
+Restart=always
+RestartSec=15
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target

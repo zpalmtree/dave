@@ -7,10 +7,10 @@ import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseUsageSample, advanceUsageWatch, validateUsageWatchState } from '../dist/CodexUsageWatch.js';
 
-export function readCodexUsage(command = process.env.CODEX_USAGE_CODEX || join(homedir(), '.local/bin/codex'), timeoutMs = 30000) {
+export function readCodexUsage(command = process.env.CODEX_USAGE_CODEX || join(homedir(), '.local/bin/codex'), timeoutMs = 30000, { env, cwd } = {}) {
     return new Promise((resolve, reject) => {
         const child = spawn(command, ['app-server', '--listen', 'stdio://'], {
-            stdio: ['pipe', 'pipe', 'ignore'], detached: true,
+            stdio: ['pipe', 'pipe', 'ignore'], detached: true, env, cwd,
         });
         const lines = createInterface({ input: child.stdout });
         let settled = false;

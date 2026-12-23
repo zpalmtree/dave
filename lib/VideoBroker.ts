@@ -1,4 +1,6 @@
 import { recoveryMusic } from './VideoMusic.js';
+import { config } from './Config.js';
+import { planForOwner } from './PersonalPlan.js';
 import { recoveryKeyframeAspect } from './VideoCanvas.js';
 import { recoveryVideoProgress, recoveryCheckpointProgress, recoveryProgressContext } from './VideoProgress.js';
 import { groundVideoEditTarget, locateVideoEditHead, parseVideoEditTargetAbsences, parseVideoEditTargetBoxes, videoEditHeadWording, validateVideoEditDecision, VideoEditMode, videoEditSampleTimes, VideoEditSubjects, videoEditTargetAbsences, VideoEditTargetAbsence, VideoEditTargetBox } from './VideoEditIntent.js';
@@ -2234,6 +2236,7 @@ export class VideoBroker {
                     sourceImageDownloadSeconds = (Date.now() - sourceImageStarted) / 1000;
                     const compositionStarted = Date.now();
                     const hooks: VideoProviderHooks = {
+                        ...submissionHooks,
                         ...optimization?.options,
                         onAttempt: attempt => submissionHooks.onAttempt?.({
                             ...attempt, stage: `source_image_composite_${attempt.stage}`,
@@ -2942,6 +2945,7 @@ export class VideoBroker {
     private providerHooks(job: Pick<JobRow, 'public_id' | 'origin_bot_id' | 'requester_id' | 'channel_id' | 'guild_id' | 'model' | 'command_variant'>): VideoProviderHooks {
         const invocationId = randomUUID();
         return {
+            personalPlan: planForOwner(config.god, job.requester_id),
             onUsage: async (usage: VideoProviderUsage) => {
                 let cost = 0;
                 let pricingStatus = usage.usageMissing ? 'usage_missing' : 'estimated';
@@ -3563,6 +3567,7 @@ export class VideoBroker {
         const hooks = this.providerHooks(job);
         const stage = (value: string) => `segment_${segmentIndex}_${value}`;
         return {
+            ...hooks,
             onAttempt: hooks.onAttempt
                 ? attempt => hooks.onAttempt!({ ...attempt, stage: stage(attempt.stage) })
                 : undefined,
