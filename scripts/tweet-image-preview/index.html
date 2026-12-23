@@ -322,7 +322,9 @@ function mediaText(card,content) {
       list=null;
       const url=line.match(/^\[([a-z0-9.:/-]+…?)\]\((https?:\/\/[^\s()]+)\)$/i);
       if(url) {
-        link(block,url[1],url[2]).target='_blank';
+        const row=document.createElement('div');
+        link(row,url[1],url[2]).target='_blank';
+        block.append(row);
         continue;
       }
       const bold=line.startsWith('**') && line.endsWith('**');

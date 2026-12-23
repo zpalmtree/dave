@@ -774,6 +774,45 @@ function cardLink(card?: LinkCard, showPath = false): string {
     }
 }
 
+// FxTwitter supplies YouTube videos as embedded players, without a link card.
+function youtubeId(post: Post) {
+    const url = (post.media?.external as { url?: unknown } | null | undefined)?.url;
+    return typeof url === 'string'
+        ? /^https:\/\/(?:www\.)?youtube(?:-nocookie)?\.com\/embed\/([\w-]{11})(?:[?#]|$)/.exec(url)?.[1] : undefined;
+}
+
+// Collect the outside links that cleanText removes from the caption.
+function destinations(post: Post, showPath = false): string[] {
+    const links = new Set<string>();
+    const card = cardLink(post.card, showPath);
+    if (card) links.add(card);
+    if (typeof post.text === 'string') {
+        for (const [raw] of post.text.matchAll(/https?:\/\/[^\s<>"`]+/gi)) {
+            // FxTwitter also includes links back to the quote and to attached media.
+            if (/^https?:\/\/(?:(?:www\.|mobile\.)?(?:twitter|x)\.com|t\.co)\//i.test(raw)) continue;
+            let url = raw.replace(/[.,!;:'’”]+$/, '');
+            if (url.endsWith(')') && !url.includes('(')) url = url.slice(0, -1);
+            const link = cardLink({ url }, showPath);
+            if (link) links.add(link);
+        }
+    }
+    const video = youtubeId(post);
+    if (video && ![...links].some(link => link.includes(video))) {
+        links.add(cardLink({ url: 'https://www.youtube.com/watch?v=' + video }, showPath));
+    }
+    return [...links];
+}
+
+// Leave out whole links when a post has too many. Never cut a URL short.
+function linkLines(links: string[], limit: number) {
+    let lines = '';
+    for (const link of [...new Set(links)].slice(0, 5)) {
+        const next = lines ? lines + '\n' + link : link;
+        if (next.length <= limit) lines = next;
+    }
+    return lines;
+}
+
 function discordPart({ post, title, text, quoted }: PostPart, missingQuote: boolean) {
     const { user, name, postUrl, byline, avatar, media } = postDetails(post);
     const items = media.map(item => galleryItem(item, !!post.possibly_sensitive));
@@ -798,7 +837,9 @@ function discordPart({ post, title, text, quoted }: PostPart, missingQuote: bool
     const image = items.length === 1 ? items[0].image : undefined;
     const galleries = nativeGalleries(items.map(item => item.entry));
     const footer = missingQuote ? '>>> *Quoted post unavailable*' : '';
-    return { author, heading, title: cleanTitle, boldTitle, text, link: cardLink(post.card), galleries, footer, image };
+    const video = youtubeId(post);
+    return { author, heading, title: cleanTitle, boldTitle, text, link: cardLink(post.card) || cardLink(video ? { url: 'https://www.youtube.com/watch?v=' + video } : undefined),
+        galleries, footer, image };
 }
 
 // A native embed keeps the author's small icon with one non-spoiler photo or looping GIF.
@@ -842,20 +883,7 @@ function discordEmbed([main, quote]: ReturnType<typeof discordPart>[], limit: nu
 // Keep clickable links out of both the rendered image and the translation.
 function sourceLine({ post, quoted }: PostPart, postUrl: string) {
     const source = `[${quoted ? 'View quote' : 'View post'}](${postUrl})`;
-    const destinations = new Set<string>();
-    const card = cardLink(post.card);
-    if (card) destinations.add(card);
-    if (typeof post.text === 'string') {
-        for (const [raw] of post.text.matchAll(/https?:\/\/[^\s<>"`]+/gi)) {
-            // FxTwitter also includes links back to the quote and to attached media.
-            if (/^https?:\/\/(?:(?:www\.|mobile\.)?(?:twitter|x)\.com|t\.co)\//i.test(raw)) continue;
-            let url = raw.replace(/[.,!;:'’”]+$/, '');
-            if (url.endsWith(')') && !url.includes('(')) url = url.slice(0, -1);
-            const link = cardLink({ url });
-            if (link) destinations.add(link);
-        }
-    }
-    return [source, ...destinations].join('  ·  ');
+    return [source, ...destinations(post)].join('  ·  ');
 }
 
 function originalPhotoURL(source: string) {
@@ -955,7 +983,7 @@ function photoQuoteLink(parts: PostPart[], sections: {media: Media[]; fallback: 
     if (other.fallback || !other.media.length || !other.media.every(item => item.type === 'photo' &&
         item.url?.startsWith('https://pbs.twimg.com/media/') && isTwitterImageUrl(item.url))) return;
     const link = cardLink(parts[index].post.card, true);
-    if (link) return {index, link};
+    if (link) return {index};
 }
 
 // FxTwitter expands a quoted long post, including the site banner for a
@@ -1084,6 +1112,14 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         // Choose the media owner for replies after excluding the site banner.
         const external = simplePhotoPost ? photoQuoteLink(parts, sections) : undefined;
         if (external) sections[external.index].media = [];
+        if (black) {
+            const { loadYouTube } = await import('./TweetCaption.js');
+            await Promise.all(sections.map(async ({ caption }, i) => {
+                const source = parts[i].post, id = youtubeId(source);
+                if (!id || source.article || postMedia(source).length || caption.innerQuote) return;
+                caption.player = await (options.player ?? loadYouTube)(id).catch(() => null) ?? undefined;
+            }));
+        }
         const postItems = sections.flatMap(s => s.media);
         const singleClip = black && postItems.length === 1 && postItems[0].type === 'video';
         const parent = sections[0], quote = sections[1];
@@ -1147,7 +1183,7 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         const selectable = sections.map(({caption}) => nativeText && (!caption.innerQuote || !!splitInner));
         const display: Caption[] = sections.map(({caption}, i) => ({
             ...caption,
-            ...(selectable[i] ? { text: '', title: undefined, article: undefined, note: undefined, innerQuote: undefined } : {}),
+            ...(selectable[i] ? { text: '', title: undefined, article: undefined, note: undefined, player: undefined, innerQuote: undefined } : {}),
             engagement: singleClip || videoCaptions || nativePhoto ? undefined : caption.engagement,
             hasVideo: players[i],
         }));
@@ -1214,10 +1250,17 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         const galleryCount = galleries.reduce((sum, g) => sum + Math.ceil(g.length / 10), 0);
         const authors = selectable[1] ? 2 : 1;
         // Keep the whole URL clickable even when the body needs an excerpt.
-        const budget = Math.floor((4000 / results.length - (external?.link.length ?? 0)) / authors) - 2;
+        // Links in a rendered caption can't be clicked, so give them a row below it.
+        const linkLimit = Math.floor(4000 / results.length) - 200;
+        const outside = black ? parts.map((p, i) => i === 1 && notePreview ? [] : destinations(p.post, true)) : [];
+        const captionLinks = outside.map((links, i) => selectable[i] ? linkLines(links, Math.floor(linkLimit / authors)) : '');
+        const below = linkLines([...(black && previous ? destinations(previous.post, true) : []),
+            ...outside.filter((_, i) => !selectable[i]).flat()], linkLimit - captionLinks.join('').length);
+        const linkLength = below.length + captionLinks.join('').length;
+        const budget = Math.floor((4000 / results.length - linkLength) / authors) - 2;
         if (budget < 40) return null;
         const available = Math.floor(40 / results.length) - 2 - sections.length - galleryCount
-            - (combined ? 1 : 0) - (innerImage ? 1 : 0);
+            - (combined ? 1 : 0) - (innerImage ? 1 : 0) - (below ? 1 : 0);
         const maxBlocks = Math.min(6, Math.floor(available / authors));
         for (const [indexInPost, image] of images.entries()) {
             if (!image || files.length >= 10) return null;
@@ -1227,9 +1270,8 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
             const { caption } = sections[i];
             const after = selectable[i] && caption.article ? articleFooter(caption.article, budget) : '';
             if (selectable[i]) {
-                const link = external?.index === i ? external.link : undefined;
                 const intro = after ? { ...parts[i], title: undefined, text: plainText(caption.text) } : parts[i];
-                mediaTextBlocks(intro, caption.note, budget - after.length, maxBlocks - (after ? 1 : 0), link).forEach(addText);
+                mediaTextBlocks(intro, caption.note, budget - after.length, maxBlocks - (after ? 1 : 0), captionLinks[i]).forEach(addText);
             }
             if (!detail && galleries[i].length) {
                 await addGallery(galleries[i], sections[i].media, photos && photos[i]);
@@ -1238,6 +1280,7 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         }
         if (combined) addImage(combined, 1, `x-album-${index}-${parts[1].post.id}.jpg`);
         if (innerImage) addImage(innerImage, 1);
+        if (below) addText(below);
         if (parts.length === 1 && parts[0].post.quote) {
             addText('>>> *Quoted post unavailable*');
         }
