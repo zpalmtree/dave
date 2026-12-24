@@ -241,7 +241,10 @@ If a photo cannot load or the post is too tall, the bot can use native galleries
 
 For the renderer, install Liberation Sans, DejaVu Sans, Noto Color Emoji, IPAGothic and
 WenQuanYi Zen Hei (Debian package `fonts-wqy-zenhei`) for the bot user before
-starting the process. Run `yarn build && node scripts/tweet-image-preview/serve.mjs`
+starting the process. Add the Noto Sans fonts and Noto Serif Tibetan from the Debian
+package `fonts-noto-core` too. Without them, [decorative symbols](http://localhost:4199/?set=text#author-symbols)
+and scripts such as Thai and Hindi appear as empty boxes in names. The renderer
+reads `/usr/share/fonts` and `~/.fonts` when it starts. Run `yarn build && node scripts/tweet-image-preview/serve.mjs`
 to [preview replies and nested quotes](http://localhost:4199/?set=text#depth),
 [check photo quotes](http://localhost:4199/?set=photos),
 [check photo galleries](http://localhost:4199/?set=galleries),
