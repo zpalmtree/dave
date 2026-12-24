@@ -109,6 +109,9 @@ export async function samples(assets) {
         'We spent a week following this trail through the mountains. The lake was worth every step.',[])},
       {timelineOnly:true,key:'author-inline',title:'Short name on one line',post:author(ridge,
         'The trail to the lake is open again. Follow the blue markers from the bridge.',[])},
+      {timelineOnly:true,key:'author-symbols',title:'Decorative symbols in a name',post:author(
+        {...notes,name:'river 𓆌 ꕤ ✿｡˚⋆ ᡣ𐭩 𝓯𝓲𝓮𝓵𝓭 สวัสดี',handle:'river_notes'},
+        'The herons are back on the north bank.',[])},
       {timelineOnly:true,key:'author-quote',title:'Long name in a translated quote',post:{
         ...author(ridge,'We saw our first otter there this morning.',[]),
         quote:{...author(reserve,'The observation deck by the river has reopened.',[]),
