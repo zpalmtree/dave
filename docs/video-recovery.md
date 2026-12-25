@@ -167,6 +167,8 @@ third hop while the identity checker passed all three. The exception is a look t
 screenplay changed on purpose (`appearance_changed`), which the original would undo.
 The worker lays the redraw exactly over the frame it replaces and fades the old
 frame out over the new clip's first quarter second, so the join does not pop.
+The fade ends early when the new clip cuts or moves fast inside that window, and is
+skipped when the join is itself a cut, so clean cuts stay clean.
 A refusal or outage leaves the rendered frame in place. `VIDEO_CONTINUITY_RESTORE=0` turns
 the redraw off.
 
