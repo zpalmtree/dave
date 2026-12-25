@@ -17,7 +17,7 @@ import { sourceClipDescriptor, storeVideoSourceClip, StoredVideoSourceClip, Subm
 import { videoOutputFormatForSources, VideoOutputFormat } from './VideoGifDelivery.js';
 import { VIDEO_RECOVERY_VERSION, VIDEO_RECOVERY_MAX_RENDER_ATTEMPTS, UnapprovedLocalRecoveryPlanError, approvedLocalRecoveryContract, continueUnbrokenLocalSegments, recoveryHash, recoveryLimitReached, repairVideoTiming, requireRecoveryPlanningPolicy } from './VideoRecovery.js';
 import { createVideoPlanWithMuseFallback, prepareRecoveryPlan, prepareRecoveryPlanWithMuseFallback, RecoveryLocalPlanRequired, RecoveryStoppedError } from './VideoRecoveryService.js';
-import { checkVideoCharacterContinuity, checkVideoOpeningIdentity, decodeContinuityImage, recoveryReferenceRole, recoverySceneReferenceRole,
+import { checkVideoCharacterContinuity, checkVideoOpeningIdentity, continuityRestoreNeeded, decodeContinuityImage, recoveryReferenceRole, recoverySceneReferenceRole,
     validateContinuityDecision, validateOpeningIdentityDecision } from './VideoCharacterContinuity.js';
 import { createHash, randomUUID } from 'crypto';
 import { createServer, IncomingMessage, ServerResponse } from 'http';
@@ -5477,10 +5477,10 @@ export class VideoBroker {
                     state.continuity[index] = { key, ...decision };
                     await persist();
                 }
-                // A drifted face is redrawn from the original in the same pose, so the next clip
-                // copies the person and not the drift. An older worker ignores restored_frame.
+                // The frame is redrawn from the original in the same pose, so the next clip copies the
+                // person and not the last render's wear. An older worker ignores restored_frame.
                 const restoredPath = join(resolve(this.options.resultsDir, id), `continuity-restore-${index}.png`);
-                if (state.continuity[index].restore_face && !state.continuity[index].restore_failed
+                if (continuityRestoreNeeded(state.continuity[index]) && !state.continuity[index].restore_failed
                     && state.continuity[index].restored !== key && process.env.VIDEO_CONTINUITY_RESTORE !== '0') {
                     const started = Date.now();
                     let status: 'ok' | 'error' = 'ok';
