@@ -195,6 +195,10 @@ const videoType = { size: 27, lead: 34 };
 const cardWidths = Array.from({ length: 26 }, (_, i) => 448 + i * 16);
 // At Discord's estimated 350px preview height, this keeps 7.5px of body type.
 const maxCardSide = 350 * postType.size / 7.5;
+// Longer cards switch to an excerpt.
+const maxCardRows = 30;
+// Past this, a long post reads better as X's timeline cut than as a wall of small type.
+const maxFullRows = 20;
 // X's own desktop timeline: 15px type, with quoted text cut at five lines.
 const xType = 15;
 const xQuote = { width: 493, rows: 5 };
@@ -554,13 +558,24 @@ function fitCard<Photo extends Dimensions>(render: (width: number) => ReturnType
     return { blocks: best, readable: size <= maxCardSide };
 }
 
+type Section = { caption: Caption; media: Partial<Dimensions>[] };
+
 // Missing CDN dimensions can be checked again after decoding the image.
-export function needsNativePhotoText(sections: {caption: Caption; media: Partial<Dimensions>[]}[],
-    decoded?: {image: Dimensions}[][]) {
+export function needsNativePhotoText(sections: Section[], decoded?: {image: Dimensions}[][]) {
     if (!sections.some(({caption: c}) => c.text || c.title || c.article || c.note)) return false;
+    const card = measureCard(sections, decoded);
+    return card && !card.readable;
+}
+
+export function fitsInCard(sections: Section[]) {
+    const card = measureCard(sections);
+    return !!card?.readable && card.rows <= maxFullRows;
+}
+
+function measureCard(sections: Section[], decoded?: {image: Dimensions}[][]) {
     const parts: Caption<Dimensions>[] = [];
     for (const [i, {caption, media}] of sections.entries()) {
-        if (caption.text.length > 4096) return true;
+        if (caption.text.length > 4096) return { readable: false, rows: Infinity };
         const photos = [];
         for (const [j, item] of media.entries()) {
             const {width, height} = decoded?.[i][j].image ?? item;
@@ -573,9 +588,10 @@ export function needsNativePhotoText(sections: {caption: Caption; media: Partial
     const ctx = createCanvas(1, 1).getContext('2d');
     const thumbnail = useQuoteThumbnail(parts[0], parts[1]);
     const articleCard = parts.some(p => p.article);
-    return !fitCard(width => parts.map(part => layout(ctx, part, {theme:'dark', articleCard, width},
+    const { blocks, readable } = fitCard(width => parts.map(part => layout(ctx, part, {theme:'dark', articleCard, width},
         part.quoted && thumbnail, !!parts[1] && !part.quoted, false)),
-        (parts[0].engagement ? 32 : 0) + (parts[1] ? 12 : 0)).readable;
+        (parts[0].engagement ? 32 : 0) + (parts[1] ? 12 : 0));
+    return { readable, rows: blocks.reduce((sum, b) => sum + b.body.length, 0) };
 }
 
 // Reserve the text first. Let short galleries use their natural height
@@ -1133,7 +1149,7 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     const width = blocks[0].width;
     const rows = blocks.reduce((sum, b) => sum + b.body.length, 0);
     const measuredHeight = blocks.reduce((sum, b) => sum + b.height, 0);
-    if (allowExcerpt && (overflow || rows > 30 || (compactVideo && measuredHeight > maxHeight))) {
+    if (allowExcerpt && (overflow || rows > maxCardRows || (compactVideo && measuredHeight > maxHeight))) {
         // Share twelve lines between authors. A short post leaves the rest
         // for its quote. A standalone post has room for fourteen lines.
         let remaining = blocks.length === 1 ? 14 : 12;

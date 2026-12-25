@@ -562,6 +562,7 @@ interface PostPart {
     title?: string;
     text: string;
     imageText: string;
+    fullText?: string;
     links?: string[];
     shortened?: boolean;
     introParagraphs?: number;
@@ -641,6 +642,7 @@ async function previewFor(id: string, request: typeof fetch, translator: typeof 
         return {
             post: item,
             title: body.title, text: plainText(text), imageText: opening ?? body.text,
+            fullText: opening !== undefined && !quoted ? body.text : undefined,
             links, shortened: opening !== undefined, language: body.language, quoted, introParagraphs: original.introParagraphs,
         };
     }
@@ -1124,15 +1126,16 @@ function mediaTextBlocks(part: PostPart, note: string | undefined, budget: numbe
 }
 
 async function captionCards(results: (PostPart[] | null)[], options: CaptionOptions) {
-    const { needsNativePhotoText, quotedText, renderMediaQuote, renderTweetCaption } = await import('./TweetCaption.js');
+    const { fitsInCard, needsNativePhotoText, quotedText, renderMediaQuote, renderTweetCaption } = await import('./TweetCaption.js');
     const files: AttachmentBuilder[] = [];
     const components = [];
     let length = 0;
     const black = options.theme === 'dark';
     // The browser demo uses alt text. Discord puts an ALT badge over the PNG.
     const descriptions = options.descriptions ?? !black;
-    for (const [index, parts] of results.entries()) {
-        if (!parts) return null;
+    for (const [index, loaded] of results.entries()) {
+        if (!loaded) return null;
+        const parts = [...loaded];
         const card = new ContainerBuilder();
         const addText = (content: string) => {
             length += content.length;
@@ -1192,6 +1195,17 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
                 const image = site && cardMedia(source.card)?.url;
                 if (image) site.image = await (options.photo ?? loadPostPhoto)(image, 'card').catch(() => null);
             }));
+        }
+        // X's post page never cuts the post itself, and nobody can expand an image.
+        // Keep the timeline's cut for text that would make the card too small to read.
+        const { fullText } = parts[0];
+        if (black && fullText !== undefined) {
+            const caption = { ...parent.caption, text: fullText, showMore: false };
+            const whole = [{ ...parent, caption }, ...(quote ? [quote] : []), ...(context ? [context] : [])];
+            if (fitsInCard(whole)) {
+                parent.caption = caption;
+                parts[0] = { ...parts[0], imageText: fullText, shortened: false };
+            }
         }
         const contextPhotos = previous && context && !context.fallback && !previous.post.quote
             ? await photoDetails([previous], [context.media], options) : undefined;

@@ -149,7 +149,8 @@ export async function samples(assets) {
       {timelineOnly:true,key:'quoted-poll',title:'Finished poll in a quote',post:{
         ...author(scout,'The lake wins again.',[]),quote:author(ridge,'Which trail this weekend?',[]),
       }},
-      {timelineOnly:true,key:'show-more',title:'Long post with “Show more”',post:author(ridge,trailReport,[])},
+      {timelineOnly:true,key:'long-post',title:'Long post shown in full',post:author(ridge,trailReport,[])},
+      {timelineOnly:true,key:'show-more',title:'Very long post with “Show more”',post:author(ridge,[trailReport,trailReport,trailReport].join('\n\n'),[])},
       {timelineOnly:true,key:'quoted-reply',title:'Quoted reply names who it answers',post:{
         ...author(ridge,'Best answer we got all week.',[]),
         quote:author(scout,'@fieldnotes Turn left at the beech trees. If you reach the mill, you’ve gone too far.',[]),
