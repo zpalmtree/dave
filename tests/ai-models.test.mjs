@@ -17,6 +17,7 @@ test('uses the audited production model for each provider capability', () => {
         geminiChat: 'gemini-4-carbon',
         geminiFlash: 'gemini-3.8-flash',
         geminiPromptClassifier: 'gemini-3.5-flash-lite',
+        geminiTranslation: 'gemini-3.8-flash',
         geminiImage: 'gemini-nano-banana-3',
         grokChat: 'grok-4.7',
         grokSummary: 'grok-4.5-latest',
