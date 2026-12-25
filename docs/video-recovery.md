@@ -159,8 +159,15 @@ returns `restore_face` when the character is recognizable but the eyes are shut
 or iris color, apparent age or skin has drifted. The broker then has gpt-image
 redraw the face from the original in the frame's own pose
 (`createVideoIdentityRestoreStill`, usage stage `continuity_restore`) and
-returns it as `restored_frame`; the worker opens the scene on it. A refusal or
-outage leaves the rendered frame in place. `VIDEO_CONTINUITY_RESTORE=0` turns
+returns it as `restored_frame`; the worker opens the scene on it. Since
+2026-12-25 every continued boundary with a recurring character gets this redraw,
+flagged or not. H3 hardens skin into pits and black outlines a little on each
+render and the next clip copies that frame, so job `d0578d9e` was crusty by its
+third hop while the identity checker passed all three. The exception is a look the
+screenplay changed on purpose (`appearance_changed`), which the original would undo.
+The worker lays the redraw exactly over the frame it replaces and fades the old
+frame out over the new clip's first quarter second, so the join does not pop.
+A refusal or outage leaves the rendered frame in place. `VIDEO_CONTINUITY_RESTORE=0` turns
 the redraw off.
 
 ### Bounded identity check for local openings

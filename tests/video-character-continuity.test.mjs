@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { VideoBroker } from '../dist/VideoBroker.js';
 import { approvedRecoveryContract, recoveryHash, VIDEO_RECOVERY_VERSION } from '../dist/VideoRecovery.js';
-import { checkVideoCharacterContinuity, decodeContinuityImage, validateContinuityDecision } from '../dist/VideoCharacterContinuity.js';
+import { checkVideoCharacterContinuity, continuityRestoreNeeded, decodeContinuityImage, validateContinuityDecision } from '../dist/VideoCharacterContinuity.js';
 import { config } from '../dist/Config.js';
 
 const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/a9sAAAAASUVORK5CYII=';
@@ -14,7 +14,7 @@ test('continuity leaves room for reasoning and JSON, and rejects incomplete prov
     const originalFetch = globalThis.fetch, originalKey = config.geminiApiKey;
     const requests = [], budgets = [], usage = [], attempts = [];
     const decision = { action: 'continue', identity_description: 'Same man in the flag shirt.',
-        reason: 'The face and brown irises match.', restore_face: false };
+        reason: 'The face and brown irises match.', restore_face: false, appearance_changed: false };
     let finishReason = 'STOP';
     let answer = JSON.stringify(decision);
     config.geminiApiKey = 'test-key';
@@ -56,6 +56,16 @@ test('continuity leaves room for reasoning and JSON, and rejects incomplete prov
     }
 });
 
+test('a continued frame is redrawn unless the screenplay changed the look on purpose', () => {
+    const decide = value => continuityRestoreNeeded(validateContinuityDecision({ action: 'continue',
+        identity_description: 'Same man.', reason: 'Matches.', restore_face: false, appearance_changed: false, ...value }));
+    assert.equal(decide({}), true);
+    assert.equal(decide({ appearance_changed: true }), false);
+    assert.equal(decide({ appearance_changed: true, restore_face: true }), true);
+    assert.equal(decide({ identity_description: '' }), false);
+    assert.equal(decide({ action: 'reanchor' }), false);
+});
+
 test('continuity decisions reject missing identity, invalid actions, and unbounded images', () => {
     assert.throws(() => validateContinuityDecision({ action: 'reanchor', reason: 'Hidden', identity_description: '' }));
     assert.throws(() => validateContinuityDecision({ action: 'approve', reason: 'Good', identity_description: 'Duck' }));
@@ -94,7 +104,7 @@ for (const hasSource of [true, false]) test(`boundary recovery preserves ${hasSo
             assert.equal(anchors.length, 1);
             assert.deepEqual(anchors[0].data, decodeContinuityImage(image).data);
             assert.ok(frame.data.length);
-            return drifted ? { action: 'continue', identity_description: 'Same blonde explorer.', reason: 'Eyes shut mid-blink.', restore_face: true }
+            return drifted ? { action: 'continue', identity_description: 'Same blonde explorer.', reason: 'The same face.', restore_face: false }
                 : { action: 'reanchor', identity_description: 'Same blonde explorer, narrow face and red coat.', reason: 'Only fog is visible.' };
         },
         continuityRestoreGenerator: async (frame, original, identity) => {
@@ -173,7 +183,7 @@ for (const hasSource of [true, false]) test(`boundary recovery preserves ${hasSo
         assert.deepEqual((await request('continuity', payload)).body, checked.body);
         assert.equal(calls, 2);
         assert.equal(restores, 0, 'A reanchor never asks for a restored face.');
-        // A recognizable but drifted face comes back redrawn from the original, once.
+        // Every continued frame comes back redrawn from the original, once, even with no drift flagged.
         fail = false;
         drifted = true;
         const frames = [1, 2].map(n => 'data:image/png;base64,' + Buffer.concat([decodeContinuityImage(image).data, Buffer.from(`drift${n}`)]).toString('base64'));
