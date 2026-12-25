@@ -14,6 +14,8 @@ export const AI_MODELS = {
     /* Video planning, review and edit-intent calls are tuned for Flash. */
     geminiFlash: 'gemini-3.8-flash',
     geminiPromptClassifier: 'gemini-3.5-flash-lite',
+    /* Flash-Lite blurs crude posts into euphemisms. */
+    geminiTranslation: 'gemini-3.8-flash',
     geminiImage: 'gemini-nano-banana-3',
     grokChat: 'grok-4.7',
     /* A/B testing found 4.5 faster and more natural for Discord recaps. */
