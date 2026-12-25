@@ -1438,9 +1438,23 @@ test('link text, hidden mentions, long posts and polls follow X',async()=>{
     const reply={text:answer,replying_to:{status:'999'},raw_text:{text:answer,display_text_range:[14,answer.length],facets:[]}};
     assert.equal(await shown(reply),'Ridge @ridge\nThe bridge is open.');
 
-    const words='word '.repeat(80).trim();
-    const note=await shown({text:words,is_note_tweet:true});
-    assert.equal(note,'Ridge @ridge\n'+'word '.repeat(56).trim()+'\nShow more');
+    // The timeline cuts at 280, but a linked post stays whole while it's readable.
+    const note=(count,fields)=>shown({text:'word '.repeat(count).trim(),is_note_tweet:true,...fields});
+    const whole='Ridge @ridge\n'+'word '.repeat(80).trim(), opening='Ridge @ridge\n'+'word '.repeat(56).trim()+'\nShow more';
+    assert.equal(await note(80),whole);
+    assert.equal(await note(400),opening);
+    assert.equal((await note(80,{quote})).split('\n\nQuoting ')[0],whole);
+    assert.equal((await note(400,{quote})).split('\n\nQuoting ')[0],opening);
+    // Every length shows the whole post or X's cut, never the renderer's own excerpt.
+    for(let count=18;count<=36;count++) {
+        const lines=Array.from({length:count},(_,i)=>'Trail stop number '+i).join('\n');
+        const text=await shown({text:lines,is_note_tweet:true});
+        assert.ok(text==='Ridge @ridge\n'+lines || (count>20 && text.endsWith('\nShow more')),count+' lines');
+    }
+    const parentPost={...quote,text:'word '.repeat(80).trim(),is_note_tweet:true};
+    const answered=await discordTweetPreview(links,async url=>response(url.endsWith('/101')
+        ?{...main,replying_to:{status:'125'}}:parentPost),undefined,true,black);
+    assert.match(answered.files[0].description,/^Parent post · Notes @notes\n(?:word ){55}word\nShow more/);
     const cut=await preview({quote:{...quote,is_note_tweet:true,text:'One\nTwo\nThree\nFour\nFive\n'+text,raw_text}},undefined,black);
     assert.match(cut.files[0].description,/Five…$/);
     assert.deepEqual(cut.components.map(c=>c.type),[ComponentType.MediaGallery]);

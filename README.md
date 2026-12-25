@@ -140,8 +140,11 @@ Image cards follow X's timeline, measured from about 250 public posts in Decembe
   size, so both show the same words even though the card's lettering is larger.
   A quoted reply names the account it answers and gets four lines.
 - When both posts have photos, the quoted one becomes a square beside its text.
-- [Long posts](http://localhost:4199/?set=text#show-more) stop after 280 weighted
-  characters with “Show more”. A quoted one gets the same five lines as any quote.
+- A linked [long post](http://localhost:4199/?set=text#long-post) appears in full,
+  as on X's post page, while the card stays readable and within 20 lines. A longer
+  one stops where X's timeline does, after 280 weighted characters with
+  [“Show more”](http://localhost:4199/?set=text#show-more). So does a long post
+  above a reply. A quoted one gets the same five lines as any quote.
 - A [link card](http://localhost:4199/?set=text#link-card) appears only when the
   post has no photos or quote, and never inside a quote.
 - [Polls](http://localhost:4199/?set=text#poll) and Community Notes are drawn on the card.
