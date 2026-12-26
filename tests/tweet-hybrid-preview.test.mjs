@@ -1728,6 +1728,27 @@ test('quoted headers preserve the entire byline width and translation alignment'
     assert.deepEqual(pixels(),original);
 });
 
+test('a translated quote keeps its language label above the account it replies to',async()=>{
+    const pixels=async translatedFrom=>{
+        const quoted={name:'Notes',handle:'notes',quoted:true,text:'Morning.',replyingTo:'trail',translatedFrom};
+        const image=await loadImage((await renderTweetCaption({name:'Ridge',handle:'ridge',quoted:false,text:'The view.'},black,quoted)).buffer);
+        const ctx=createCanvas(image.width,image.height).getContext('2d');
+        ctx.drawImage(image,0,0);
+        return {width:image.width,data:ctx.getImageData(0,0,image.width,image.height).data};
+    };
+    const [french,german]=await Promise.all(['French','German'].map(pixels));
+    assert.equal(french.data.length,german.data.length);
+    // Only the language differs. The replied-to handle is the first link-blue text.
+    let label=-1,handle=Infinity;
+    for(let i=0;i<french.data.length;i+=4) {
+        const row=Math.floor(i/4/french.width);
+        if([0,1,2].some(c=>french.data[i+c]!==german.data[i+c])) label=row;
+        if(french.data[i+2]-french.data[i]>100) handle=Math.min(handle,row);
+    }
+    assert.ok(label>0);
+    assert.ok(label<handle,`label ends at ${label}, handle starts at ${handle}`);
+});
+
 test('a longer comment stays in one image with a quoted gallery',async()=>{
     const items=[photo,second].map(item=>({...item,width:400,height:400}));
     const quoted={...quote,media:{all:items}};
