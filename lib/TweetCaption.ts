@@ -850,7 +850,9 @@ function timelineByline(ctx: SKRSContext2D, block: RenderBlock | ReturnType<type
     if (block.translation) {
         ctx.save();
         const left = block.textX;
-        ctx.translate(left, block.start - translationLead + 3);
+        // A quoted reply names the account it answers between this label and its text.
+        const replyRow = 'reply' in block && block.reply ? block.lead : 0;
+        ctx.translate(left, block.start - replyRow - translationLead + 3);
         ctx.strokeStyle = c.quiet;
         ctx.lineWidth = 1.35;
         ctx.lineCap = ctx.lineJoin = 'round';
@@ -1109,7 +1111,7 @@ function mediaByline(measure: SKRSContext2D, block: RenderBlock, avatar: Image |
     }
     drawAvatar(ctx, block.part, avatar, c, true, inset, top + (height - avatarSize) / 2, avatarSize);
     timelineByline(ctx, {
-        ...block, byline, avatarSize, fullWidth: true, top, right: width - inset, textX: inset, start,
+        ...block, byline, avatarSize, fullWidth: true, top, right: width - inset, textX: inset, start, reply: '',
     }, c);
     return canvas;
 }
