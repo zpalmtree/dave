@@ -97,7 +97,8 @@ The bot checks the language of the linked post, each displayed quote and any
 immediate parent separately. It sends non-English public captions to Gemini
 and displays the English translation in place of the original. Timeline cards label each
 translated caption with its source language, such as “Translated from French”.
-Captions over 4,000 characters skip translation. If a translation is unavailable,
+Captions over 4,000 characters skip translation. Temporary Gemini errors are
+retried twice, the last time on Flash-Lite. If a translation is still unavailable,
 the timeline card keeps that author's original text alongside the media and any
 successful translations. Community Notes stay in the language supplied by
 FxTwitter. The local link preview skips translation.

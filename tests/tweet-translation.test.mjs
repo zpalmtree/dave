@@ -3,6 +3,7 @@ import test from 'node:test';
 import { EmbedBuilder, MessageFlags, ComponentType, ContainerComponent, PermissionsBitField } from 'discord.js';
 import { Response } from 'node-fetch';
 import { createCanvas, loadImage } from 'canvas';
+import { AI_MODELS } from '../dist/AIModels.js';
 import { convertTwitterLinks } from '../dist/ConvertTwitterLinks.js';
 import { tweetLinks, discordTweetPreview, uproarTweetPreview, visualRows } from '../dist/TweetTranslation.js';
 
@@ -60,6 +61,29 @@ test('legacy preview falls back when lookup or translation fails or the model re
     assert.equal(await uproarTweetPreview(links, async () => status(), fail), null);
     assert.equal(await uproarTweetPreview(links, async () => status(), async text => text), null);
     assert.equal(await uproarTweetPreview(links, async () => status(), async () => ''), null);
+});
+
+test('temporary Gemini failures are retried, ending on the lighter model', async () => {
+    const apiError = status => Object.assign(new Error('fixture'), {name:'ApiError', status});
+    const run = async errors => {
+        const models = [];
+        const result = await uproarTweetPreview(links, async () => status(), async (text, model) => {
+            models.push(model);
+            if (errors.length >= models.length) throw errors[models.length - 1];
+            return 'Good morning!';
+        });
+        return { models, text: result?.embeds[0].description };
+    };
+    const [flash, lite] = [AI_MODELS.geminiTranslation, AI_MODELS.geminiPromptClassifier];
+    const [once, twice, always, rejected, timeout] = await Promise.all([
+        run([apiError(503)]), run([apiError(429), apiError(500)]),
+        run([apiError(503), apiError(503), apiError(503)]), run([apiError(400)]), run([new Error('timeout')]),
+    ]);
+    assert.deepEqual(once, {models:[flash, flash], text:'Good morning!'});
+    assert.deepEqual(twice, {models:[flash, flash, lite], text:'Good morning!'});
+    assert.deepEqual(always, {models:[flash, flash, lite], text:undefined});
+    assert.deepEqual(rejected, {models:[flash], text:undefined});
+    assert.deepEqual(timeout, {models:[flash], text:undefined});
 });
 
 test('neutralizes pings, Markdown and extra embeds from the translated text', async () => {

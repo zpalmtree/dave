@@ -47,11 +47,19 @@ export function tweetLinks(content: string): TweetLink[] {
     return [...links.values()];
 }
 
-async function translate(text: string): Promise<string> {
+// Flash is sometimes briefly overloaded. Flash-Lite goes last because it
+// softens crude posts, which still beats leaving one untranslated.
+const TRANSLATION_ATTEMPTS: { model: string; wait: number }[] = [
+    { model: AI_MODELS.geminiTranslation, wait: 0 },
+    { model: AI_MODELS.geminiTranslation, wait: 500 },
+    { model: AI_MODELS.geminiPromptClassifier, wait: 1500 },
+];
+
+async function translate(text: string, model: string = AI_MODELS.geminiTranslation): Promise<string> {
     if (!config.geminiApiKey) return '';
     const client = new GoogleGenAI({ apiKey: config.geminiApiKey, apiVersion: 'v1alpha' });
     const response = await client.models.generateContent({
-        model: AI_MODELS.geminiTranslation,
+        model,
         contents: JSON.stringify({ text }),
         config: {
             systemInstruction: [
@@ -70,19 +78,37 @@ async function translate(text: string): Promise<string> {
                 type: 'object', required: ['translation'],
                 properties: { translation: { type: 'string' } },
             },
-            httpOptions: { timeout: 15_000, retryOptions: { attempts: 1 } },
+            // The SDK ignores retryOptions on a single request.
+            httpOptions: { timeout: 15_000 },
         },
     });
     const usage = response.usageMetadata;
     const cached = usage?.cachedContentTokenCount ?? 0;
     recordTokenSpend({
-        model: response.modelVersion || AI_MODELS.geminiTranslation,
+        model: response.modelVersion || model,
         inputTokens: (usage?.promptTokenCount ?? 0) - cached,
         outputTokens: (usage?.candidatesTokenCount ?? 0) + (usage?.thoughtsTokenCount ?? 0),
         cacheReadTokens: cached,
     });
     const result = JSON.parse(response.text || '{}');
     return typeof result?.translation === 'string' ? result.translation : '';
+}
+
+async function translateWithRetries(text: string, translator: typeof translate): Promise<string | null> {
+    for (const [index, { model, wait }] of TRANSLATION_ATTEMPTS.entries()) {
+        if (wait) await new Promise(resolve => setTimeout(resolve, wait));
+        try {
+            return await translator(text, model);
+        } catch (error) {
+            const { name, status } = (error ?? {}) as { name?: string; status?: number };
+            // Timeouts have no status. Retrying one would hold the card too long.
+            const retry = index < TRANSLATION_ATTEMPTS.length - 1
+                && typeof status === 'number' && (status === 408 || status === 429 || status >= 500);
+            console.warn(`[Twitter] Translation ${retry ? 'retrying' : 'skipped'}`, name ?? 'unknown error', status ?? '', model);
+            if (!retry) return null;
+        }
+    }
+    return null;
 }
 
 interface ArticleMedia {
@@ -472,13 +498,7 @@ async function caption(post: Post, translator: typeof translate, {title, text}: 
     const clippedBody = trimVisual(text, PRE_TRANSLATE_ROWS, PRE_TRANSLATE_CHARS, false);
     const wasClipped = clippedBody !== text || text.endsWith('…');
     const source = [title, clippedBody].filter(Boolean).join('\n\n');
-    let translated: string;
-    try {
-        translated = await translator(source);
-    } catch (error) {
-        console.warn('[Twitter] Translation skipped', error instanceof Error ? error.name : 'unknown error');
-        return null;
-    }
+    const translated = await translateWithRetries(source, translator);
     if (typeof translated !== 'string' || !translated.trim()) return null;
     const ensureEllipsis = (body: string) =>
         wasClipped && body && !body.endsWith('…') ? body.replace(/\.{2,}$/, '').trimEnd() + '…' : body;
