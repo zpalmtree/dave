@@ -88,6 +88,12 @@ export async function samples(assets) {
     'There’s a little wooden arrow on the far side of the trunk. You can only see it if you’re walking away from the lake.',
     'We got there just as the sun came through the trees.',
   ].join('\n\n');
+  const seasonReport = [
+    'After a full season of repairs, the lake trail is open again from the mill to the falls. Thank you to everyone who hauled gravel, cut steps and fed the crew.',
+    'The biggest change is at the bridge. The old crossing washed out in the spring, so the path now follows the high bank for half a mile before it drops back to the water. It’s a little longer, but it stays dry after rain and there’s a bench at the top with a view of the whole valley. Allow an extra twenty minutes if you’re walking with children.',
+    'Parking is still limited to the small lot by the mill. The lower lot will reopen once the new surface has settled, and we’ll post here the day it does.',
+    'In a survey last month, hikers told us what they want next: clearer signs, more places to refill a bottle, and a loop that doesn’t end on the road. We’ve started with the signs. Look for the green markers, and tell us if you find a turn that still needs one before the first snow arrives.',
+  ].join('\n\n');
   const update = renderPost(author(notes,'The new trail map is finally up at the lake. Look for the green marker behind the old sign.',[3]),'light');
   assets.set('/update.png',update.buffer);
   const notices = [
@@ -150,7 +156,8 @@ export async function samples(assets) {
         ...author(scout,'The lake wins again.',[]),quote:author(ridge,'Which trail this weekend?',[]),
       }},
       {timelineOnly:true,key:'long-post',title:'Long post shown in full',post:author(ridge,trailReport,[])},
-      {timelineOnly:true,key:'show-more',title:'Very long post with “Show more”',post:author(ridge,[trailReport,trailReport,trailReport].join('\n\n'),[])},
+      {timelineOnly:true,key:'longer-post',title:'Four long paragraphs shown in full',post:author(ridge,seasonReport,[])},
+      {timelineOnly:true,key:'show-more',title:'Post too long for one card',post:author(ridge,[seasonReport,trailReport,seasonReport,trailReport].join('\n\n'),[])},
       {timelineOnly:true,key:'quoted-reply',title:'Quoted reply names who it answers',post:{
         ...author(ridge,'Best answer we got all week.',[]),
         quote:author(scout,'@fieldnotes Turn left at the beech trees. If you reach the mill, you’ve gone too far.',[]),

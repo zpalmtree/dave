@@ -48,12 +48,28 @@ export function lines(ctx: SKRSContext2D, text: string, width: number, indents?:
                 line = '';
             }
             if (ctx.measureText(line + word.trimEnd()).width <= width) { line += word; continue; }
-            for (const {segment} of graphemes.segment(word)) {
-                if (line && ctx.measureText(line + segment).width > width) {
+            // Text without spaces can run for thousands of characters. Search for
+            // each row's end instead of measuring every character.
+            let rest = Array.from(graphemes.segment(word), s => s.segment);
+            while (rest.length) {
+                let fits = line ? 0 : 1, over = fits + 1;
+                const fit = (count: number) => ctx.measureText(line + rest.slice(0, count).join('')).width <= width;
+                while (over <= rest.length && fit(over)) {
+                    fits = over;
+                    over *= 2;
+                }
+                over = Math.min(over, rest.length + 1);
+                while (over - fits > 1) {
+                    const middle = (fits + over) >> 1;
+                    if (fit(middle)) fits = middle;
+                    else over = middle;
+                }
+                line += rest.slice(0, fits).join('');
+                rest = rest.slice(fits);
+                if (rest.length) {
                     out.push(line.trimEnd());
                     line = '';
                 }
-                line += segment;
             }
         }
         // Keep a final word or emoji with its neighbor. Only move a word
@@ -191,14 +207,15 @@ const captionPixels = 1024;
 const postType = { size: 24, lead: 31 };
 const videoType = { size: 27, lead: 34 };
 // Discord fits the whole image into its preview, so a card's longer side sets
-// the size of its lettering. Try narrower and wider cards at the same type.
-const cardWidths = Array.from({ length: 26 }, (_, i) => 448 + i * 16);
-// At Discord's estimated 350px preview height, this keeps 7.5px of body type.
+// the size of its lettering. At an estimated 350px preview height, this keeps
+// 7.5px of body type.
 const maxCardSide = 350 * postType.size / 7.5;
-// Longer cards switch to an excerpt.
-const maxCardRows = 30;
-// Past this, a long post reads better as X's timeline cut than as a wall of small type.
-const maxFullRows = 20;
+// Try narrower and wider cards at the same type.
+const cardWidths = Array.from({ length: (maxCardSide - 448) / 16 + 1 }, (_, i) => 448 + i * 16);
+// Enough widths to find where to cut a long post, up to the widest card.
+const sampleWidths = cardWidths.filter((_, i) => i % 6 === 0);
+// The most body lines a readable card can hold. Longer cards switch to an excerpt.
+const maxCardRows = Math.floor(maxCardSide / postType.lead) - 3;
 // X's own desktop timeline: 15px type, with quoted text cut at five lines.
 const xType = 15;
 const xQuote = { width: 493, rows: 5 };
@@ -505,7 +522,7 @@ function layout<Photo extends Dimensions>(ctx: SKRSContext2D, part: Caption<Phot
     const start = timeline ? top + header + (translation ? translationLead : 0) + (reply ? lead : 0)
         : top + avatarSize + (rows.length ? 6 : 0);
     const bottom = start + rows.reduce((sum, line) => sum + rowHeight(line), 0) + gap
-        + (part.showMore && !maxRows ? lead : 0);
+        + (part.showMore ? lead : 0);
     const textEnd = Math.max(top + avatarSize, bottom);
     const timeBelow = byline?.post && part.engagement && !beforeQuote && !part.note && (part.created || part.engagement.views != null);
     const padding = timeBelow ? 0 : flush && !part.innerQuote && !part.note ? 1 : top;
@@ -542,11 +559,13 @@ function useQuoteThumbnail(part: Caption<Dimensions>, nested?: Caption<Dimension
 
 // A square card gets the most out of Discord's preview. Keep the usual width
 // unless the card is taller than that, then use the width with the largest type.
-function fitCard<Photo extends Dimensions>(render: (width: number) => ReturnType<typeof layout<Photo>>[], extra: number) {
+function fitCard<Photo extends Dimensions>(render: (width: number) => ReturnType<typeof layout<Photo>>[], extra: number, widths = cardWidths) {
     const side = (blocks: ReturnType<typeof render>) => Math.max(blocks[0].width, blocks.reduce((sum, b) => sum + b.height, extra));
     let best = render(timelineWidth), size = side(best);
     const bylines = best.map(b => b.byline?.extraHeight ?? 0);
-    if (size > timelineWidth) for (const width of cardWidths) {
+    if (size > timelineWidth) for (const width of widths) {
+        // A card is never smaller than its own width.
+        if (width >= size) break;
         const blocks = render(width), next = side(blocks);
         // Don't push a handle onto its own row to make the card narrower.
         const stacked = blocks.some((b, i) => (b.byline?.extraHeight ?? 0) > bylines[i]);
@@ -563,19 +582,18 @@ type Section = { caption: Caption; media: Partial<Dimensions>[] };
 // Missing CDN dimensions can be checked again after decoding the image.
 export function needsNativePhotoText(sections: Section[], decoded?: {image: Dimensions}[][]) {
     if (!sections.some(({caption: c}) => c.text || c.title || c.article || c.note)) return false;
-    const card = measureCard(sections, decoded);
-    return card && !card.readable;
+    const readable = readableCard(sections, decoded);
+    return readable === null ? null : !readable;
 }
 
-export function fitsInCard(sections: Section[]) {
-    const card = measureCard(sections);
-    return !!card?.readable && card.rows <= maxFullRows;
+export function fitsInCard(sections: Section[], sample = false) {
+    return !!readableCard(sections, undefined, sample ? sampleWidths : cardWidths);
 }
 
-function measureCard(sections: Section[], decoded?: {image: Dimensions}[][]) {
+function readableCard(sections: Section[], decoded?: {image: Dimensions}[][], widths?: number[]) {
     const parts: Caption<Dimensions>[] = [];
     for (const [i, {caption, media}] of sections.entries()) {
-        if (caption.text.length > 4096) return { readable: false, rows: Infinity };
+        if (caption.text.length > 4096) return false;
         const photos = [];
         for (const [j, item] of media.entries()) {
             const {width, height} = decoded?.[i][j].image ?? item;
@@ -588,10 +606,9 @@ function measureCard(sections: Section[], decoded?: {image: Dimensions}[][]) {
     const ctx = createCanvas(1, 1).getContext('2d');
     const thumbnail = useQuoteThumbnail(parts[0], parts[1]);
     const articleCard = parts.some(p => p.article);
-    const { blocks, readable } = fitCard(width => parts.map(part => layout(ctx, part, {theme:'dark', articleCard, width},
+    return fitCard(width => parts.map(part => layout(ctx, part, {theme:'dark', articleCard, width},
         part.quoted && thumbnail, !!parts[1] && !part.quoted, false)),
-        (parts[0].engagement ? 32 : 0) + (parts[1] ? 12 : 0));
-    return { readable, rows: blocks.reduce((sum, b) => sum + b.body.length, 0) };
+        (parts[0].engagement ? 32 : 0) + (parts[1] ? 12 : 0), widths).readable;
 }
 
 // Reserve the text first. Let short galleries use their natural height
@@ -1152,9 +1169,11 @@ export async function renderTweetCaption(part: Caption, options: CaptionOptions,
     const rows = blocks.reduce((sum, b) => sum + b.body.length, 0);
     const measuredHeight = blocks.reduce((sum, b) => sum + b.height, 0);
     if (allowExcerpt && (overflow || rows > maxCardRows || (compactVideo && measuredHeight > maxHeight))) {
-        // Share twelve lines between authors. A short post leaves the rest
-        // for its quote. A standalone post has room for fourteen lines.
-        let remaining = blocks.length === 1 ? 14 : 12;
+        // Authors share the lines. A short post leaves the rest for its quote.
+        // Each extra author's byline takes about three lines. Above a player,
+        // keep the text short enough to leave the video in view.
+        let remaining = options.videoFrame || compactVideo ? (blocks.length === 1 ? 14 : 12)
+            : maxCardRows - 3 * (blocks.length - 1) - parts.filter(p => p.showMore).length;
         const order = blocks.map((b, i) => ({ i, count: b.body.length })).sort((a, b) => a.count - b.count);
         for (const [index, { i, count }] of order.entries()) {
             const budget = Math.floor(remaining / (order.length - index));
