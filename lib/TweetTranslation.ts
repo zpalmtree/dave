@@ -221,7 +221,7 @@ function drawsCard(post: Post) {
 
 // X opens a long post with the words that fit in 280 weighted characters.
 // A link always counts as 23, whatever its length.
-function noteOpening(text: string, links: string[] = []) {
+function noteOpening(text: string, links: string[] = [], limit = 280) {
     let width = 0;
     let end = 0;
     for (const token of text.match(/\s+|\S+/gu) ?? []) {
@@ -231,10 +231,10 @@ function noteOpening(text: string, links: string[] = []) {
             end += token.length;
         } else for (const { segment } of graphemes.segment(token)) {
             width += columnWidth(segment);
-            if (width > 280) break;
+            if (width > limit) break;
             end += segment.length;
         }
-        if (width > 280) {
+        if (width > limit) {
             // Keep whole words, except in scripts that don't put spaces between them.
             const split = [...graphemes.segment(token)].some(({ segment }) => /^\p{L}/u.test(segment) && WIDE_GRAPHEME.test(segment));
             return text.slice(0, split || !start ? end : start).trimEnd();
@@ -1220,14 +1220,22 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
             }));
         }
         // X's post page never cuts the post itself, and nobody can expand an image.
-        // Keep the timeline's cut for text that would make the card too small to read.
-        const { fullText } = parts[0];
+        // Show all of it, or as much as stays readable before "Show more".
+        const { fullText, links } = parts[0];
         if (black && fullText !== undefined) {
-            const caption = { ...parent.caption, text: fullText, showMore: false };
-            const whole = [{ ...parent, caption }, ...(quote ? [quote] : []), ...(context ? [context] : [])];
-            if (fitsInCard(whole)) {
+            const show = (limit: number, sample = false) => {
+                const opening = noteOpening(fullText, links, limit);
+                const caption = { ...parent.caption, text: opening ?? fullText, showMore: opening !== undefined };
+                if (!fitsInCard([{ ...parent, caption }, ...(quote ? [quote] : []), ...(context ? [context] : [])], sample)) return false;
                 parent.caption = caption;
-                parts[0] = { ...parts[0], imageText: fullText, shortened: false };
+                parts[0] = { ...parts[0], imageText: caption.text, shortened: caption.showMore };
+                return true;
+            };
+            // The timeline's own cut is already in place if nothing longer fits.
+            if (!show(Infinity)) for (let low = 280, high = 4096; high - low > 16;) {
+                const middle = Math.round((low + high) / 2);
+                if (show(middle, true)) low = middle;
+                else high = middle;
             }
         }
         const contextPhotos = previous && context && !context.fallback && !previous.post.quote

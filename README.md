@@ -142,10 +142,11 @@ Image cards follow X's timeline, measured from about 250 public posts in Decembe
   A quoted reply names the account it answers and gets four lines.
 - When both posts have photos, the quoted one becomes a square beside its text.
 - A linked [long post](http://localhost:4199/?set=text#long-post) appears in full,
-  as on X's post page, while the card stays readable and within 20 lines. A longer
-  one stops where X's timeline does, after 280 weighted characters with
-  [“Show more”](http://localhost:4199/?set=text#show-more). So does a long post
-  above a reply. A quoted one gets the same five lines as any quote.
+  as on X's post page, while the card stays readable. That is about 2,000 characters
+  of English without photos or a quote. A longer one
+  [fills the card](http://localhost:4199/?set=text#show-more) before “Show more”.
+  A long post above a reply stops where X's timeline does, after 280 weighted
+  characters. A quoted one gets the same five lines as any quote.
 - A [link card](http://localhost:4199/?set=text#link-card) appears only when the
   post has no photos or quote, and never inside a quote.
 - [Polls](http://localhost:4199/?set=text#poll) and Community Notes are drawn on the card.
@@ -156,9 +157,9 @@ readable on a phone. Three or more photos appear together where X scrolls them
 sideways. Videos keep Discord's player with selectable text. Square company avatars
 and affiliate badges are missing because FxTwitter doesn't supply them.
 
-Very long cards show up to 30 wrapped lines before switching to an excerpt of
-14 lines for a single post, or 12 shared across authors.
-Use the X link in the original message to read the rest.
+Very long cards show up to 33 wrapped lines, then cut the text to fill the card.
+Above a video player the excerpt is shorter: 14 lines for a single post, or 12
+shared across authors. Use the X link in the original message to read the rest.
 
 Discord fits an image into a preview about 350 pixels high. For a tall card the
 bot tries several widths and keeps the one with the

@@ -438,7 +438,9 @@ test('very long posts show only the excerpt card, with no button row',async()=>{
     assert.match(result.files[0].description,/Quoting Notes @notes\n(Up the ridge\.\n){4}Up the ridge\.…$/);
     const huge=await preview({text:'a'.repeat(5000)},undefined,black);
     assert.equal(huge.files.length,1);
-    assert.equal(huge.files[0].description.split('\n').length,15);
+    // It fills the tallest readable card.
+    const {png:full}=await cardPixels(huge);
+    assert.ok(full.height>1080*2 && full.height<=1120*2,String(full.height));
     assert.deepEqual(huge.components.map(c=>c.type),[ComponentType.MediaGallery]);
 });
 
@@ -1438,18 +1440,24 @@ test('link text, hidden mentions, long posts and polls follow X',async()=>{
     const reply={text:answer,replying_to:{status:'999'},raw_text:{text:answer,display_text_range:[14,answer.length],facets:[]}};
     assert.equal(await shown(reply),'Ridge @ridge\nThe bridge is open.');
 
-    // The timeline cuts at 280, but a linked post stays whole while it's readable.
+    // The timeline cuts at 280, but a linked post shows as much as stays readable.
     const note=(count,fields)=>shown({text:'word '.repeat(count).trim(),is_note_tweet:true,...fields});
-    const whole='Ridge @ridge\n'+'word '.repeat(80).trim(), opening='Ridge @ridge\n'+'word '.repeat(56).trim()+'\nShow more';
+    const whole='Ridge @ridge\n'+'word '.repeat(80).trim();
     assert.equal(await note(80),whole);
-    assert.equal(await note(400),opening);
     assert.equal((await note(80,{quote})).split('\n\nQuoting ')[0],whole);
-    assert.equal((await note(400,{quote})).split('\n\nQuoting ')[0],opening);
-    // Every length shows the whole post or X's cut, never the renderer's own excerpt.
-    for(let count=18;count<=36;count++) {
-        const lines=Array.from({length:count},(_,i)=>'Trail stop number '+i).join('\n');
-        const text=await shown({text:lines,is_note_tweet:true});
-        assert.ok(text==='Ridge @ridge\n'+lines || (count>20 && text.endsWith('\nShow more')),count+' lines');
+    // Four paragraphs and a thousand characters wrap to 24 lines.
+    const statement=[155,325,190,295].map(n=>'word '.repeat(n/5).trim()).join('\n\n');
+    assert.equal(await shown({text:statement,is_note_tweet:true}),'Ridge @ridge\n'+statement);
+    // A post over the limit fills the card. It never falls back to a few lines.
+    for(const [fields,least] of [[{},32],[{quote},28]]) for(const count of [20,24,28,31,32,33,34,36,60]) {
+        const stops=Array.from({length:count},(_,i)=>'Stop '+i);
+        const text=(await shown({text:stops.join('\n'),is_note_tweet:true,...fields})).split('\n\nQuoting ')[0].split('\n').slice(1);
+        const cut=text.at(-1)==='Show more';
+        if(cut) text.pop();
+        const trimmed=text.at(-1).endsWith('…');
+        if(trimmed) text.push(text.pop().slice(0,-1));
+        assert.deepEqual(text,stops.slice(0,text.length));
+        assert.ok(cut || trimmed ? text.length>=least && text.length<count : text.length===count,text.length+' of '+count+' lines');
     }
     const parentPost={...quote,text:'word '.repeat(80).trim(),is_note_tweet:true};
     const answered=await discordTweetPreview(links,async url=>response(url.endsWith('/101')
@@ -1464,6 +1472,21 @@ test('link text, hidden mentions, long posts and polls follow X',async()=>{
     const voted=await preview({poll},undefined,black);
     assert.match(voted.files[0].description,/North 62\.5%\nSouth 37\.5%/);
     assert.ok((await cardPixels(voted)).png.height>plain.png.height+200);
+});
+
+test('text without spaces fills each row without measuring every character',()=>{
+    const ctx=createCanvas(1,1).getContext('2d');
+    ctx.font=font(24);
+    let calls=0;
+    const counted={measureText:text=>{calls++;return ctx.measureText(text);}};
+    const text='我们昨天花了大半天寻找通往湖边的旧路。'.repeat(100);
+    const rows=lines(counted,text,768,undefined,false);
+    assert.equal(rows.join(''),text);
+    for(const [i,row] of rows.entries()) {
+        assert.ok(ctx.measureText(row).width<=768);
+        if(rows[i+1]) assert.ok(ctx.measureText(row+rows[i+1][0]).width>768);
+    }
+    assert.ok(calls<rows.length*14,calls+' measurements for '+rows.length+' rows');
 });
 
 test('a reply keeps links from both posts below their shared image',async()=>{
