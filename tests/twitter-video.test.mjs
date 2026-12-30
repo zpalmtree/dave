@@ -151,11 +151,20 @@ test('direct post links and custom attached images keep tweet text', async () =>
     assert.equal(overridden.sources.postText, tweetText);
 });
 
-test('text-only posts are context and photos need an explicit selection when ambiguous', async () => {
+test('text-only posts are context and a post with several photos uses the first three unless one is selected', async () => {
     const text = await twitterPostFromMessage(message(post), fetcher({ code: 200, status: { text: tweetText } }));
     assert.deepEqual(text, { text: tweetText, image: null, clip: null });
     const second = { ...photo, url: photo.url.replace('example', 'second') };
-    await assert.rejects(twitterPostFromMessage(message(post), fetcher(photoPayload([photo, second]))), /multiple photos/);
+    const id = '2103886182404772256';
+    assert.deepEqual((await twitterPostFromMessage(message(post), fetcher(photoPayload([photo, second])))).image, [
+        { url: photo.url, mime_type: 'image/jpeg', name: `twitter-${id}.jpg` },
+        { url: second.url, mime_type: 'image/jpeg', name: `twitter-${id}-2.jpg` },
+    ]);
+    const album = ['a', 'b', 'c', 'd'].map(name => ({ ...photo, url: photo.url.replace('example', name) }));
+    const first = await twitterPostFromMessage(message(post), fetcher(photoPayload(album)));
+    assert.deepEqual(first.image.map(image => image.url), album.slice(0, 3).map(image => image.url));
+    const unusable = { ...photo, url: 'https://example.com/image.jpg' };
+    assert.equal((await twitterPostFromMessage(message(post), fetcher(photoPayload([unusable, second])))).image.url, second.url);
     const selected = await twitterPostFromMessage(message(`${post}/photo/2`, [], [{ url: post }]), fetcher(photoPayload([photo, second])));
     assert.equal(selected.image.url, second.url);
     assert.equal(stripTwitterPostLinks(`react ${post}/photo/2`), 'react');
