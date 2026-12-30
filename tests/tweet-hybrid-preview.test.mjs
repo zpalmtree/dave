@@ -972,10 +972,10 @@ test('both articles fit above the quote on one card with X’s rounded corners a
     assert.match(result.files[0].description,/Ridge @ridge.*At dawn\nUpdate\n\nQuoting Notes.*Trail map/s);
     const msg=timelineMessage(result);
     assert.deepEqual(getImageURLsFromMessage(msg),urls);
-    await assert.rejects(twitterPostFromMessage(msg,async endpoint=>{
+    assert.deepEqual((await twitterPostFromMessage(msg,async endpoint=>{
         assert.ok(endpoint.endsWith('/101'));
         return response({media:{photos:[photo,next]}});
-    }),/multiple photos/);
+    })).image.map(p=>p.url),[photo.url,next.url]);
 });
 
 test('a dark screenshot stays beside the first photo under the quoted author',async()=>{
@@ -985,10 +985,10 @@ test('a dark screenshot stays beside the first photo under the quoted author',as
     assert.match(result.files[0].description,/Quoting Notes @notes\nMorning!\nAt dawn\nAt dawn/);
     const msg=timelineMessage(result);
     assert.deepEqual(getImageURLsFromMessage(msg),[photo.url+'?name=orig',second.url+'?name=orig']);
-    await assert.rejects(twitterPostFromMessage(msg,async endpoint=>{
+    assert.deepEqual((await twitterPostFromMessage(msg,async endpoint=>{
         assert.ok(endpoint.endsWith('/125'));
         return response({media:{photos:[photo,second]}});
-    }),/multiple photos/);
+    })).image.map(p=>p.url),[photo.url,second.url]);
 });
 
 test('a tall screenshot and a wide photo fit together in one image',async()=>{
@@ -1033,10 +1033,10 @@ test('compact three and four image grids keep their tile and reply order inside 
             ? ['ff0000','ff0000','0000ff','00ff00'] : ['ff0000','0000ff','00ff00','ffff00']);
         const msg=timelineMessage(result);
         assert.deepEqual(getImageURLsFromMessage(msg),items.map(i=>i.url+'?name=orig'));
-        await assert.rejects(twitterPostFromMessage(msg,async endpoint=>{
+        assert.deepEqual((await twitterPostFromMessage(msg,async endpoint=>{
             assert.ok(endpoint.endsWith('/125'));
             return response({media:{photos:items}});
-        }),/multiple photos/);
+        })).image.map(p=>p.url),items.slice(0,3).map(p=>p.url));
     }
 });
 
@@ -1073,10 +1073,10 @@ test('a standalone 13-photo album keeps every slide in order in one PNG and pres
     result.components[0].items[0].media.url='https://cdn.discordapp.com/attachments/123/456/'+name+'?ex=abc';
     const msg=timelineMessage(result);
     assert.deepEqual(getImageURLsFromMessage(msg),urls);
-    await assert.rejects(twitterPostFromMessage(msg,async endpoint=>{
+    assert.deepEqual((await twitterPostFromMessage(msg,async endpoint=>{
         assert.ok(endpoint.endsWith('/101'));
         return response({media:{photos:items}});
-    }),/multiple photos/);
+    })).image.map(p=>p.url),items.slice(0,3).map(p=>p.url));
     result.components[0].items[0].media.url='attachment://x-post-0-101.z-invalid.png';
     assert.deepEqual(getImageURLsFromMessage(timelineMessage(result)),[]);
 });
@@ -1963,10 +1963,10 @@ test('a long CDN key falls back to a native gallery and cannot start a new post'
     assert.equal(playerFrame(result).length,2);
     const msg=timelineMessage(result);
     assert.deepEqual(getImageURLsFromMessage(msg),[named.url,long.url]);
-    await assert.rejects(twitterPostFromMessage(msg,async endpoint=>{
+    assert.deepEqual((await twitterPostFromMessage(msg,async endpoint=>{
         assert.ok(endpoint.endsWith('/101'));
         return response({media:{photos:[named,long]}});
-    }),/multiple photos/);
+    })).image.map(p=>p.url),[named.url,long.url]);
 });
 
 test('older black cards with link footers still resolve their original images and quote owner',async()=>{

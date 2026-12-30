@@ -1,6 +1,7 @@
 import fetch from 'node-fetch';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import { ComponentType, type ContainerComponent, type Message } from 'discord.js';
+import { VIDEO_MAX_REFERENCE_IMAGES } from './VideoProtocol.js';
 import type { SubmittedVideoSourceClip } from './VideoSourceClip.js';
 import type { SubmittedVideoAttachmentSourceImage } from './VideoGeneration.js';
 
@@ -312,15 +313,19 @@ export async function twitterPostFromMessage(
     const selected = link.mediaIndex ? all[link.mediaIndex - 1] : null;
     if (link.mediaIndex && !selected) throw new Error('No video or photo was found at that media index.');
     if (selected?.type === 'photo' || (!link.mediaIndex && photos.length && !videos.length)) {
-        if (!selected && photos.length > 1) throw new Error('That post has multiple photos. Use a link ending in /photo/1 (or /photo/2, etc.) to select one.');
-        const photo = selected || photos[0];
-        if (typeof photo.url !== 'string' || !isTwitterImageUrl(photo.url)) {
-            throw new Error('That Twitter/X post has no downloadable photo. Attach the image directly.');
-        }
-        const url = new URL(photo.url);
-        const format = url.searchParams.get('format') || url.pathname.split('.').pop();
-        const mime = format === 'png' ? 'image/png' : format === 'webp' ? 'image/webp' : 'image/jpeg';
-        return { text, clip: null, image: { url: photo.url, mime_type: mime, name: `twitter-${link.id}.${format}` } };
+        // Our X card draws a post's photos as one image, so a reply means all of
+        // them. Use them in post order, up to the limit for attached references.
+        const images = (selected ? [selected] : photos)
+            .filter((photo: any) => typeof photo?.url === 'string' && isTwitterImageUrl(photo.url))
+            .slice(0, VIDEO_MAX_REFERENCE_IMAGES)
+            .map((photo: any, index: number): SubmittedVideoAttachmentSourceImage => {
+                const url = new URL(photo.url);
+                const format = url.searchParams.get('format') || url.pathname.split('.').pop();
+                const mime = format === 'png' ? 'image/png' : format === 'webp' ? 'image/webp' : 'image/jpeg';
+                return { url: photo.url, mime_type: mime, name: `twitter-${link.id}${index ? `-${index + 1}` : ''}.${format}` };
+            });
+        if (!images.length) throw new Error('That Twitter/X post has no downloadable photo. Attach the image directly.');
+        return { text, clip: null, image: images.length === 1 ? images[0] : images };
     }
     let video: any;
     if (link.mediaIndex) {
@@ -343,7 +348,8 @@ export async function twitterPostFromMessage(
 
 export interface TwitterPostSource {
     text: string;
-    image: SubmittedVideoAttachmentSourceImage | null;
+    /** An ordered array when the post has several photos. */
+    image: SubmittedVideoAttachmentSourceImage | SubmittedVideoAttachmentSourceImage[] | null;
     clip: SubmittedVideoSourceClip | null;
 }
 

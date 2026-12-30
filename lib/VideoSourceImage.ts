@@ -75,7 +75,7 @@ export function sourceImageDescriptor(value: any): VideoSourceImageDescriptor | 
     };
 }
 
-/** Only uploaded stills may form an array. Validate the full set before downloading anything. */
+/** Only uploaded stills and X post photos may form an array. Validate the full set before downloading anything. */
 export function videoImageInputs(value: unknown): {
     first: VideoSourceImageDescriptor | null;
     additional: VideoAttachmentSourceImageDescriptor[];
@@ -86,8 +86,9 @@ export function videoImageInputs(value: unknown): {
     }
     const images = value.map((input, index) => {
         const descriptor = sourceImageDescriptor(input);
-        if (!descriptor || !('url' in descriptor) || !isDiscordAttachmentUrl(descriptor.url)) {
-            throw new Error(`Reference image ${index + 1} must be a Discord image attachment.`);
+        if (!descriptor || !('url' in descriptor)
+            || (!isDiscordAttachmentUrl(descriptor.url) && !isTwitterImageUrl(descriptor.url))) {
+            throw new Error(`Reference image ${index + 1} must be a Discord image attachment or Twitter/X photo.`);
         }
         return descriptor;
     });

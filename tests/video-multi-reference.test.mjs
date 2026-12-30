@@ -4,10 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createCanvas, loadImage } from 'canvas';
+import { ComponentType } from 'discord.js';
 import { Commands } from '../dist/CommandDeclarations.js';
 import { VideoBroker } from '../dist/VideoBroker.js';
 import { MEXIMUTT, videoCharacterForCommand } from '../dist/VideoCharacters.js';
-import { resolveVideoEditRequest, videoSourceImageFromMessage, videoSourceImageFromMessages,
+import { twitterPostFromMessage } from '../dist/TwitterVideo.js';
+import { resolveVideoEditRequest, videoSourceImageFromMessage, videoSourceImageFromMessages, videoSourcesFromMessages,
     formatVideoJob, VideoGenerationService } from '../dist/VideoGeneration.js';
 import { VIDEO_IMAGE_ONLY_AUTO_PROMPT, VIDEO_SOURCE_IMAGE_MAX_BYTES } from '../dist/VideoProtocol.js';
 import { VIDEO_RECOVERY_VERSION, approvedRecoveryContract, recoveryHash } from '../dist/VideoRecovery.js';
@@ -147,6 +149,31 @@ test('Oalgo stores all originals for scene planning, later openings, retries and
     assert.equal(existsSync(root), false);
     assert.equal((await broker.get('SELECT source_references_json FROM video_jobs WHERE public_id=?', [job.id])).source_references_json, null);
     assert.equal((await post('/v1/jobs/' + job.id + '/regenerate', {})).status, 409);
+});
+
+test('a reply to our X card sends every photo of the post to Oalgo in order', async t => {
+    const bot = { id: 'dave' };
+    const keys = ['TrailA', 'TrailB', 'TrailC'];
+    const photos = keys.map(key => ({ type: 'photo', url: `https://pbs.twimg.com/media/${key}.jpg` }));
+    const file = `x-post-0-101${keys.map(key => `.jpg-${key}`).join('')}.png`;
+    const card = { ...message(), author: bot, client: { user: bot }, components: [{ type: ComponentType.MediaGallery,
+        items: [{ media: { url: `https://cdn.discordapp.com/attachments/1/2/${file}?ex=abc` } }] }] };
+    const resolvePost = source => twitterPostFromMessage(source, async endpoint => {
+        assert.ok(endpoint.endsWith('/101'));
+        return Response.json({ code: 200, status: { text: 'What a line up', media: { all: photos, photos } } });
+    });
+    const { sources } = await resolveVideoEditRequest('visiting the new signs', message(), card, '', MEXIMUTT,
+        async () => assert.fail('photo posts are not clips'),
+        (command, reply, edit) => videoSourcesFromMessages(command, reply, edit, resolvePost));
+    assert.equal(sources.postText, 'What a line up');
+    assert.deepEqual(sources.image.map(image => image.url), photos.map(photo => photo.url));
+    const { submit, broker, downloads } = await fixture(t);
+    const accepted = await submit({ source_image: { preset: 'meximutt' }, source_image_composite: sources.image });
+    assert.equal(accepted.status, 201, JSON.stringify(accepted.body));
+    assert.match(formatVideoJob(accepted.body.job), /Combining Meximutt with 3 reference images/);
+    assert.deepEqual(downloads.slice(1).map(source => source.url), photos.map(photo => photo.url));
+    const row = await broker.get('SELECT * FROM video_jobs WHERE public_id=?', [accepted.body.job.id]);
+    assert.deepEqual(broker.recoverySources(row).map(source => source.imageNumber), [undefined, 1, 2, 3]);
 });
 
 test('plain fast video uses two uploads with no implicit character or extra portrait', async t => {
