@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import test from 'node:test';
 import { createCanvas, loadImage } from 'canvas';
-import { loadPersonalPlan, planCall, planForOwner, PlanError } from '../dist/PersonalPlan.js';
+import { loadPersonalPlan, pauseOnQuota, planCall, planForOwner, PlanError, tryPlan } from '../dist/PersonalPlan.js';
 import { planContent, planImage } from '../dist/PlanContent.js';
 import { createPlanServer, environment, perform } from '../scripts/plan-worker.mjs';
 import { requestPlannerResponse } from '../dist/VideoFrontierPlanner.js';
@@ -220,20 +220,82 @@ test('broker plan calls preserve schemas and accounting, including the independe
     assert.equal(fetch.mock.callCount(), 0);
 });
 
-test('quota or unavailable plan cannot spill into Muse, the editor, or a paid retry', async t => {
+test('a used-up provider is skipped until the pause ends, without affecting the other or other failures', async () => {
+    let time = 0, code = 'quota', calls = 0;
+    const plan = pauseOnQuota({
+        openai: async () => { calls++; if (code) throw new PlanError(code); return { text: 'ok', usage }; },
+        anthropic: async () => ({ text: 'ok', usage }),
+    }, () => time);
+    assert.equal(await tryPlan(plan.openai, call => call(sample)), undefined);
+    assert.equal(plan.openai, undefined);
+    assert.equal((await tryPlan(plan.anthropic, call => call(sample))).text, 'ok');
+    assert.equal(await tryPlan(plan.openai, () => assert.fail('used-up plan was called')), undefined);
+    time = 5 * 60_000;
+    for (code of ['offline', 'busy', 'auth', 'cancelled', 'invalid', 'failed']) {
+        await assert.rejects(tryPlan(plan.openai, call => call(sample)), { code });
+        assert.ok(plan.openai);
+    }
+    code = undefined;
+    assert.equal((await tryPlan(plan.openai, call => call(sample))).text, 'ok');
+    assert.equal(calls, 8);
+});
+
+test('a usage limit moves planning, keyframes and still edits to the paid API', async t => {
+    const urls = [];
+    t.mock.method(global, 'fetch', async url => {
+        urls.push(String(url));
+        const body = String(url).includes('anthropic')
+            ? { model: 'claude-fable-5-2', stop_reason: 'end_turn', content: [{ type: 'text', text: '{"ok":true}' }],
+                usage: { input_tokens: 10, output_tokens: 5 } }
+            : String(url).endsWith('/responses')
+                ? { status: 'completed', model: 'gpt-6-sol', output_text: '{"ok":true}', usage: { input_tokens: 10, output_tokens: 5 } }
+                : { data: [{ b64_json: png }], usage: { input_tokens: 10, output_tokens: 5 } };
+        return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+    });
+    const image = { mimeType: 'image/png', bytes: fixture };
+    const blocked = async () => { throw new PlanError('quota'); };
+    // Each call starts with a fresh plan, so each one meets the limit itself.
+    const hooks = () => {
+        const events = [];
+        return { events, personalPlan: pauseOnQuota({ openai: blocked, anthropic: blocked }), onUsage: e => events.push(e) };
+    };
+    for (const [model, url] of [['claude-fable-5-2', 'api.anthropic.com'], ['gpt-6-sol', 'api.openai.com/v1/responses']]) {
+        const options = hooks();
+        const result = await requestPlannerResponse({ model, input: [{ role: 'user', content: [{ type: 'input_text', text: 'question' }] }],
+            instructions: 'directions', max_output_tokens: 1000, text: { format: { schema: { type: 'object', properties: {} } } } },
+        new AbortController().signal, 'keyframe_review', options);
+        assert.match(result.output_text ?? JSON.stringify(result), /ok/);
+        assert.ok(urls.at(-1).includes(url), urls.at(-1));
+        assert.equal(options.events.length, 1);
+        assert.notEqual(options.events[0].costOverride, 0);
+    }
+    for (const edit of [options => createVideoEditStill(image, image, 'car', 'blue', options),
+        options => createVideoIdentityRestoreStill(image, image, 'x', options)]) {
+        const options = hooks();
+        const still = await edit(options);
+        assert.equal(still.provider, 'openai');
+        assert.ok(!still.model.startsWith('codex/'));
+        assert.equal(urls.at(-1), 'https://api.openai.com/v1/images/edits');
+        assert.equal(options.events.length, 1);
+        assert.equal(options.personalPlan.openai, undefined);
+    }
+    assert.equal(urls.length, 4);
+});
+
+test('an unavailable plan cannot spill into Muse, the editor, or a paid retry', async t => {
     const fetch = t.mock.method(global, 'fetch', async () => { throw new Error('unexpected paid call'); });
     const requests = [];
-    const blocked = async job => { requests.push(job.model); throw new PlanError('quota'); };
+    const blocked = async job => { requests.push(job.model); throw new PlanError('offline'); };
     const options = { plannerModel: 'claude-fable-5-2', personalPlan: { anthropic: blocked, openai: blocked } };
     const image = { mimeType: 'image/png', bytes: fixture };
-    await assert.rejects(createVideoEditStill(image, image, 'car', 'blue', options), { code: 'quota' });
-    await assert.rejects(createVideoIdentityRestoreStill(image, image, 'x', options), { code: 'quota' });
-    await assert.rejects(createVideoPlanWithMuseFallback('test', 'minimax', owner, [], options), { code: 'quota' });
+    await assert.rejects(createVideoEditStill(image, image, 'car', 'blue', options), { code: 'offline' });
+    await assert.rejects(createVideoIdentityRestoreStill(image, image, 'x', options), { code: 'offline' });
+    await assert.rejects(createVideoPlanWithMuseFallback('test', 'minimax', owner, [], options), { code: 'offline' });
     await assert.rejects(prepareRecoveryPlanWithMuseFallback({ prompt: 'test', model: 'minimax', requester: owner,
-        sources: [], options }), { code: 'quota' });
+        sources: [], options }), { code: 'offline' });
     await assert.rejects(createFrontierVideoKeyframe({ keyframe: { prompt: 'blue boat' }, segments: [] }, [], {
         ...options, strategy: 'fast-gated-v3', initialCandidate: Promise.resolve(image), reviewModel: 'gpt-6-sol',
-    }), { code: 'quota' });
+    }), { code: 'offline' });
     assert.equal(requests.length, 5);
     assert.equal(fetch.mock.callCount(), 0);
 });

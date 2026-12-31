@@ -37,8 +37,11 @@ The Discord owner (`config.god`) can run personal OpenAI chat, image generation,
 image edits and transcript cleanup through Codex with ChatGPT. Personal Claude
 chat runs through Claude Code. The broker uses the same routing for OpenAI and
 Anthropic planning, review, keyframes and still edits. Each CLI must be signed in
-on the operator's computer. A missing login, a full usage window or a dropped
-connection stops the selected request. No paid retry is made. The spend ledger
+on the operator's computer. When a plan reaches its usage limit, the request runs
+on that provider's paid API instead. The bot skips the plan for five minutes and
+then checks it again, so calls return to the plan after it resets. A missing login,
+a failed request or a dropped connection stops the selected request without a paid
+retry. The spend ledger
 records these calls as `codex/…` or `claude-code/…` with zero API cost. They
 consume plan usage and are subject to each provider's limits and billing settings.
 
@@ -62,8 +65,7 @@ API configuration for those features. Never upload a CLI login to the server.
 
 Use `systemctl --user status dave-plan.service` on the workstation to check
 the link. Restart that unit after updating the workstation code. Stopping the
-unit keeps the server's plan selection in force. To deliberately restore API
-billing, remove the corresponding provider (or the file for both), drain
+unit keeps the server's plan selection in force. To always use API billing, remove the corresponding provider (or the file for both), drain
 active jobs, and restart the bots and broker.
 
 ## Using multiple reference images

@@ -19,7 +19,7 @@ import {
 import { recordTokenSpend } from './TokenSpend.js';
 import { AI_MODELS } from './AIModels.js';
 import { inlineImageReferences, readAIImageContext } from './AIImageReferences.js';
-import { PlanError, planForOwner } from './PersonalPlan.js';
+import { PlanError, planForOwner, tryPlan } from './PersonalPlan.js';
 import { planContent } from './PlanContent.js';
 
 const anthropic = new Anthropic({
@@ -96,13 +96,13 @@ async function masterClaudeHandler(options: ClaudeHandlerOptions): Promise<Claud
     messages.push({ role: 'user', content: userContent });
 
     try {
-        const plan = planForOwner(config.god, msg.author.id, (msg as any).platform)?.anthropic;
-        if (plan) {
-            const result = await plan({ task: 'chat', model: DEFAULT_SETTINGS.model, effort: 'medium',
-                instructions: fullSystemPrompt, content: await planContent(messages, true) });
-            recordTokenSpend({ ...result.usage, model: 'claude-code/' + DEFAULT_SETTINGS.model, costOverride: 0 });
-            messages.push({ role: 'assistant', content: result.text });
-            return { result: result.text, messages };
+        const planned = await tryPlan(planForOwner(config.god, msg.author.id, (msg as any).platform)?.anthropic,
+            async call => call({ task: 'chat', model: DEFAULT_SETTINGS.model, effort: 'medium',
+                instructions: fullSystemPrompt, content: await planContent(messages, true) }));
+        if (planned) {
+            recordTokenSpend({ ...planned.usage, model: 'claude-code/' + DEFAULT_SETTINGS.model, costOverride: 0 });
+            messages.push({ role: 'assistant', content: planned.text });
+            return { result: planned.text, messages };
         }
         const completionOptions: Anthropic.MessageCreateParams = {
             model: DEFAULT_SETTINGS.model,

@@ -8,7 +8,7 @@ import { createCanvas } from 'canvas';
 
 // The bot reads provider configuration once at startup, before connecting to Discord.
 // This test runs in its own Node test process with a temporary home and a fake worker.
-test('owner Discord commands use the configured worker, keep history and never retry a paid API', async t => {
+test('owner Discord commands use the configured worker, keep history and use a paid API only at the usage limit', async t => {
     const home = await mkdtemp(join(tmpdir(), 'dave-command-'));
     const original = process.env.HOME;
     process.env.HOME = home;
@@ -16,8 +16,17 @@ test('owner Discord commands use the configured worker, keep history and never r
     const folder = join(home, '.config', 'dave-plan');
     await mkdir(folder, { recursive: true });
     await writeFile(join(folder, 'providers.json'), '["openai", "anthropic"]');
-    const noFetch = t.mock.method(globalThis, 'fetch', async () => { throw new Error('unexpected provider'); });
+    // Mocked before the provider clients load, so no request in this test can leave the machine.
+    let paid = () => { throw new Error('unexpected provider'); };
+    const fetch = t.mock.method(globalThis, 'fetch', async (url, init) => paid(String(url?.url ?? url), init));
+    // This Anthropic SDK uses node-fetch on Node unless told to use the (mocked) global fetch.
+    await import('@anthropic-ai/sdk/shims/web');
     const { config } = await import('../dist/Config.js');
+    // The clients read their keys on import. Without real ones, an unmocked request cannot be billed.
+    for (const key of ['openaiApiKey', 'claudeApiKey', 'geminiApiKey']) {
+        assert.ok(key in config, key);
+        config[key] = 'test-key';
+    }
     const owner = '123456789123456789';
     const prev = config.god;
     config.god = owner;
@@ -31,6 +40,7 @@ test('owner Discord commands use the configured worker, keep history and never r
     const server = createPlanServer(async job => {
         calls.push(job);
         if (job.content.some(part => part.text === 'no quota')) throw new PlanError('quota');
+        if (job.content.some(part => part.text === 'broken')) throw new PlanError('failed');
         if (job.task === 'image') return { usage: {}, text: '', png };
         if (job.task === 'text') return { usage: {}, text: '{"sexual":false}' };
         return { usage: {}, text: job.provider + ' reply' };
@@ -63,8 +73,33 @@ test('owner Discord commands use the configured worker, keep history and never r
     assert.equal(calls.at(-1).transparent, true);
     assert.equal(calls.at(-1).content[1].source.data, png);
     for (const handle of [handleChatGPT, handleClaude]) {
-        await handle(msg, 'no quota');
-        assert.match(String(replies.at(-1)), /personal plan has reached/i);
+        await handle(msg, 'broken');
+        assert.match(String(replies.at(-1)), /No API retry was made/);
     }
-    assert.equal(noFetch.mock.callCount(), 0);
+    assert.equal(fetch.mock.callCount(), 0);
+
+    const sent = [];
+    paid = (url, init) => {
+        sent.push([new URL(url).hostname, JSON.parse(init.body)]);
+        return Response.json(url.includes('anthropic')
+            ? { id: 'msg_1', type: 'message', role: 'assistant', model: 'claude', stop_reason: 'end_turn',
+                content: [{ type: 'text', text: 'paid Claude reply' }], usage: { input_tokens: 1, output_tokens: 1 } }
+            : { id: 'resp_1', object: 'response', status: 'completed', model: 'gpt', usage: { input_tokens: 1, output_tokens: 1 },
+                output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'paid OpenAI reply', annotations: [] }] }] });
+    };
+    for (const [handle, host, answer] of [[handleChatGPT, 'api.openai.com', 'paid OpenAI reply'],
+        [handleClaude, 'api.anthropic.com', 'paid Claude reply']]) {
+        const asked = calls.length, posted = replies.length;
+        await handle(msg, 'no quota');
+        assert.equal(calls.length, asked + 1);
+        assert.equal(replies.at(-1).content, answer);
+        assert.equal(replies.length, posted + 1, 'the usage limit itself is not posted');
+        assert.equal(sent.at(-1)[0], host);
+        // While the limit is in force, the next command goes straight to the API with its history.
+        await handle({ ...msg, reference: { messageId: String(replies.length) } }, 'and then');
+        assert.equal(calls.length, asked + 1);
+        assert.equal(replies.at(-1).content, answer);
+        assert.match(JSON.stringify(sent.at(-1)[1]), new RegExp('no quota.*' + answer + '.*and then'));
+    }
+    assert.equal(sent.length, 4);
 });
