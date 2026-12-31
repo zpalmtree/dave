@@ -47,7 +47,8 @@ function fixture(sample) {
     main.quote.created_timestamp=now-13*3600;
     main.quotes=12;
   }
-  if (['show-more','long-post','longer-post'].includes(sample.key)) main.is_note_tweet=true;
+  if (['show-more','long-post','longer-post','long-photos'].includes(sample.key)) main.is_note_tweet=true;
+  if (sample.key==='long-photos') main.quote.is_note_tweet=true;
   if (sample.key==='quoted-reply') {
     main.quote.replying_to={status:'100',screen_name:'fieldnotes'};
     main.quote.raw_text={text:main.quote.text,display_text_range:[12,main.quote.text.length]};

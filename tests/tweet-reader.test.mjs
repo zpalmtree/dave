@@ -65,12 +65,12 @@ test('the private reader follows the same quote rules and retains the full origi
 
 test('text-only and quoted photo cards keep their wrapped line thresholds',async()=>{
     const rows=n=>Array(n).fill('Trail open.').join('\n');
-    for (const [n,short] of [[33,false],[34,true]]) {
+    for (const [n,short] of [[42,false],[43,true]]) {
         const result=await preview({...main,text:rows(n)});
         assert.deepEqual(result.components.map(c=>c.type),[ComponentType.MediaGallery]);
         assert.equal(result.files[0].description.includes('…'),short);
         // Past the limit, the card stays full instead of shrinking to a few lines.
-        assert.equal(result.files[0].description.match(/Trail open/g).length,33);
+        assert.equal(result.files[0].description.match(/Trail open/g).length,42);
     }
     for(const [n,short] of [[5,false],[6,true]]) {
         const file=await imageQuote(rows(1),rows(n));
