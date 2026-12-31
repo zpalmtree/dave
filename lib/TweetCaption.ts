@@ -210,12 +210,15 @@ const videoType = { size: 27, lead: 34 };
 // the size of its lettering. At an estimated 350px preview height, this keeps
 // 7.5px of body type.
 const maxCardSide = 350 * postType.size / 7.5;
+// Nobody can expand an image, so a long post shrinks to 6px before it loses
+// any words. Opening the image still shows them at a comfortable size.
+export const maxLongCardSide = 350 * postType.size / 6;
 // Try narrower and wider cards at the same type.
-const cardWidths = Array.from({ length: (maxCardSide - 448) / 16 + 1 }, (_, i) => 448 + i * 16);
+const cardWidths = Array.from({ length: Math.floor((maxLongCardSide - 448) / 16) + 1 }, (_, i) => 448 + i * 16);
 // Enough widths to find where to cut a long post, up to the widest card.
 const sampleWidths = cardWidths.filter((_, i) => i % 6 === 0);
-// The most body lines a readable card can hold. Longer cards switch to an excerpt.
-const maxCardRows = Math.floor(maxCardSide / postType.lead) - 3;
+// The most body lines the largest card can hold. Longer cards switch to an excerpt.
+const maxCardRows = Math.floor(maxLongCardSide / postType.lead) - 3;
 // X's own desktop timeline: 15px type, with quoted text cut at five lines.
 const xType = 15;
 const xQuote = { width: 493, rows: 5 };
@@ -574,26 +577,28 @@ function fitCard<Photo extends Dimensions>(render: (width: number) => ReturnType
             size = next;
         }
     }
-    return { blocks: best, readable: size <= maxCardSide };
+    return { blocks: best, size };
 }
 
 type Section = { caption: Caption; media: Partial<Dimensions>[] };
 
 // Missing CDN dimensions can be checked again after decoding the image.
-export function needsNativePhotoText(sections: Section[], decoded?: {image: Dimensions}[][]) {
+export function needsNativePhotoText(sections: Section[], decoded?: {image: Dimensions}[][], limit = maxCardSide) {
     if (!sections.some(({caption: c}) => c.text || c.title || c.article || c.note)) return false;
-    const readable = readableCard(sections, decoded);
-    return readable === null ? null : !readable;
+    const size = cardSize(sections, decoded);
+    return size === null ? null : size > limit;
 }
 
-export function fitsInCard(sections: Section[], sample = false) {
-    return !!readableCard(sections, undefined, sample ? sampleWidths : cardWidths);
+export function fitsInCard(sections: Section[], limit = maxCardSide, sample = false) {
+    const size = cardSize(sections, undefined, sample ? sampleWidths : cardWidths);
+    return size !== null && size <= limit;
 }
 
-function readableCard(sections: Section[], decoded?: {image: Dimensions}[][], widths?: number[]) {
+// The longer side of the finished card, or null if a photo's dimensions are missing.
+function cardSize(sections: Section[], decoded?: {image: Dimensions}[][], widths?: number[]) {
     const parts: Caption<Dimensions>[] = [];
     for (const [i, {caption, media}] of sections.entries()) {
-        if (caption.text.length > 4096) return false;
+        if (caption.text.length > 4096) return Infinity;
         const photos = [];
         for (const [j, item] of media.entries()) {
             const {width, height} = decoded?.[i][j].image ?? item;
@@ -608,7 +613,7 @@ function readableCard(sections: Section[], decoded?: {image: Dimensions}[][], wi
     const articleCard = parts.some(p => p.article);
     return fitCard(width => parts.map(part => layout(ctx, part, {theme:'dark', articleCard, width},
         part.quoted && thumbnail, !!parts[1] && !part.quoted, false)),
-        (parts[0].engagement ? 32 : 0) + (parts[1] ? 12 : 0), widths).readable;
+        (parts[0].engagement ? 32 : 0) + (parts[1] ? 12 : 0), widths).size;
 }
 
 // Reserve the text first. Let short galleries use their natural height

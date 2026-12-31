@@ -438,9 +438,9 @@ test('very long posts show only the excerpt card, with no button row',async()=>{
     assert.match(result.files[0].description,/Quoting Notes @notes\n(Up the ridge\.\n){4}Up the ridge\.…$/);
     const huge=await preview({text:'a'.repeat(5000)},undefined,black);
     assert.equal(huge.files.length,1);
-    // It fills the tallest readable card.
+    // It fills the largest card.
     const {png:full}=await cardPixels(huge);
-    assert.ok(full.height>1080*2 && full.height<=1120*2,String(full.height));
+    assert.ok(full.height>1360*2 && full.height<=1400*2,String(full.height));
     assert.deepEqual(huge.components.map(c=>c.type),[ComponentType.MediaGallery]);
 });
 
@@ -1449,7 +1449,7 @@ test('link text, hidden mentions, long posts and polls follow X',async()=>{
     const statement=[155,325,190,295].map(n=>'word '.repeat(n/5).trim()).join('\n\n');
     assert.equal(await shown({text:statement,is_note_tweet:true}),'Ridge @ridge\n'+statement);
     // A post over the limit fills the card. It never falls back to a few lines.
-    for(const [fields,least] of [[{},32],[{quote},28]]) for(const count of [20,24,28,31,32,33,34,36,60]) {
+    for(const [fields,least] of [[{},40],[{quote},36]]) for(const count of [20,28,33,34,37,38,40,41,42,43,45,60]) {
         const stops=Array.from({length:count},(_,i)=>'Stop '+i);
         const text=(await shown({text:stops.join('\n'),is_note_tweet:true,...fields})).split('\n\nQuoting ')[0].split('\n').slice(1);
         const cut=text.at(-1)==='Show more';
@@ -1472,6 +1472,30 @@ test('link text, hidden mentions, long posts and polls follow X',async()=>{
     const voted=await preview({poll},undefined,black);
     assert.match(voted.files[0].description,/North 62\.5%\nSouth 37\.5%/);
     assert.ok((await cardPixels(voted)).png.height>plain.png.height+200);
+});
+
+test('a long post with photos and a quote shrinks before it loses any words',async()=>{
+    const sizes={Example:[1348,926],Other:[1224,1584],Quoted:[1080,1242]};
+    const image=name=>({type:'photo',url:'https://pbs.twimg.com/media/'+name+'.jpg',width:sizes[name][0],height:sizes[name][1]});
+    const options={...black,photo:async url=>createCanvas(...sizes[url.match(/media\/(\w+)/)[1]])};
+    const paragraphs=[85,115,165,120,100,95].map(n=>'word '.repeat(n/5).trim());
+    const quoted={...quote,text:'word '.repeat(30).trim(),media:{all:[image('Quoted')]}};
+    const post=(text,media=['Example','Other'])=>preview({text,is_note_tweet:true,likes:1,quote:quoted,media:{all:media.map(image)}},undefined,options);
+    const body=result=>result.files[0].description.split('\n\nQuoting ')[0];
+    // About 700 characters, two photos and a quoted photo need slightly more than 1120.
+    const text=paragraphs.join('\n\n');
+    const whole=await post(text);
+    assert.deepEqual(whole.components.map(c=>c.type),[ComponentType.MediaGallery]);
+    assert.ok(body(whole).includes(text) && !body(whole).includes('Show more'),body(whole));
+    // Past the largest card, the text fills the space the photos leave.
+    const stops=body(await post(['word '.repeat(56).trim(),...Array.from({length:40},(_,i)=>'Stop '+i)].join('\n'))).match(/Stop \d+|Show more/g);
+    assert.equal(stops.pop(),'Show more');
+    assert.ok(stops.length>=12,String(stops.length));
+    // A tall photo leaves no room for X's cut, so native text carries the whole post.
+    const tall=await post(text,['Other']);
+    assert.deepEqual(tall.components.map(c=>c.type),[ComponentType.Container]);
+    const native=tall.components[0].components.filter(c=>c.type===ComponentType.TextDisplay).map(c=>c.content).join('\n');
+    for(const paragraph of paragraphs) assert.ok(native.includes(paragraph));
 });
 
 test('text without spaces fills each row without measuring every character',()=>{

@@ -1149,7 +1149,7 @@ function mediaTextBlocks(part: PostPart, note: string | undefined, budget: numbe
 }
 
 async function captionCards(results: (PostPart[] | null)[], options: CaptionOptions) {
-    const { fitsInCard, needsNativePhotoText, quotedText, renderMediaQuote, renderTweetCaption } = await import('./TweetCaption.js');
+    const { fitsInCard, maxLongCardSide, needsNativePhotoText, quotedText, renderMediaQuote, renderTweetCaption } = await import('./TweetCaption.js');
     const files: AttachmentBuilder[] = [];
     const components = [];
     let length = 0;
@@ -1220,13 +1220,17 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
             }));
         }
         // X's post page never cuts the post itself, and nobody can expand an image.
-        // Show all of it, or as much as stays readable before "Show more".
+        // Show all of it, or as much as the largest card holds before "Show more".
+        // If even the timeline's cut is too tall beside its media, leave the post
+        // to native text.
         const { fullText, links } = parts[0];
-        if (black && fullText !== undefined) {
+        const others = [...(quote ? [quote] : []), ...(context ? [context] : [])];
+        const longCard = black && fullText !== undefined && (!postItems.length || fitsInCard([parent, ...others]));
+        if (longCard) {
             const show = (limit: number, sample = false) => {
                 const opening = noteOpening(fullText, links, limit);
                 const caption = { ...parent.caption, text: opening ?? fullText, showMore: opening !== undefined };
-                if (!fitsInCard([{ ...parent, caption }, ...(quote ? [quote] : []), ...(context ? [context] : [])], sample)) return false;
+                if (!fitsInCard([{ ...parent, caption }, ...others], maxLongCardSide, sample)) return false;
                 parent.caption = caption;
                 parts[0] = { ...parts[0], imageText: caption.text, shortened: caption.showMore };
                 return true;
@@ -1257,11 +1261,12 @@ async function captionCards(results: (PostPart[] | null)[], options: CaptionOpti
         // A long post or portrait can make the whole card unreadably small.
         // Use FxTwitter's dimensions to skip the download when possible.
         const photoPost = photoName && simplePhotoPost && postItems.every(m => m.url?.startsWith('https://pbs.twimg.com/media/'));
-        const useNative = !!album || (photoPost ? needsNativePhotoText(sections) : false);
+        const cardLimit = longCard ? maxLongCardSide : undefined;
+        const useNative = !!album || (photoPost ? needsNativePhotoText(sections, undefined, cardLimit) : false);
         const photos = photoName && !useNative
             ? await photoDetails(parts, sections.map(s => s.media), options) : undefined;
         // A decoded photo can have different dimensions from its metadata.
-        const nativeLayout = !!useNative || !!(photoPost && photos && needsNativePhotoText(sections, photos));
+        const nativeLayout = !!useNative || !!(photoPost && photos && needsNativePhotoText(sections, photos, cardLimit));
         // Match the parent's frame even if the reply fits in one PNG.
         const imageOptions = { ...options, videoFrame: hasParentGallery || options.videoFrame, allowExcerpt: true };
         const fileBudget = Math.floor(tweetUploadBytes / results.length);

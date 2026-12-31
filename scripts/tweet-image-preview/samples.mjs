@@ -157,6 +157,10 @@ export async function samples(assets) {
       }},
       {timelineOnly:true,key:'long-post',title:'Long post shown in full',post:author(ridge,trailReport,[])},
       {timelineOnly:true,key:'longer-post',title:'Four long paragraphs shown in full',post:author(ridge,seasonReport,[])},
+      {timelineOnly:true,key:'long-photos',title:'Long post with photos and a quote shown in full',post:{
+        ...author(ridge,seasonReport.split('\n\n').slice(0,3).join('\n\n'),[0,2]),
+        quote:author(scout,trailReport,[4]),
+      }},
       {timelineOnly:true,key:'show-more',title:'Post too long for one card',post:author(ridge,[seasonReport,trailReport,seasonReport,trailReport].join('\n\n'),[])},
       {timelineOnly:true,key:'quoted-reply',title:'Quoted reply names who it answers',post:{
         ...author(ridge,'Best answer we got all week.',[]),
