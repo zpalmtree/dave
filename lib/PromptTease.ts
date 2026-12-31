@@ -8,7 +8,7 @@ import {
 
 import { AI_MODELS } from './AIModels.js';
 import { config } from './Config.js';
-import type { PlanCall } from './PersonalPlan.js';
+import { PlanCall, tryPlan } from './PersonalPlan.js';
 import { recordTokenSpend } from './TokenSpend.js';
 
 export const PROMPT_TEASE_TIMEOUT_MS = 1_000;
@@ -125,15 +125,15 @@ export async function classifyPromptTease(
                 reject(new PromptTeaseTimeoutError());
             }, timeoutMs);
         });
-        if (options.plan) {
-            const response = await Promise.race([
-                options.plan({ task: 'text', model: AI_MODELS.openAIChat, effort: 'low',
-                    instructions: PROMPT_INSTRUCTIONS, schema: PROMPT_SCHEMA,
-                    content: [{ type: 'text', text: classifiedPrompt }] }, controller.signal),
-                timeoutPromise,
-            ]);
-            recordTokenSpend({ ...response.usage, model: 'codex/' + AI_MODELS.openAIChat, costOverride: 0 });
-            return parseSexualPromptClassification(response.text) ? pickPromptTease(options.random) : null;
+        const planned = await tryPlan(options.plan, call => Promise.race([
+            call({ task: 'text', model: AI_MODELS.openAIChat, effort: 'low',
+                instructions: PROMPT_INSTRUCTIONS, schema: PROMPT_SCHEMA,
+                content: [{ type: 'text', text: classifiedPrompt }] }, controller.signal),
+            timeoutPromise,
+        ]));
+        if (planned) {
+            recordTokenSpend({ ...planned.usage, model: 'codex/' + AI_MODELS.openAIChat, costOverride: 0 });
+            return parseSexualPromptClassification(planned.text) ? pickPromptTease(options.random) : null;
         }
         const response = await Promise.race([
             (options.generate || generatePromptClassification)(classifiedPrompt, controller.signal),

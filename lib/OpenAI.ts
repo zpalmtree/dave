@@ -29,7 +29,7 @@ import {
 } from './CImageGeneration.js';
 import { classifyPromptTease } from './PromptTease.js';
 import { extractOpenAIResponseText } from './OpenAIResponse.js';
-import { PlanCall, PlanError, planForOwner } from './PersonalPlan.js';
+import { PlanCall, PlanError, planForOwner, tryPlan } from './PersonalPlan.js';
 import { planContent, planImage } from './PlanContent.js';
 
 // Polyfill File for environments running on Node < 20 so OpenAI uploads work.
@@ -431,10 +431,10 @@ async function formatTranscriptionText(rawTranscript: string, msg: Message): Pro
         user: msg.author.id,
         stream: false,
     };
-    const plan = personalCodex(msg);
+    const planned = await tryPlan(personalCodex(msg), call => askCodex(call, request, 'text'));
     let text: string;
-    if (plan) {
-        text = (await askCodex(plan, request, 'text')).result || '';
+    if (planned) {
+        text = planned.result || '';
     } else {
         const result = toNonStreamingResponse(await openai.responses.create(request));
         recordResponsesUsage(result);
@@ -555,8 +555,9 @@ async function masterOpenAIHandler(
             requestParams.previous_response_id = previousResponseId;
           }
 
-          const plan = !overrideConfig && personalCodex(msg);
-          if (plan) return await askCodex(plan, requestParams, 'chat', convo);
+          const planned = await tryPlan(!overrideConfig && personalCodex(msg),
+            call => askCodex(call, requestParams, 'chat', convo));
+          if (planned) return planned;
           const rawResult = await aiClient.responses.create(requestParams);
           const result = toNonStreamingResponse(rawResult);
 
@@ -1142,11 +1143,12 @@ export async function handleRemoveBg(msg: Message, args: string): Promise<void> 
             };
 
             const startedAt = Date.now();
-            const plan = personalCodex(msg);
-            if (plan) {
+            const planned = await tryPlan(personalCodex(msg), async call => {
                 await updateProgress({ status: 'starting', createIfMissing: true });
-                const payload = await askCodex(plan, requestPayload, 'image', [], buildCImageGenerationTool('png', true, true));
-                await showFinalResult(payload, ((Date.now() - startedAt) / 1000).toFixed(1));
+                return askCodex(call, requestPayload, 'image', [], buildCImageGenerationTool('png', true, true));
+            });
+            if (planned) {
+                await showFinalResult(planned, ((Date.now() - startedAt) / 1000).toFixed(1));
                 return;
             }
             const rawResult = await openai.responses.create(requestPayload);
@@ -1377,7 +1379,8 @@ export async function handleCImage(msg: Message, args: string): Promise<void> {
 
             let rawResult: ResponsesCreateReturn;
             try {
-                if (plan) return { completed: true, payload: await askCodex(plan, requestPayload, 'image', [], imageGenerationTool) };
+                const planned = await tryPlan(plan, call => askCodex(call, requestPayload, 'image', [], imageGenerationTool));
+                if (planned) return { completed: true, payload: planned };
                 rawResult = await generateCImageWithFallback(
                     imageGenerationTool,
                     tool => openai.responses.create({

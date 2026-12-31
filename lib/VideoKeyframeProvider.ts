@@ -8,7 +8,7 @@ import { VideoSourceCompositeProvider } from './VideoProtocol.js';
 import { VideoKeyframeReference } from './VideoKeyframeReferences.js';
 import { requestPlannerResponse } from './VideoFrontierPlanner.js';
 import { drawVideoPlanImage } from './VideoPlanProvider.js';
-import { PlanError } from './PersonalPlan.js';
+import { PlanError, tryPlan } from './PersonalPlan.js';
 import { videoTextModelCapabilities } from './VideoModelCapabilities.js';
 import {
     VideoFrontierCallOptions,
@@ -538,10 +538,9 @@ async function generateOpenAIKeyframe(
     const outputSize = outputSizes[options.aspectRatio || '16:9'];
     const fullPrompt = imageEditPrompt(prompt, references, options, editTarget);
     const inputImages = editTarget ? [...references, editTarget] : references;
-    if (options.personalPlan?.openai) {
-        return drawVideoPlanImage(options.personalPlan.openai, fullPrompt, inputImages,
-            'keyframe_candidate_openai', attempt, options, 180_000, outputSize);
-    }
+    const planned = await tryPlan(options.personalPlan?.openai, call => drawVideoPlanImage(call, fullPrompt,
+        inputImages, 'keyframe_candidate_openai', attempt, options, 180_000, outputSize));
+    if (planned) return planned;
     const started = Date.now();
     let outcome: 'success' | 'error' = 'error';
     let detail: string | undefined;
@@ -1010,10 +1009,11 @@ async function requestVideoEditStill(
     extras: VideoEditStillImage[] = [],
 ): Promise<VideoKeyframeResult> {
     const images = [frame, replacement, ...extras];
-    if (options.personalPlan?.openai) {
-        return drawVideoPlanImage(options.personalPlan.openai, prompt, images, stage, attempt, options,
-            options.requestTimeoutMs ?? 240_000);
-    }
+    // The plan and the API share the caller's time limit.
+    const deadline = Date.now() + (options.requestTimeoutMs ?? 240_000);
+    const planned = await tryPlan(options.personalPlan?.openai, call => drawVideoPlanImage(call, prompt,
+        images, stage, attempt, options, deadline - Date.now()));
+    if (planned) return planned;
     const model = VIDEO_KEYFRAME_FALLBACK_MODEL;
     const started = Date.now();
     let outcome: 'success' | 'error' = 'error';
@@ -1022,7 +1022,7 @@ async function requestVideoEditStill(
     const cancel = () => controller.abort();
     options.abortSignal?.addEventListener('abort', cancel, { once: true });
     if (options.abortSignal?.aborted) controller.abort();
-    const timeout = setTimeout(() => controller.abort(), options.requestTimeoutMs ?? 4 * 60 * 1000);
+    const timeout = setTimeout(() => controller.abort(), Math.max(1, deadline - Date.now()));
     try {
         await options.beforeRequest?.({ stage, attempt, provider: 'openai', model,
             maxInputTokens: videoRequestInputTokenBound({ prompt, references: images.map(() => ({ type: 'input_image' })) }),
